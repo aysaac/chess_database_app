@@ -319,6 +319,10 @@
       disabled={!db.info || !db.syncInfo?.sources.length}
       onclick={() => db.update()}
     />
+  </div>
+  <!-- A column holds three small buttons (the body is 76px tall); a fourth
+       spilled over the group's caption. -->
+  <div class="col">
     <RibbonButton
       icon="cloud-download"
       label="Keep up to date…"
