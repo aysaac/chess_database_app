@@ -82,7 +82,7 @@
         "a panel tab strip on the right side");
       const tabs = [...strip.querySelectorAll("[role='tab']")];
       const labels = tabs.map((t) => t.querySelector(".label:not([aria-hidden])")?.textContent.trim()).join(" | ");
-      expect(labels === "Notation | Opening tree | Reference", "Notation, Opening tree and Reference tabs, got " + labels);
+      expect(labels === "Notation | Opening tree | Reference | Book", "Notation, Opening tree, Reference and Book tabs, got " + labels);
       for (const t of tabs) {
         const p = document.getElementById(t.getAttribute("aria-controls"));
         expect(p?.getAttribute("role") === "tabpanel" && p.getAttribute("aria-labelledby") === t.id,

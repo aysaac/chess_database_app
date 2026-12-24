@@ -354,7 +354,7 @@
       const target = panels.groupOf("notation").id;
       for (let i = 0; i < 8 && document.activeElement?.dataset.group !== target; i++) key(document.activeElement, "ArrowDown");
       expect(document.activeElement?.dataset.group === target &&
-        document.activeElement.textContent.trim() === "Notation · Reference", "↓ reaches the notation's group");
+        document.activeElement.textContent.trim() === "Notation · Reference · Book", "↓ reaches the notation's group");
       document.activeElement.click();
       await until(() => panels.groupOf("games")?.id === target, "the game list in the notation's group");
       await until(() => document.activeElement === tab("games"), "the focus on the moved tab");
