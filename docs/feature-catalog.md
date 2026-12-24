@@ -271,7 +271,7 @@ Two sides of one program:
 | TRN-04 | Training-annotation quiz mode (plays GAME-10 content) | CB | P3 | GAME-10 | |
 | TRN-05 | Endgame trainer: play out positions vs tablebase | FR | P3 | ENG-08 | |
 | TRN-06 | Opening drills (= OPEN-08) | CB | P2 | OPEN-08 | |
-| TRN-07 | Video courses synced to board (ChessBase media format) | CB+FR | P5 | GAME-13 | Content ecosystem |
+| TRN-07 | Video courses synced to board (ChessBase media format) | CB+FR | P5 | GAME-13 | Content ecosystem. A course's texts, games, databases and positions are read (`docs/courses.md`); its videos and exercises are left to ChessBase |
 | TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | |
 | TRN-09 | Unified spaced-repetition scheduler for all training types | — | P3 | TRN-01, OPEN-08 | |
 

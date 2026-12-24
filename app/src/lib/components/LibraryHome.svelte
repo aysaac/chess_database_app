@@ -3,9 +3,12 @@
   // instead of an editor. Opening or creating a database spawns a separate
   // editor window for it (main.ts picks this shell for the "main" window,
   // App.svelte for every "editor-…" one it opens).
+  import { onMount } from "svelte";
   import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
   import { api } from "../api";
+  import type { CourseInfoDto } from "../bindings/CourseInfoDto";
   import { db, inDocuments } from "../stores/db.svelte";
+  import { jobs } from "../stores/jobs.svelte";
   import { notices } from "../stores/notify.svelte";
   import Icon from "./Icon.svelte";
   import LibraryBrowser from "./LibraryBrowser.svelte";
@@ -21,6 +24,18 @@
   /** Copies from ChessBase's cloud (NET-15). */
   let chessbase = $state(false);
   let busy = $state(false);
+  /** The courses added (TRN-07). */
+  let courses = $state<CourseInfoDto[]>([]);
+
+  onMount(() => void loadCourses());
+
+  async function loadCourses() {
+    try {
+      courses = await api.listCourses();
+    } catch (e) {
+      notices.error(e);
+    }
+  }
 
   async function open(path: string) {
     try {
@@ -63,6 +78,28 @@
     });
     if (typeof path === "string") await open(path);
   }
+
+  /** Adds a ChessBase course (TRN-07) from its folder, or finds it again, and opens it. */
+  async function addCourse() {
+    const path = await openDialog({
+      directory: true,
+      title: "Open a ChessBase course (its folder, in ChessBase's Shop folder)",
+      defaultPath: await inDocuments(),
+    });
+    if (typeof path !== "string" || busy) return;
+    busy = true;
+    try {
+      const added = await api.addCourse(path);
+      // A failure is shown by the job's notice.
+      if (added.job !== null && (await jobs.waitFor(added.job)).state !== "done") return;
+      await loadCourses();
+      await open(added.path);
+    } catch (e) {
+      notices.error(e);
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <div class="home">
@@ -78,10 +115,16 @@
       onclick={openBoard}>Open board</button
     >
     <button class="btn" disabled={busy} onclick={openExisting}>Open database…</button>
+    <button
+      class="btn"
+      disabled={busy}
+      title="Read a ChessBase video course's texts and games (the videos play in ChessBase)"
+      onclick={addCourse}>Open course…</button
+    >
     <button class="btn primary" disabled={busy} onclick={() => (choosing = true)}>+ New database</button>
   </header>
 
-  <LibraryBrowser onOpen={open} onSettings={() => (showSettings = true)} />
+  <LibraryBrowser {courses} onOpen={open} onSettings={() => (showSettings = true)} />
 </div>
 
 {#if choosing}

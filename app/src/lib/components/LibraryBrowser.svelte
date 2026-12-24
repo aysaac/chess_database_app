@@ -9,6 +9,7 @@
   import { db } from "../stores/db.svelte";
   import { inferDbIcon, library } from "../stores/library.svelte";
   import { prefs } from "../stores/prefs.svelte";
+  import type { CourseInfoDto } from "../bindings/CourseInfoDto";
   import type { GameLineDto } from "../bindings/GameLineDto";
   import type { GameRowDto } from "../bindings/GameRowDto";
   import type { RecentDbDto } from "../bindings/RecentDbDto";
@@ -16,8 +17,16 @@
   import Icon from "./Icon.svelte";
   import LibraryMiniBoard from "./LibraryMiniBoard.svelte";
 
-  let { onOpen, onSettings }: { onOpen: (path: string) => void; onSettings?: () => void } =
-    $props();
+  let {
+    onOpen,
+    onSettings,
+    courses = [],
+  }: {
+    onOpen: (path: string) => void;
+    onSettings?: () => void;
+    /** The courses added (TRN-07), opened like databases. */
+    courses?: CourseInfoDto[];
+  } = $props();
 
   const SAMPLE_SIZE = 50;
 
@@ -161,6 +170,20 @@
         <span>My databases</span>
       </div>
       <p class="note small">Folders aren't filtered by yet; every database below is listed here.</p>
+
+      {#if courses.length}
+        <div class="label">COURSES</div>
+        {#each courses as c (c.path)}
+          <button
+            class="mini-row row"
+            title={c.authors.length ? `Open ${c.title}, by ${c.authors.join(", ")}` : `Open ${c.title}`}
+            onclick={() => onOpen(c.path)}
+          >
+            <Icon name="graduation-cap" size={15} />
+            <span class="name">{c.title}</span>
+          </button>
+        {/each}
+      {/if}
     </div>
 
     {#if onSettings}

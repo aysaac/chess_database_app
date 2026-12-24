@@ -259,6 +259,12 @@ pub fn run() {
             commands::chessbase::chessbase_download,
             commands::chessbase::chessbase_unsent,
             commands::chessbase::chessbase_upload,
+            // Courses (TRN-07): their texts and games.
+            commands::course::add_course,
+            commands::course::list_courses,
+            commands::course::read_course,
+            commands::course::course_game,
+            commands::course::open_course_page,
             commands::sync::db_sync,
             commands::sync::set_db_sync,
             commands::sync::sync_database,

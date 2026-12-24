@@ -1,5 +1,6 @@
 pub mod chessbase;
 pub mod clipboard;
+pub mod course;
 pub mod cross;
 pub mod crosstable;
 pub mod db;
