@@ -7,6 +7,7 @@
   import { api } from "../api";
   import { db, inDocuments } from "../stores/db.svelte";
   import { notices } from "../stores/notify.svelte";
+  import FileDrop from "./FileDrop.svelte";
   import Icon from "./Icon.svelte";
   import LibraryBrowser from "./LibraryBrowser.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
@@ -61,6 +62,8 @@
     if (typeof path === "string") await open(path);
   }
 </script>
+
+<FileDrop library />
 
 <div class="home">
   <header>

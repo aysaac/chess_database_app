@@ -86,6 +86,9 @@ async function exposeStores() {
       LogicalSize,
     },
   });
+  // Files dropped on the window (IO-09).
+  const { fileDrop } = await import("./lib/stores/fileDrop.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { fileDrop });
   // The search across databases (SRCH-13).
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { cross });
 }

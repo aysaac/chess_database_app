@@ -1,6 +1,8 @@
 //! Serializable types shared with the frontend. TypeScript definitions are
 //! generated into `app/src/lib/bindings/` by `npm run bindings`.
 
+/// Files dropped on a window (IO-09).
+pub mod drop;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
 /// A database kept in step with a Lichess study (NET-13, the Sync button).

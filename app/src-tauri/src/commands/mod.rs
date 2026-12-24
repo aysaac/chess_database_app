@@ -3,6 +3,7 @@ pub mod cross;
 pub mod crosstable;
 pub mod db;
 pub mod dbview;
+pub mod drop;
 pub mod duplicates;
 pub mod engine;
 pub mod game;

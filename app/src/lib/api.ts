@@ -23,6 +23,7 @@ import type { CrossTableDto } from "./bindings/CrossTableDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
+import type { DroppedFileDto } from "./bindings/DroppedFileDto";
 import type { DuplicatesDto } from "./bindings/DuplicatesDto";
 import type { EngineDto } from "./bindings/EngineDto";
 import type { FenCheckDto } from "./bindings/FenCheckDto";
@@ -87,8 +88,13 @@ export const api = {
   openDb: (path: string) => invoke<DbInfoDto>("open_db", { path }),
   peekDatabase: (path: string, limit: number) => invoke<GamePage>("peek_database", { path, limit }),
   peekGameLine: (path: string, game: number) => invoke<GameLineDto>("peek_game_line", { path, game }),
-  openEditorWindow: (path: string | null) => invoke<void>("open_editor_window", { path }),
+  /** Opens an editor window for `path`, which imports the files `imports` into it (IO-09). */
+  openEditorWindow: (path: string | null, imports: string[] = []) =>
+    invoke<void>("open_editor_window", { path, imports }),
   takeEditorTarget: (label: string) => invoke<string | null>("take_editor_target", { label }),
+  takeEditorImports: (label: string) => invoke<string[]>("take_editor_imports", { label }),
+  /** What files dropped on the window are (IO-09). */
+  inspectFiles: (paths: string[]) => invoke<DroppedFileDto[]>("inspect_files", { paths }),
   listWindows: () => invoke<string[]>("list_windows"),
   closeDb: (handle: number) => invoke<void>("close_db", { handle }),
   referenceDb: () => invoke<ReferenceDbDto | null>("reference_db"),

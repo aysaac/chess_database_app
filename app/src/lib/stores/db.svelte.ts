@@ -567,10 +567,14 @@ class DbStore {
    * imported (false if cancelled or failed).
    */
   async importFrom(path: string): Promise<boolean> {
-    const done = await this.#addGames((handle) =>
+    return (await this.importFile(path))?.state === "done";
+  }
+
+  /** `importFrom`, resolving with the job's final status (null if it couldn't start). */
+  importFile(path: string): Promise<JobDto | null> {
+    return this.#addGames((handle) =>
       /\.cbh$/i.test(path) ? api.importCb(handle, path) : api.importPgn(handle, path),
     );
-    return done?.state === "done";
   }
 
   /**

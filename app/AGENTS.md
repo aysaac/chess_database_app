@@ -107,6 +107,18 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   are made by `cross_sort`, as `sort_games` makes the list's; `cross_page`
   answers `notSorted` until then.
 
+### Dropping files (IO-09)
+- **Don't use HTML5 drag and drop, or turn `dragDropEnabled` off.** File
+  drops come as Tauri's drag-drop events (`fileDrop.svelte.ts`), which that
+  setting (on by default, in `tauri.conf.json` and for the editor windows)
+  sends; on Windows it also stops HTML5 drags in the page. Drags inside the
+  app are pointer events (QOL-04, UI-04), which it doesn't touch.
+- **Not every drag event is a file.** On Linux a link dragged within the
+  page arrives as a "path" (`https://…`), and on Windows text dragged after
+  a file drag arrives as a drop with no paths: `filePaths` drops both.
+- **The library window shows no notices** (`notices` only shows in the
+  editor's status bar), so what must be read there goes in a dialog.
+
 ### Svelte and CSS
 - **Svelte keeps whitespace between template nodes.** `NotationLine.svelte`
   deliberately has no whitespace between nodes and uses explicit `{" "}`,

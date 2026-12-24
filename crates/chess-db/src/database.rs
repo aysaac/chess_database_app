@@ -562,6 +562,13 @@ impl Database {
         })
     }
 
+    /// Whether the folder at `path` is a database, going by its `db.meta`
+    /// alone: also one of a version this app can't open, so opening it says
+    /// so. Safe for a database that's open.
+    pub fn is_database(path: &Path) -> bool {
+        !matches!(read_meta(path), Err(DbError::NotADatabase(_)))
+    }
+
     /// The game count and size of the database at `path`, as
     /// [`info`](Self::info) gives them, without opening it (DB-07's library
     /// lists them for every recent database). It reads the committed count
@@ -2142,7 +2149,9 @@ mod tests {
 
         // It fails where opening fails.
         assert!(matches!(Database::summary(dir.path()), Err(DbError::NotADatabase(_))));
+        assert!(Database::is_database(&path) && !Database::is_database(dir.path()));
         std::fs::write(path.join(META_FILE), "chessdb 99\n").unwrap();
+        assert!(Database::is_database(&path), "a newer version is still a database");
         assert!(matches!(Database::summary(&path), Err(DbError::UnsupportedVersion(99))));
     }
 

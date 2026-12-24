@@ -126,6 +126,8 @@ pub fn run() {
             commands::db::peek_game_line,
             commands::window::open_editor_window,
             commands::window::take_editor_target,
+            commands::window::take_editor_imports,
+            commands::drop::inspect_files,
             commands::window::list_windows,
             commands::window::page_number,
             commands::db::close_db,
