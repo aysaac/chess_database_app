@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 
 use crate::database::NameKind;
+use crate::medals::Medals;
 use crate::names::NameTable;
 use crate::record::{IndexRecord, pack_eco};
 use crate::{Database, DbError, GameId, Progress};
@@ -105,6 +106,8 @@ pub struct HeaderQuery {
     /// Only games with comments, variations, symbols or arrows.
     pub annotated_only: bool,
     pub skip_deleted: bool,
+    /// Only games with at least one of these medals (GAME-11).
+    pub medals: Medals,
 }
 
 /// Lower-cases and strips accents from Latin letters.
@@ -295,6 +298,10 @@ pub fn search_headers(
     // records that were scanned before them.
     let guard = db.lock().expect("db lock");
     let compiled = Compiled::new(&guard, query);
+    let any_medal = query.medals;
+    if !any_medal.is_empty() {
+        guard.check_medals()?;
+    }
     drop(guard);
     // A few games to look at (the games reaching a position, SRCH-03): read
     // only their records rather than every one.
@@ -306,7 +313,9 @@ pub fn search_headers(
             progress.check_cancelled()?;
             let db = db.lock().expect("db lock");
             for &id in part {
-                if compiled.matches(&db.record(id)?) {
+                if compiled.matches(&db.record(id)?)
+                    && (any_medal.is_empty() || db.medals(id)?.intersects(any_medal))
+                {
                     out.push(id);
                 }
             }
@@ -317,9 +326,18 @@ pub fn search_headers(
     }
     while start < count {
         progress.check_cancelled()?;
-        let records = db.lock().expect("db lock").records(start, CHUNK)?;
-        for (r, id) in records.iter().zip(start..) {
-            if within.is_none_or(|w| w.contains(id)) && compiled.matches(r) {
+        let db = db.lock().expect("db lock");
+        let records = db.records(start, CHUNK)?;
+        let medals = match any_medal.is_empty() {
+            true => Vec::new(),
+            false => db.medals_of(start, records.len() as u32)?,
+        };
+        drop(db);
+        for (i, (r, id)) in records.iter().zip(start..).enumerate() {
+            if within.is_none_or(|w| w.contains(id))
+                && medals.get(i).is_none_or(|m| m.intersects(any_medal))
+                && compiled.matches(r)
+            {
                 out.push(id);
             }
         }
@@ -480,6 +498,30 @@ mod tests {
         assert_eq!(GameSet::from_ids(&[130, 0, 64, 63]).ids().collect::<Vec<_>>(), [0, 63, 64, 130]);
     }
 
+    #[test]
+    fn games_with_any_of_some_medals() {
+        use crate::Medal;
+        let (_d, db) = db();
+        let with = |medals: &[Medal]| HeaderQuery {
+            medals: medals.iter().copied().collect(),
+            ..HeaderQuery::default()
+        };
+        assert!(find(&db, with(&Medal::ALL)).is_empty());
+        {
+            let mut db = db.lock().unwrap();
+            db.change_medals(&[0, 3], Medal::Novelty.into(), Medals::NONE).unwrap();
+            db.change_medals(&[2], Medal::Endgame.into(), Medals::NONE).unwrap();
+        }
+        assert_eq!(find(&db, with(&[Medal::Novelty])), [0, 3]);
+        assert_eq!(find(&db, with(&[Medal::Novelty, Medal::Endgame, Medal::Tactics])), [0, 2, 3]);
+        assert!(find(&db, with(&[Medal::Tactics])).is_empty());
+        // With the other criteria, and within results.
+        let q = HeaderQuery { skip_deleted: true, ..with(&[Medal::Novelty]) };
+        assert_eq!(find(&db, q.clone()), [0]);
+        let within = GameSet::from_ids(&[1, 2, 3]);
+        assert_eq!(search_headers(&db, &with(&Medal::ALL), Some(&within), &NoProgress).unwrap(), [2, 3]);
+    }
+
     /// A few games of many are looked up one by one; the result is the same.
     #[test]
     fn search_within_a_few_of_many() {
@@ -498,5 +540,10 @@ mod tests {
         let expected: Vec<GameId> = all.into_iter().filter(|id| ids.contains(id)).collect();
         assert_eq!(search_headers(&db, &q, Some(&within), &NoProgress).unwrap(), expected);
         assert_eq!(expected, [2, 150]);
+        // By medal too.
+        let medal = Medals::from(crate::Medal::Tactics);
+        db.lock().unwrap().change_medals(&[3, 4, 150], medal, Medals::NONE).unwrap();
+        let q = HeaderQuery { medals: medal, ..HeaderQuery::default() };
+        assert_eq!(search_headers(&db, &q, Some(&within), &NoProgress).unwrap(), [3, 150]);
     }
 }

@@ -109,7 +109,7 @@ Two sides of one program:
 | GAME-08 | Clock/time annotations (`[%clk]`, `[%emt]`), time-usage graph | CB+FR | P2 | GAME-01 | Online games all carry clocks |
 | GAME-09 | Critical-position markers (opening / middlegame / endgame) | CB | P3 | GAME-01 | Used by training & reports |
 | GAME-10 | Training annotations: quiz questions, multiple choice, hidden solutions, points | CB | P3 | GAME-01 | Feeds TRN-04 |
-| GAME-11 | Medals per game (best game, novelty, tactics, strategy, sacrifice, endgame, blunder, user…) | CB | P2 | DB-01 | Searchable (SRCH-10) |
+| GAME-11 | Medals per game (best game, novelty, tactics, strategy, sacrifice, endgame, blunder, user…) | CB | P2 | DB-01 | ChessBase's sixteen, per game in `games.medals` ([file format](file-format.md#gamesmedals)); given from the list's menu and the open game, a list column, a header search field; kept by copies, compaction, `.cbh` import and PGN (a `Medals` tag). In combined annotation searches: SRCH-10 |
 | GAME-12 | Stored evaluation profile (eval per move) | CB+FR | P2 | GAME-01 | Output of ANL-01, drives ANL-04 graph |
 | GAME-13 | Multimedia annotations (images, audio, video links) | CB | P4 | GAME-01 | |
 | GAME-14 | Text documents stored in a DB (intros, tournament reports, HTML) | CB | P3 | DB-01 | ChessBase "text" entries, used for courses and magazines |

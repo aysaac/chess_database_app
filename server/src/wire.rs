@@ -881,6 +881,8 @@ impl GamesQuery {
             moves_max: self.moves_max,
             annotated_only: self.annotated_only,
             skip_deleted: self.deleted == DeletedFilter::Hide,
+            // The API doesn't have them (GAME-11).
+            medals: chess_db::Medals::NONE,
         }
     }
 }

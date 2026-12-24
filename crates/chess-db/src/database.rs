@@ -8,17 +8,19 @@
 //!   copied game has in the database it came from (see [`crate::uid`]).
 //! - `games.links`: games linked to Lichess study chapters (NET-13), by
 //!   permanent id; only once one was (see [`crate::links`]).
+//! - `games.medals`: games' medals (GAME-11), by permanent id; only once
+//!   one was given (see [`crate::medals`]).
 //! - `.lock`: held exclusively while the database is open (single writer).
 //! - Derived, rebuildable files: the position index and opening
 //!   classification (see [`crate::positions`]).
 //!
 //! Commit protocol (crash safety): blobs → fsync → names → fsync →
 //! permanent ids → fsync → origins of copies → fsync → links of games
-//! appended linked → fsync → their committed end → fsync → index records →
-//! fsync → committed count in the index header → fsync. On open, index
-//! records and ids beyond the committed count are truncated; unreferenced
-//! blob bytes, and origins and links of ids no game has, are harmless
-//! garbage.
+//! appended linked → fsync → their committed end → fsync → medals of games
+//! appended with some, likewise → index records → fsync → committed count
+//! in the index header → fsync. On open, index records and ids beyond the
+//! committed count are truncated; unreferenced blob bytes, and origins,
+//! links and medals of ids no game has, are harmless garbage.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -31,6 +33,7 @@ use crate::blob::{date_round_eco, decode_game, encode_game};
 use crate::bytes::u64_at;
 use crate::io::{read_exact_at, write_all_at};
 use crate::links::{LINKS_FILE, LinkedGame, Links, StudyLink, check_link};
+use crate::medals::{GameMedals, MEDALS_FILE, MEDALS_TAG, Medals};
 use crate::names::NameTable;
 use crate::positions::PositionIndex;
 use crate::record::{
@@ -100,6 +103,7 @@ pub struct GameRow {
     pub has_setup: bool,
     /// Opening from the classification (OPEN-11), when the index has it.
     pub opening: Option<&'static chess_core::openings::Opening>,
+    pub medals: Medals,
 }
 
 /// A game ready to be stored: encoded blob plus what the index record
@@ -115,10 +119,20 @@ pub struct PreparedGame {
     origin: Option<GameUid>,
     /// Its link to a study chapter (NET-13), committed with it.
     link: Option<Box<StudyLink>>,
+    /// Its medals (GAME-11), committed with it.
+    medals: Medals,
 }
 
 impl PreparedGame {
+    /// A `Medals` tag that names medals (as exporting writes it, GAME-11)
+    /// becomes the game's medals rather than one of its tags.
     pub fn new(game: &Game) -> PreparedGame {
+        let tagged = game.headers.get_extra(MEDALS_TAG).and_then(Medals::from_tag);
+        if let Some(medals) = tagged {
+            let mut game = game.clone();
+            game.headers.extra.retain(|(name, _)| name != MEDALS_TAG);
+            return PreparedGame::new(&game).with_medals(medals);
+        }
         let mut flags = 0;
         if game.has_variations() {
             flags |= FLAG_VARIATIONS;
@@ -144,6 +158,7 @@ impl PreparedGame {
             blob: encode_game(game),
             origin: None,
             link: None,
+            medals: Medals::NONE,
         }
     }
 
@@ -160,6 +175,11 @@ impl PreparedGame {
     /// ([`Database::read_prepared`]) has none.
     pub fn with_link(self, link: StudyLink) -> PreparedGame {
         PreparedGame { link: Some(Box::new(link)), ..self }
+    }
+
+    /// This game with these medals (GAME-11), instead of any it had.
+    pub fn with_medals(self, medals: Medals) -> PreparedGame {
+        PreparedGame { medals, ..self }
     }
 }
 
@@ -203,7 +223,8 @@ pub struct CompactSummary {
 /// files are incomplete and are deleted.
 fn recover_compaction(dir: &Path) -> Result<(), DbError> {
     let committed = dir.join(COMPACT_MARKER).exists();
-    let files = [IDX_FILE, BLOB_FILE, IDS_FILE, ORIGINS_FILE, LINKS_FILE].into_iter().chain(NAME_FILES);
+    let files =
+        [IDX_FILE, BLOB_FILE, IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE].into_iter().chain(NAME_FILES);
     for name in files {
         let new = dir.join(format!("{name}{NEW_SUFFIX}"));
         if new.exists() {
@@ -231,6 +252,8 @@ pub struct DbInfo {
     pub players: u32,
     pub events: u32,
     pub size_bytes: u64,
+    /// Games with medals (GAME-11).
+    pub medals: u32,
 }
 
 /// A database's game count and size on disk, read without opening it
@@ -256,6 +279,7 @@ pub struct Database {
     uid_index: Option<UidIndex>,
     /// Links to study chapters (NET-13), read on first use.
     links: Option<Links>,
+    medals: GameMedals,
     count: u32,
     blob_len: u64,
     sorts: HashMap<SortSpec, Arc<Vec<GameId>>>,
@@ -454,6 +478,7 @@ impl Database {
         let ids = IdsFile::create(&dir.join(IDS_FILE))?;
         let origins = Origins::create(&dir.join(ORIGINS_FILE))?;
         let positions = PositionIndex::open(&dir)?;
+        let medals = GameMedals::open(&dir.join(MEDALS_FILE));
         Ok(Database {
             dir,
             id,
@@ -465,6 +490,7 @@ impl Database {
             origins,
             uid_index: None,
             links: None,
+            medals,
             count: 0,
             blob_len: BLOB_HEADER,
             sorts: HashMap::new(),
@@ -501,7 +527,7 @@ impl Database {
             idx.set_len(expected_len)?;
         }
         let blob_len = blob.metadata()?.len();
-        for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE]) {
+        for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE]) {
             // Left over from a rename interrupted before its swap.
             let _ = std::fs::remove_file(tmp_path(&dir.join(name)));
         }
@@ -521,11 +547,14 @@ impl Database {
             );
             IdsFile::write_fresh(&dir.join(IDS_FILE), count)?;
             Origins::write_empty(&dir.join(ORIGINS_FILE))?;
-            // Study links (NET-13) name the ids made before (a version 3
-            // database set back to 2 by hand): none of them is a game's now.
-            if dir.join(LINKS_FILE).exists() {
-                log::warn!("{}: its links to study chapters named the old ids: dropped", dir.display());
-                std::fs::remove_file(dir.join(LINKS_FILE))?;
+            // Study links (NET-13) and medals (GAME-11) name the ids made
+            // before (a version 3 database set back to 2 by hand): none of
+            // them is a game's now.
+            for (name, what) in [(LINKS_FILE, "links to study chapters"), (MEDALS_FILE, "medals")] {
+                if dir.join(name).exists() {
+                    log::warn!("{}: its {what} named the old ids: dropped", dir.display());
+                    std::fs::remove_file(dir.join(name))?;
+                }
             }
             write_atomic(&dir.join(META_FILE), format!("chessdb {META_VERSION}\nid {id}\n").as_bytes())?;
         }
@@ -538,6 +567,7 @@ impl Database {
             NameTable::open(&dir.join(NAME_FILES[3]))?,
         ];
         let positions = PositionIndex::open(&dir)?;
+        let medals = GameMedals::open(&dir.join(MEDALS_FILE));
         Ok(Database {
             dir,
             id,
@@ -549,6 +579,7 @@ impl Database {
             origins,
             uid_index: None,
             links: None,
+            medals,
             count,
             blob_len,
             sorts: HashMap::new(),
@@ -639,6 +670,7 @@ impl Database {
             players: self.names[NameKind::Player as usize].len() as u32 - 1,
             events: self.names[NameKind::Event as usize].len() as u32 - 1,
             size_bytes,
+            medals: self.medals.len() as u32,
         }
     }
 
@@ -707,6 +739,9 @@ impl Database {
         if !linked.is_empty() {
             self.check_chapters_free(linked.iter().map(|&(_, l)| (None, l)))?;
         }
+        if games.iter().any(|g| !g.medals.is_empty()) {
+            self.medals.check()?;
+        }
         let blobs: Vec<&[u8]> = games.iter().map(|g| g.blob.as_slice()).collect();
         let offsets = self.write_blobs(&blobs)?;
         let mut records = Vec::with_capacity(games.len() * RECORD_SIZE);
@@ -731,6 +766,13 @@ impl Database {
             let changes: Vec<_> = linked.iter().map(|&(i, l)| (uids[i], Some(l))).collect();
             self.commit_links(&changes)?;
         }
+        let medals: Vec<_> = games
+            .iter()
+            .zip(&uids)
+            .filter(|(g, _)| !g.medals.is_empty())
+            .map(|(g, u)| (*u, g.medals))
+            .collect();
+        self.medals.commit(&medals)?;
         write_all_at(&self.idx, &records, IDX_HEADER + u64::from(first) * RECORD_SIZE as u64)?;
         self.idx.sync_data()?;
         self.write_count(first + games.len() as u32)?;
@@ -751,7 +793,8 @@ impl Database {
     }
 
     /// Replaces a game: the new blob is appended and the record repointed.
-    /// The deleted flag is kept.
+    /// The deleted flag is kept, and so are its medals ([`medals`](Self::medals)):
+    /// a `Medals` tag in `game`, there since it was read from PGN, is dropped.
     pub fn replace(&mut self, id: GameId, game: &Game) -> Result<(), DbError> {
         let old = self.record(id)?;
         let prepared = PreparedGame::new(game);
@@ -1127,10 +1170,13 @@ impl Database {
         let new_ids = IdsFile::create(&new_path(IDS_FILE))?;
         let mut new_origins = None;
 
+        let mut new_medals = HashMap::new();
+
         let mut mapping = Vec::with_capacity(self.count as usize);
         let mut blob_len = BLOB_HEADER;
         let mut kept = 0u32;
         let mut start = 0;
+        let mut swap_medals = false;
         let result = (|| -> Result<(), DbError> {
             while start < self.count {
                 progress.check_cancelled()?;
@@ -1145,6 +1191,10 @@ impl Database {
                         continue;
                     }
                     out_uids.push(uid);
+                    let medals = self.medals.get(uid);
+                    if !medals.is_empty() {
+                        new_medals.insert(uid, medals);
+                    }
                     let mut blob = vec![0u8; r.blob_len as usize];
                     read_exact_at(&self.blob, &mut blob, r.blob_offset)?;
                     let mut n = *r;
@@ -1188,6 +1238,7 @@ impl Database {
             if links.is_some() {
                 self.links.as_ref().expect("read above").write_kept(&new_path(LINKS_FILE), kept)?;
             }
+            swap_medals = self.medals.write_kept(&new_path(MEDALS_FILE), &new_medals)?;
             Ok(())
         })();
         if let Err(e) = result {
@@ -1219,6 +1270,10 @@ impl Database {
             // Read again from the new file on next use.
             self.links = None;
             swapped.push(LINKS_FILE);
+        }
+        if swap_medals {
+            self.medals.replaced(new_medals);
+            swapped.push(MEDALS_FILE);
         }
         for name in swapped.into_iter().chain(NAME_FILES) {
             std::fs::rename(new_path(name), self.dir.join(name))?;
@@ -1467,6 +1522,59 @@ impl Database {
         Ok(out)
     }
 
+    // ---- medals (GAME-11) --------------------------------------------------
+
+    /// The medals of game `id`. They stay with it through edits, deletion,
+    /// undeletion and compactions.
+    pub fn medals(&self, id: GameId) -> Result<Medals, DbError> {
+        Ok(self.medals_of(id, 1)?.first().copied().unwrap_or_default())
+    }
+
+    /// The medals of games `start..start+len`, all of them games here. It
+    /// reads their permanent ids, unless no game has a medal.
+    pub(crate) fn medals_of(&self, start: GameId, len: u32) -> Result<Vec<Medals>, DbError> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let last = start.saturating_add(len - 1);
+        if last >= self.count {
+            return Err(DbError::NotFound(last));
+        }
+        if self.medals.is_empty() {
+            return Ok(vec![Medals::NONE; len as usize]);
+        }
+        Ok(self.ids.range(start, len)?.into_iter().map(|uid| self.medals.get(uid)).collect())
+    }
+
+    /// An error if `games.medals` can't be read (damaged, or a newer
+    /// version's): the games have no medals then, and can't get any.
+    pub(crate) fn check_medals(&self) -> Result<(), DbError> {
+        self.medals.check()
+    }
+
+    /// Gives games the medals `add` and takes `remove` from them, in one
+    /// crash-safe commit. Returns how many games changed. Nothing is written
+    /// if an id doesn't exist. The [`generation`](Self::generation) stays:
+    /// the games and all that is made from them are as they were.
+    pub fn change_medals(&mut self, ids: &[GameId], add: Medals, remove: Medals) -> Result<u32, DbError> {
+        if let Some(&bad) = ids.iter().find(|&&id| id >= self.count) {
+            return Err(DbError::NotFound(bad));
+        }
+        self.medals.check()?;
+        let mut changes = HashMap::new();
+        for &id in ids {
+            let uid = self.ids.get(id)?;
+            let old = self.medals.get(uid);
+            let new = old.without(remove).with(add);
+            if new != old {
+                changes.insert(uid, new);
+            }
+        }
+        let changes: Vec<(GameUid, Medals)> = changes.into_iter().collect();
+        self.medals.commit(&changes)?;
+        Ok(changes.len() as u32)
+    }
+
     /// Every game copied in with an origin ([`origin`](Self::origin)), by
     /// that origin: where a copy of another database (NET-03: a server's)
     /// has each of its games. Reads every game's permanent id and the
@@ -1537,6 +1645,17 @@ impl Database {
         Ok(game)
     }
 
+    /// [`read_game`](Self::read_game), its medals (GAME-11) with it as a
+    /// `Medals` tag: the game as a PGN export writes it.
+    pub fn read_game_to_export(&self, id: GameId) -> Result<Game, DbError> {
+        let mut game = self.read_game(id)?;
+        let medals = self.medals(id)?;
+        if !medals.is_empty() {
+            game.headers.set(MEDALS_TAG, &medals.to_tag());
+        }
+        Ok(game)
+    }
+
     /// A game as [`PreparedGame::new`] would prepare it, taken straight from
     /// the stored blob and record without decoding the moves: copying games
     /// to another database (DB-06) is then mostly I/O. The copy isn't marked
@@ -1565,7 +1684,8 @@ impl Database {
             extra: Vec::new(),
         };
         let content = FLAG_VARIATIONS | FLAG_COMMENTS | FLAG_ANNOTATIONS | FLAG_SETUP;
-        // Not its origin nor its link: a copy is another game, linked to nothing.
+        // Not its origin nor its link: a copy is another game, linked to
+        // nothing. Its medals aren't in the record: `copy_games` adds them.
         Ok(PreparedGame {
             headers,
             flags: rec.flags & content,
@@ -1573,9 +1693,12 @@ impl Database {
             blob,
             origin: None,
             link: None,
+            medals: Medals::NONE,
         })
     }
 
+    /// The row of a record already read, without its medals (they need its
+    /// permanent id: [`row`](Self::row) and [`rows`](Self::rows) have them).
     pub fn row_from_record(&self, id: GameId, rec: &IndexRecord) -> GameRow {
         let player = &self.names[NameKind::Player as usize];
         GameRow {
@@ -1598,11 +1721,12 @@ impl Database {
             has_annotations: rec.flags & FLAG_ANNOTATIONS != 0,
             has_setup: rec.flags & FLAG_SETUP != 0,
             opening: chess_core::openings::by_id(self.positions.opening_of(id)),
+            medals: Medals::NONE,
         }
     }
 
     pub fn row(&self, id: GameId) -> Result<GameRow, DbError> {
-        Ok(self.row_from_record(id, &self.record(id)?))
+        Ok(GameRow { medals: self.medals(id)?, ..self.row_from_record(id, &self.record(id)?) })
     }
 
     /// Rows for arbitrary ids (e.g. a page of a sorted list).
@@ -1614,7 +1738,11 @@ impl Database {
             && ids.windows(2).all(|w| w[1] == w[0] + 1)
         {
             let recs = self.records(first, ids.len() as u32)?;
-            return Ok(recs.iter().zip(first..).map(|(r, id)| self.row_from_record(id, r)).collect());
+            let medals = self.medals_of(first, recs.len() as u32)?;
+            return Ok((first..)
+                .zip(recs.iter().zip(medals))
+                .map(|(id, (r, medals))| GameRow { medals, ..self.row_from_record(id, r) })
+                .collect());
         }
         ids.iter().map(|&id| self.row(id)).collect()
     }
