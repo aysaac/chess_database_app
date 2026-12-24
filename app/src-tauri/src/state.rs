@@ -260,6 +260,9 @@ pub struct AppState {
     /// The searches for duplicate games (DB-08) in each database in the
     /// list, by handle. Lock order: `duplicates` before a database.
     pub duplicates: Mutex<HashMap<u32, DbDuplicates>>,
+    /// What the last checks and repairs (DB-12) found, until their dialogs
+    /// take it. Held only for that.
+    pub checks: Mutex<crate::commands::check::Checks>,
     /// The Reference tab's counted lines (OPEN-14). Held only to read or
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.

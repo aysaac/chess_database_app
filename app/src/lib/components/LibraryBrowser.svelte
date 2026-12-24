@@ -13,6 +13,7 @@
   import type { GameRowDto } from "../bindings/GameRowDto";
   import type { RecentDbDto } from "../bindings/RecentDbDto";
   import { ago } from "../sync";
+  import CheckDialog from "./CheckDialog.svelte";
   import Icon from "./Icon.svelte";
   import LibraryMiniBoard from "./LibraryMiniBoard.svelte";
 
@@ -85,6 +86,8 @@
   }
 
   let selected = $state<string | null>(null);
+  /** The database being checked (DB-12): one that doesn't open can be. */
+  let checking = $state<string | null>(null);
   let sample = $state<GameRowDto[] | null>(null);
   let sampleTotal = $state(0);
   let loading = $state(false);
@@ -225,6 +228,11 @@
           >
             <Icon name="star" size={16} />
           </button>
+          <button
+            title="Look for damaged games and files, and repair what can be repaired safely"
+            disabled={!current.exists}
+            onclick={() => (checking = current!.path)}>Check…</button
+          >
           <button class="primary" disabled={!current.exists} onclick={() => onOpen(current!.path)}
             >Open</button
           >
@@ -305,6 +313,17 @@
     </section>
   </div>
 </div>
+
+{#if checking}
+  <CheckDialog
+    path={checking}
+    onClose={() => (checking = null)}
+    onRepaired={() => {
+      void db.loadRecent();
+      if (current && current.path === checking) void pick(current);
+    }}
+  />
+{/if}
 
 {#snippet miniRow(entry: RecentDbDto)}
   <button class="mini-row row" class:selected={entry.path === selected} onclick={() => pick(entry)}>

@@ -1,6 +1,8 @@
 //! Serializable types shared with the frontend. TypeScript definitions are
 //! generated into `app/src/lib/bindings/` by `npm run bindings`.
 
+/// Checking and repairing a database (DB-12).
+pub mod check;
 /// ChessBase's cloud (NET-15).
 pub mod chessbase;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
