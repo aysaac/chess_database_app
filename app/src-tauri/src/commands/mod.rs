@@ -1,5 +1,5 @@
-pub mod chessbase;
 pub mod check;
+pub mod chessbase;
 pub mod clipboard;
 pub mod cross;
 pub mod crosstable;
