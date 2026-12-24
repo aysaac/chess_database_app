@@ -7,7 +7,8 @@
 // there the driver only opens an editor window, which runs the same script.
 // On the 56 games of testdata/pgn/reference.pgn: the list menu's "Analyse
 // 3 games…" with the selection chosen, its evaluations stored and shown in
-// the tab that has one of the games open, with the marks and better lines;
+// the tab that has one of the games open (marks and better lines are in
+// the Rust tests: these games have no blunders);
 // the ribbon's "Analyse games…" with the filter and with all games; the
 // engine pane's analysis stopped by the start, and the batch paused while
 // it's on again and going on after; Cancel in the status bar keeping the
@@ -91,12 +92,14 @@
     const total = db.info.games;
     expect(total === 56, "56 games, got " + total);
 
-    // Only the toy engine, so nothing here can start Stockfish.
-    for (const e of await api.listEngines()) await api.removeEngine(e.id);
+    // Only the toy engine, so nothing here can start Stockfish. It's added
+    // first: with an empty list the app looks for Stockfish again.
+    await until(() => analysis.engines.length || !analysis.loadingEngines, "the engines looked for");
     const exe = navigator.userAgent.includes("Windows") ? ".exe" : "";
-    const fake = (await api.addEngine(ROOT + "/target/debug/fake-uci" + exe))[0];
+    const fake = (await api.addEngine(ROOT + "/target/debug/fake-uci" + exe)).find((e) => e.name.startsWith("Fake"));
+    for (const e of await api.listEngines()) if (e.id !== fake.id) await api.removeEngine(e.id);
     await analysis.loadEngines();
-    expect(analysis.engines.length === 1 && analysis.defaultEngine.name.startsWith("Fake"), "the toy engine");
+    expect(analysis.engines.length === 1 && analysis.defaultEngine.name.startsWith("Fake"), "the toy engine, got " + JSON.stringify(analysis.engines.map((e) => e.name)));
 
     // The list's menu, on three selected games, one of them open in a tab.
     await until(() => rows().length > 5, "the games in the list");
