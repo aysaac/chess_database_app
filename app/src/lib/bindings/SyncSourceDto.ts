@@ -62,4 +62,12 @@ next: number | null, epoch: number | null,
  * The change of the server's journal of changed games the copy
  * has; none for a copy made before it had one.
  */
-seq: number | null, };
+seq: number | null, } | { "kind": "chessBase", 
+/**
+ * The account it's read with.
+ */
+user: string, 
+/**
+ * Its id there: a number, as text.
+ */
+database: string, name: string, };

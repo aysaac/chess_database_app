@@ -1,6 +1,9 @@
 // Typed wrappers around the Tauri commands in app/src-tauri/src/commands.
 import type { DbSyncDto } from "./bindings/DbSyncDto";
 import type { LimitPolicyDto } from "./bindings/LimitPolicyDto";
+import type { ChessBaseAccountDto } from "./bindings/ChessBaseAccountDto";
+import type { CloudDbDto } from "./bindings/CloudDbDto";
+import type { CloudPickDto } from "./bindings/CloudPickDto";
 import type { ServerAccountDto } from "./bindings/ServerAccountDto";
 import type { ServerDbDto } from "./bindings/ServerDbDto";
 import type { SyncSourceDto } from "./bindings/SyncSourceDto";
@@ -317,6 +320,18 @@ export const api = {
   studySyncResolve: (handle: number, uid: string, choice: SyncChoiceDto) =>
     invoke<number>("study_sync_resolve", { handle, uid, choice }),
 
+  // ChessBase's cloud (NET-15): read only.
+  /** Who is logged in to ChessBase (doesn't read the credential store). */
+  chessbaseAccount: () => invoke<ChessBaseAccountDto>("chessbase_account"),
+  /** Logs in with a name and password, used once: the app keeps ChessBase's token. */
+  chessbaseLogIn: (name: string, password: string) =>
+    invoke<ChessBaseAccountDto>("chessbase_log_in", { name, password }),
+  chessbaseLogOut: () => invoke<ChessBaseAccountDto>("chessbase_log_out"),
+  /** The databases the account can see in the cloud. */
+  chessbaseDatabases: () => invoke<CloudDbDto[]>("chessbase_databases"),
+  /** Copies cloud databases into new ones in `folder` (all into one named `together`), as a job. */
+  chessbaseDownload: (picks: CloudPickDto[], folder: string, together: string | null, auto: boolean) =>
+    invoke<number>("chessbase_download", { picks, folder, together, auto }),
   // Databases kept up to date, and the sign-in to the self-hosted server (NET-01, IO-10, NET-03).
   /** Who is signed in to the server, or the address to offer (doesn't read the credential store). */
   serverAccount: () => invoke<ServerAccountDto>("server_account"),

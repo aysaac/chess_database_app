@@ -1,0 +1,124 @@
+# Reading ChessBase cloud databases
+
+NET-15 (`chess_net::chessbase`) reads the cloud over way B, below. Sources: the cache ChessBase 16 left in the user's Windows VM, the
+public script of the My Games web app (`mygames.chessbase.com/all-classes.js`)
+ChessBase's help pages, and a read-only test against the server.
+
+## Ways in
+
+| | How | Gets | State |
+|---|---|---|---|
+| A | Read the local cache | Games ChessBase has already downloaded | Format decoded, below; not used |
+| B | Talk to the cloud server | Everything, live; could also write | Built, read only: NET-15 |
+| C | The user exports PGN, or copies to a `.cbh` | What they export | Works today with IO-01 / IO-03 |
+
+## A. The local cache
+
+`Documents\ChessBase\Cloud\<account>\<database>.*`. ChessBase downloads headers
+when a list is shown and moves when a game is opened. "Cache Cloud Database"
+(right-click) downloads every game. So a cache can lack moves: in the sample,
+132 games in 8 databases have headers and 14 have moves.
+
+| File | Holds |
+|---|---|
+| `.cbcloud` | Index: 6588-byte header (u32 version 2, header size, record size 224), then one record per game. Little-endian |
+| `.cbclhdr` | Players, event, site, date, ratings, result, ECO; a repertoire line's name |
+| `.cbclatt` | Source, annotator, federations and similar |
+| `.cbclmov` | Moves, variations and annotations |
+| `.ini` | View settings only |
+
+Index record: u32 size (84); u64 offsets into hdr, att, mov (at 4, 12, 20);
+u32 flags (28; bit 3 = moves cached); u32 game index (32); u32 sizes of hdr,
+att, mov (36, 40, 44); FILETIMEs from 48. The rest is unread. It contains stale
+memory (another database's name), so don't trust it.
+
+A data record is u32 BE size, u32 0, then `size` bytes. The next one starts at
+offset + 8 + size. Records end in filler (0x77, 0x88 or 0x99). Move records are
+in the order they were opened, so always go through the index.
+
+Move record body, nothing obfuscated:
+
+- u32 0, then u8 1 for the normal start position (else a set-up position),
+  then the annotations before move 1.
+- **Line:** length as u8, or two bytes `0x80|hi, lo` from 128 up; then moves.
+- **Move:** from, to, flags. Squares are `file*8 + rank` (a1=0, b1=8), as in
+  `.cbg`. Castling is the king's move. Flag 1: annotations follow. Flag 2:
+  variations follow (u8 count, then lines), replacing this move. Promotion:
+  bit 6 of `from` set, piece = 2 + (`to` >> 6), where 2 is the queen.
+- **Annotations:** u8 count, then each: u32 LE size, u16 BE type, u16 BE size,
+  data (size - 6). Types seen are `.cba`'s: 0x02 and 0x82 comments, 0x03
+  symbols, 0x05 arrows, plus 0x22 and 0x26, not decoded.
+
+Checked: all 14 cached games decode to the end, 19,196 moves including
+variations, every one legal; the index agrees with the files for all 132 games.
+Set-up positions (64 bytes by square, piece 1-6 for K Q N B R P, +8 for Black;
+i32 side; u8 en passant file from 1; u8 castling, 1 Q, 2 K, 4 q, 8 k; 2 bytes;
+u16 move number; u8 1 if it's the usual position after all) were checked on 5
+games from the server. Underpromotion is from the web app's reader, no sample.
+A null move is `0, 0`.
+
+## B. The server
+
+Tested on 2026-12-23 with the user's account, read-only: log in, list the
+databases (10, 356 games), load one game. Its moves were byte for byte the ones
+in the local cache. Later that day the app's own client loaded all 347 games
+not marked as deleted, with header batches. Writing and sharing are untested.
+
+- **Login:** a form POST to `https://users.chessbase.com` (`cmd=chk`), with the
+  name and password in base64 and a `key` computed from the name. It returns
+  JSON with a token. The password isn't needed after that: the WebSocket takes
+  the token with an empty password.
+- **Socket:** `wss://cloudserver.chessbase.com:6008`, binary messages. The
+  handshake gets no reply without an `Origin` header; any value does.
+- **Frame:** big-endian i16 type, i32 value, i32 sender, i16 subtype, i32
+  receiver (1 = server). Then the payload: u32 length and data, little-endian.
+- **After logon, each message sent also needs** an i32 sequence number (from 1)
+  between the header and the payload, and an i16 checksum at the end:
+  `sum(byte[i] + i) % 32767` over the data. Both big-endian. Without them the
+  server silently ignores the message. The logon itself has neither.
+- **Order:** send logon 7002; receive 7004 (our id) and 7013 (session bound);
+  then requests are answered.
+
+| Request (type 7400) | Reply |
+|---|---|
+| 1600 list databases | 1601: name, title, owner, game count, id; quota |
+| 1602 headers: u32 count, then per game u32 20, u64 database, u32 number, u64 0 | 1603 in bunches, each confirmed with 1615; an empty one (bunch 0) ends them |
+| 1604 load game (database id, game number) | 1605: compact header, then moves as in `.cbclmov` |
+
+- **Compact header** (sized): u16 kind, u32 number; White, Black (last, first
+  each), site, event as u8 length with a closing zero; 12 bytes; u16 Elo twice;
+  result (0 Black, 1 draw, 2 White, 3 a line) in 3 bytes; u32 date
+  (`y<<9 | m<<5 | d`); u16 plies; u8 round, u8 subround; 8 bytes; u16 ECO
+  (`(index + 1) << 7`); u16 flags (bit 0 deleted). No source or annotator.
+- **Change stamp:** a u64 after each header in a 1603. The games of the cache
+  that hadn't changed have the same stamp there; one edited since has a later
+  one. NET-15 only compares it.
+- It's undocumented and can change without notice. No public client was found.
+- The account terms (dated 2015) don't mention third-party clients, bots,
+  reverse engineering or export. § 4 makes the user keep the password
+  confidential and be the account's only user; § 7 allows restricting or
+  deleting an account for breaches of §§ 2 to 6. Newer or separate software
+  licence terms weren't checked.
+
+## What an update does (NET-15)
+
+`chess_net::chessbase::sync`; `chessbase.json` in the database's folder notes
+which game here is which cloud game (permanent id, number, stamp, a digest of
+both sides at the last update). Only reading messages can be sent (`Request`).
+
+| In ChessBase | Here | What happens |
+|---|---|---|
+| new | | comes in |
+| changed | as it was | replaced |
+| changed | edited | both kept: ChessBase's version is a new game, and later updates follow that one |
+| changed | open in a tab | waits for the next update |
+| changed | deleted | stays deleted |
+| deleted | any | stays, and the update says how many |
+| same games, new numbers (reorganised) | any | only the notes change |
+
+After a reorganisation a number may be another game: a changed game is then
+matched by number only if the players' names agree too, else it comes in as new.
+
+To try it without the app: `cargo run -p chess-net --example chessbase_cloud`
+(the name and password from `CHESSBASE_USER` and `CHESSBASE_PASSWORD`). Tests
+and the smoke run use a stand-in (`tests/standin_chessbase/`).

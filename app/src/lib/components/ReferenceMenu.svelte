@@ -13,7 +13,7 @@
 
   const reference = $derived(db.reference);
   const sections = $derived.by((): Section[] => {
-    const recent: Entry[] = db.recent.map((r) => ({ path: r.path, name: r.name, exists: r.exists }));
+    const recent: Entry[] = db.recent.slice(0, 12).map((r) => ({ path: r.path, name: r.name, exists: r.exists }));
     // The reference may never have been opened in the list.
     if (reference && !recent.some((r) => r.path === reference.path)) {
       recent.unshift({ path: reference.path, name: reference.name, exists: !!reference.info });

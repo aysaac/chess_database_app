@@ -1,12 +1,14 @@
 <script lang="ts">
-  // "New database": where its games come from (DB-02, NET-01, IO-10, NET-03).
-  // From scratch makes an empty one; the other three make one that fills
+  // "New database": where its games come from (DB-02, NET-01, IO-10, NET-03,
+  // NET-15).
+  // From scratch makes an empty one; the others make one that fills
   // itself from a Lichess or Chess.com account (or a Lichess study) or from
-  // the user's own server, and can keep up to date (SyncDialog).
+  // the user's own server, and can keep up to date (SyncDialog), or copies
+  // of ChessBase cloud databases (ChessBaseDialog).
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
-  export type NewSource = "scratch" | "server" | "online" | "study";
+  export type NewSource = "scratch" | "server" | "online" | "study" | "chessbase";
 
   let { onPick, onClose }: { onPick: (source: NewSource) => void; onClose: () => void } = $props();
 
@@ -31,6 +33,11 @@
       title: "From a Lichess study",
       text: "The chapters of a study, with comments, arrows and clock times. Update to get the chapters added since.",
     },
+    {
+      id: "chessbase",
+      title: "From ChessBase cloud",
+      text: "Copies of your cloud databases. Update to bring in what you change in ChessBase. Nothing is sent there.",
+    },
   ];
 </script>
 
@@ -44,6 +51,8 @@
             <Icon name="database-plus" size={28} />
           {:else if c.id === "server"}
             <Icon name="cloud-download" size={28} />
+          {:else if c.id === "chessbase"}
+            <Icon name="cloud" size={28} />
           {:else if c.id === "study"}
             <Icon name="book-down" size={28} />
           {:else}
@@ -118,6 +127,9 @@
   }
   .mark.server {
     background: #4a5f8a;
+  }
+  .mark.chessbase {
+    background: #7a4a2b;
   }
   .mark.study {
     background: #2b2b2b;

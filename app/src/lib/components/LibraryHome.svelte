@@ -9,6 +9,7 @@
   import { notices } from "../stores/notify.svelte";
   import Icon from "./Icon.svelte";
   import LibraryBrowser from "./LibraryBrowser.svelte";
+  import ChessBaseDialog from "./ChessBaseDialog.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
   import NewDatabaseDialog, { type NewSource } from "./NewDatabaseDialog.svelte";
   import SyncDialog from "./SyncDialog.svelte";
@@ -16,7 +17,9 @@
   let showSettings = $state(false);
   /** The new-database chooser, and the source it led to (not scratch). */
   let choosing = $state(false);
-  let source = $state<Exclude<NewSource, "scratch"> | null>(null);
+  let source = $state<Exclude<NewSource, "scratch" | "chessbase"> | null>(null);
+  /** Copies from ChessBase's cloud (NET-15). */
+  let chessbase = $state(false);
   let busy = $state(false);
 
   async function open(path: string) {
@@ -87,6 +90,7 @@
     onPick={(pick) => {
       choosing = false;
       if (pick === "scratch") void newDatabase();
+      else if (pick === "chessbase") chessbase = true;
       else source = pick;
     }}
   />
@@ -99,6 +103,16 @@
     onClose={() => (source = null)}
     onBack={() => {
       source = null;
+      choosing = true;
+    }}
+  />
+{/if}
+
+{#if chessbase}
+  <ChessBaseDialog
+    onClose={() => (chessbase = false)}
+    onBack={() => {
+      chessbase = false;
       choosing = true;
     }}
   />

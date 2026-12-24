@@ -16,7 +16,10 @@
 //! what a linked game holds on each side ([`study::layer`]).
 //! And the self-hosted server (NET-03, [`server`]): signing in, its
 //! databases, and a local copy of one kept up to date.
+//! And ChessBase's cloud (NET-15, [`chessbase`]): logging in, the account's
+//! databases, and local copies of them kept up to date.
 
+pub mod chessbase;
 mod chesscom;
 mod http;
 pub mod keys;
@@ -233,6 +236,21 @@ pub enum NetError {
         "the server's journal of changed games is behind the copy's: the server was probably restored from a backup, so the copy has changes the server doesn't, and can't tell what it missed. Make a new copy of it (New database, From my server)"
     )]
     ServerWentBack,
+    /// NET-15: ChessBase's cloud.
+    #[error("ChessBase refused the login. Check the name and the password")]
+    ChessBaseLoginRefused,
+    #[error("ChessBase no longer takes the saved login. Log in to ChessBase again")]
+    ChessBaseLoginExpired,
+    #[error("couldn't reach ChessBase ({0}). Check the internet connection and try again")]
+    ChessBaseUnreachable(String),
+    #[error(
+        "ChessBase's cloud can't be read right now: it may have changed ({0}). Nothing was changed here or in ChessBase. An app update may fix it"
+    )]
+    ChessBaseChanged(String),
+    #[error(
+        "the ChessBase account has no such cloud database any more: it was deleted, or isn't shared with you"
+    )]
+    NoSuchCloudDb,
 }
 
 /// A server's message after its error, if it sent one.

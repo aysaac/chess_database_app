@@ -2,6 +2,7 @@
 //! All state and logic live in Rust; the webview renders views and sends
 //! user intents.
 
+mod chessbase_login;
 mod commands;
 mod dto;
 mod engines;
@@ -251,6 +252,11 @@ pub fn run() {
             commands::sync::server_sign_in,
             commands::sync::server_sign_out,
             commands::sync::server_databases,
+            commands::chessbase::chessbase_account,
+            commands::chessbase::chessbase_log_in,
+            commands::chessbase::chessbase_log_out,
+            commands::chessbase::chessbase_databases,
+            commands::chessbase::chessbase_download,
             commands::sync::db_sync,
             commands::sync::set_db_sync,
             commands::sync::sync_database,

@@ -116,6 +116,16 @@ pub enum SyncSourceDto {
         #[ts(type = "number | null")]
         seq: Option<u64>,
     },
+    /// A database in ChessBase's cloud (NET-15): each update brings in what
+    /// changed there. How far it got is in the database's own folder.
+    #[serde(rename_all = "camelCase")]
+    ChessBase {
+        /// The account it's read with.
+        user: String,
+        /// Its id there: a number, as text.
+        database: String,
+        name: String,
+    },
 }
 
 impl SyncSourceDto {
@@ -158,6 +168,7 @@ impl SyncSourceDto {
             (Server { url, database, .. }, Server { url: u2, database: d2, .. }) => {
                 url == u2 && database == d2
             }
+            (ChessBase { database, .. }, ChessBase { database: d2, .. }) => database == d2,
             _ => false,
         }
     }
@@ -187,6 +198,7 @@ impl SyncSourceDto {
             SyncSourceDto::Player { reached, .. } => *reached = None,
             SyncSourceDto::Study { last_modified, .. } => *last_modified = None,
             SyncSourceDto::Server { next, epoch, seq, .. } => (*next, *epoch, *seq) = (None, None, None),
+            SyncSourceDto::ChessBase { .. } => {}
         }
         self
     }
@@ -199,6 +211,7 @@ impl SyncSourceDto {
             }
             SyncSourceDto::Study { name, .. } => format!("the study {name}"),
             SyncSourceDto::Server { name, url, .. } => format!("{name} on {}", host_of(url)),
+            SyncSourceDto::ChessBase { name, .. } => format!("{name} in ChessBase's cloud"),
         }
     }
 }

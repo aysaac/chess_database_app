@@ -51,6 +51,8 @@ export function describeSource(source: SyncSourceDto): string {
       return `Lichess study: ${source.name}${source.chapter ? " (one chapter)" : ""}`;
     case "server":
       return `${source.name} on ${hostOf(source.url)}`;
+    case "chessBase":
+      return `${source.name} in ChessBase's cloud`;
   }
 }
 
@@ -62,6 +64,7 @@ export function nameFor(source: SyncSourceDto): string {
     case "study":
       return source.name;
     case "server":
+    case "chessBase":
       return source.name;
   }
 }
@@ -69,14 +72,19 @@ export function nameFor(source: SyncSourceDto): string {
 /** When the last update ended, for the ribbon's tooltip; "never" if it hasn't run. */
 export function lastUpdate(sync: DbSyncDto | null, now: number): string {
   if (!sync || sync.lastUpdate === null) return "Not updated yet";
-  const minutes = Math.round((now - sync.lastUpdate) / 60000);
-  const when =
+  return `Updated ${ago(sync.lastUpdate, now)}${sync.lastResult ? `: ${sync.lastResult}` : ""}`;
+}
+
+/** How long before `now` a time was, in a few words. */
+export function ago(time: number, now: number): string {
+  const minutes = Math.round((now - time) / 60000);
+  return (
     minutes < 1
       ? "just now"
       : minutes < 60
         ? `${minutes} min ago`
         : minutes < 60 * 48
           ? `${Math.round(minutes / 60)} h ago`
-          : `${Math.round(minutes / 1440)} days ago`;
-  return `Updated ${when}${sync.lastResult ? `: ${sync.lastResult}` : ""}`;
+          : `${Math.round(minutes / 1440)} days ago`
+  );
 }

@@ -12,6 +12,7 @@
   import type { GameLineDto } from "../bindings/GameLineDto";
   import type { GameRowDto } from "../bindings/GameRowDto";
   import type { RecentDbDto } from "../bindings/RecentDbDto";
+  import { ago } from "../sync";
   import Icon from "./Icon.svelte";
   import LibraryMiniBoard from "./LibraryMiniBoard.svelte";
 
@@ -136,6 +137,12 @@
     }
   }
   let lineSeq = 0;
+
+  /** How a copy from ChessBase's cloud (NET-15) stands, in a few words. */
+  function cloudState(entry: RecentDbDto): string {
+    if (entry.updated === null) return "Not updated yet";
+    return entry.updateFailed ? "The last update failed" : `Updated ${ago(entry.updated, Date.now())}`;
+  }
 </script>
 
 <div class="browser">
@@ -227,10 +234,13 @@
           <p class="note">This database's folder can't be found any more.</p>
         {:else}
           <div class="stats row">
-            <span>{current.games != null ? `${formatCount(current.games)} games` : "—"}</span>
+            <span>{current.games != null ? `${formatCount(current.games)} ${current.games === 1 ? "game" : "games"}` : "—"}</span>
             <span class="soft"
               >{current.sizeBytes != null ? formatBytes(current.sizeBytes) : ""}</span
             >
+            {#if current.chessBase}
+              <span class="soft">ChessBase cloud · {cloudState(current)}</span>
+            {/if}
           </div>
 
           <div class="games-title">
@@ -313,6 +323,11 @@
     {#if library.isFavorite(entry.path)}
       <span class="fav-badge"><Icon name="star" size={12} /></span>
     {/if}
+    {#if entry.chessBase}
+      <span class="cloud-badge" class:failed={entry.updateFailed} title="From ChessBase cloud"
+        ><Icon name="cloud" size={14} /></span
+      >
+    {/if}
     <div class="badge" style:opacity={entry.exists ? 1 : 0.5}>
       <Icon name={inferDbIcon(entry.name)} size={22} />
     </div>
@@ -320,10 +335,13 @@
     <div class="card-meta">
       {entry.exists
         ? entry.games != null
-          ? `${formatCount(entry.games)} games`
+          ? `${formatCount(entry.games)} ${entry.games === 1 ? "game" : "games"}`
           : ""
         : "Not found"}
     </div>
+    {#if entry.exists && entry.chessBase}
+      <div class="card-meta" class:failed={entry.updateFailed}>{cloudState(entry)}</div>
+    {/if}
   </button>
 {/snippet}
 
@@ -515,6 +533,18 @@
     top: 10px;
     right: 10px;
     color: var(--brass);
+  }
+
+  .cloud-badge {
+    position: absolute;
+    top: 10px;
+    right: 28px;
+    color: var(--ink-soft);
+  }
+
+  .cloud-badge.failed,
+  .card-meta.failed {
+    color: var(--danger);
   }
 
   .badge {

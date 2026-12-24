@@ -4,4 +4,13 @@ export type RecentDbDto = { path: string, name: string, exists: boolean,
 /**
  * `None` when `exists` is false, or it couldn't be read (not a database any more, say).
  */
-games: number | null, sizeBytes: number | null, };
+games: number | null, sizeBytes: number | null, 
+/**
+ * It's a copy from ChessBase's cloud (NET-15).
+ */
+chessBase: boolean, 
+/**
+ * When it was last updated from its online sources (ms since the
+ * epoch), and whether that failed.
+ */
+updated: number | null, updateFailed: boolean, };

@@ -13,7 +13,9 @@ use crate::dto::sync::{DbSyncDto, LimitPolicyDto, SyncSourceDto};
 use crate::dto::{HeaderQueryDto, NameKindDto, OnlineSiteDto, SortSpecDto, SpeedDto};
 
 const FILE: &str = "settings.json";
-const MAX_RECENT: usize = 12;
+/// Room for a ChessBase account's databases (NET-15: up to 20, all added at
+/// once) next to the user's own: the library lists these. Menus show fewer.
+const MAX_RECENT: usize = 60;
 /// Databases whose list view is remembered; the least recently used go.
 const MAX_VIEWS: usize = 50;
 /// Downloads remembered per database (NET-01), the most recent first.
@@ -250,6 +252,9 @@ pub struct Settings {
     /// Who is signed in to the self-hosted server (NET-03), while its token
     /// is in the OS's credential store.
     pub server: Option<ServerUser>,
+    /// Who is logged in to ChessBase's cloud (NET-15), while the token is in
+    /// the OS's credential store.
+    pub chessbase: Option<String>,
     /// Counts the changes to `ui` since start-up (not saved). Every window
     /// keeps its own copy of the preferences (DB-07), and two changes to the
     /// same one can reach a window in either order, so each carries the

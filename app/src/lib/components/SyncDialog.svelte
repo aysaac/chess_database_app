@@ -27,6 +27,7 @@
   import type { ColorDto } from "../bindings/ColorDto";
   import type { LimitPolicyDto } from "../bindings/LimitPolicyDto";
   import { db, inDocuments } from "../stores/db.svelte";
+  import ChessBaseAccount from "./ChessBaseAccount.svelte";
   import LichessAccount from "./LichessAccount.svelte";
   import Modal from "./Modal.svelte";
   import type { StudyInfoDto } from "../bindings/StudyInfoDto";
@@ -48,7 +49,7 @@
 
   let sources = $state<SyncSourceDto[]>([]);
   let auto = $state(true);
-  let kind = $state<"player" | "study" | "server">("player");
+  let kind = $state<"player" | "study" | "server" | "chessBase">("player");
 
   type Kind = typeof kind;
   /**
@@ -70,6 +71,7 @@
     player: "A player's games",
     study: "A Lichess study",
     server: "My server",
+    chessBase: "ChessBase cloud",
   };
   let error = $state("");
   let busy = $state(false);
@@ -327,7 +329,9 @@
   <p class="intro">
     {mode === "new"
       ? "Make a database that fills itself from where your games are, then keeps up with them."
-      : "Games come from the sources below. An update brings only the new ones."}
+      : allowed[0] === "chessBase"
+        ? "Games come from ChessBase's cloud. An update brings in the new ones and the ones changed there."
+        : "Games come from the sources below. An update brings only the new ones."}
   </p>
 
   <fieldset>
@@ -347,6 +351,16 @@
     </ul>
   </fieldset>
 
+  {#if allowed[0] === "chessBase"}
+    <fieldset>
+      <legend>ChessBase</legend>
+      <ChessBaseAccount />
+      <p class="soft">
+        An update brings in what changed in ChessBase and sends nothing. For your other cloud databases, use New
+        database, From ChessBase cloud.
+      </p>
+    </fieldset>
+  {:else}
   <fieldset disabled={busy}>
     <legend>Add a source</legend>
     {#if allowed.length > 1}
@@ -504,6 +518,7 @@
       >
     {/if}
   </fieldset>
+  {/if}
 
   {#if allowed[0] === "player"}
     <fieldset>

@@ -89,6 +89,30 @@ pub fn apply_annotations(game: &mut Game, order: &[Option<NodeId>], record: &[u8
     read
 }
 
+/// The same for annotations already matched to their nodes, as (node, type,
+/// data): ChessBase's cloud (NET-15) keeps them with the moves, in `.cba`'s
+/// types and data.
+pub fn apply_to_nodes(game: &mut Game, items: &[(NodeId, u8, &[u8])]) {
+    let mut comments = Vec::new();
+    for &(node, kind, data) in items {
+        apply_item(game, node, kind, data, &mut comments);
+    }
+    apply_comments(game, &comments);
+}
+
+fn apply_item(game: &mut Game, node: NodeId, kind: u8, data: &[u8], comments: &mut Vec<Comment>) {
+    match kind {
+        TYPE_COMMENT_AFTER | TYPE_COMMENT_BEFORE if data.len() >= 2 => {
+            let text = decode_text(&data[2..]);
+            if !text.is_empty() {
+                let before = kind == TYPE_COMMENT_BEFORE;
+                comments.push(Comment { node, before, language: data[1], text });
+            }
+        }
+        _ => apply_one(game, node, kind, data),
+    }
+}
+
 fn read_annotations(
     game: &mut Game,
     order: &[Option<NodeId>],
@@ -113,20 +137,7 @@ fn read_annotations(
                 None => continue,
             }
         };
-        match kind {
-            TYPE_COMMENT_AFTER | TYPE_COMMENT_BEFORE if data.len() >= 2 => {
-                let text = decode_text(&data[2..]);
-                if !text.is_empty() {
-                    comments.push(Comment {
-                        node,
-                        before: kind == TYPE_COMMENT_BEFORE,
-                        language: data[1],
-                        text,
-                    });
-                }
-            }
-            _ => apply_one(game, node, kind, data),
-        }
+        apply_item(game, node, kind, data, comments);
     }
     Ok(())
 }

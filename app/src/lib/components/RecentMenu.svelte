@@ -16,7 +16,7 @@
   {compact}
   onopen={() => db.loadRecent()}
 >
-  {#each db.recent as r (r.path)}
+  {#each db.recent.slice(0, 12) as r (r.path)}
     <div class="item" class:missing={!r.exists}>
       <button
         role="menuitem"

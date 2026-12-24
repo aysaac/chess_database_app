@@ -1,6 +1,8 @@
 //! Serializable types shared with the frontend. TypeScript definitions are
 //! generated into `app/src/lib/bindings/` by `npm run bindings`.
 
+/// ChessBase's cloud (NET-15).
+pub mod chessbase;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
 /// A database kept in step with a Lichess study (NET-13, the Sync button).
@@ -892,6 +894,13 @@ pub struct RecentDbDto {
     pub games: Option<u32>,
     #[ts(type = "number | null")]
     pub size_bytes: Option<u64>,
+    /// It's a copy from ChessBase's cloud (NET-15).
+    pub chess_base: bool,
+    /// When it was last updated from its online sources (ms since the
+    /// epoch), and whether that failed.
+    #[ts(type = "number | null")]
+    pub updated: Option<i64>,
+    pub update_failed: bool,
 }
 
 /// The frontend's saved preferences (INF-02), as of `revision` (see

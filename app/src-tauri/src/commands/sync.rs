@@ -133,6 +133,7 @@ fn normalized(source: SyncSourceDto) -> AppResult<SyncSourceDto> {
             epoch,
             seq,
         },
+        source @ SyncSourceDto::ChessBase { .. } => source,
     })
 }
 
@@ -452,11 +453,22 @@ fn run_update(
             }
             room = Some(u64::from(limit - live));
         }
+        if let SyncSourceDto::ChessBase { .. } = source {
+            // It also changes games, so it says more than how many are new.
+            out.push(match crate::commands::chessbase::update_source(state, db, source, ctx) {
+                Ok(text) => Outcome { text, failed: false },
+                Err(NetError::Cancelled) => return Err(JobError::Cancelled),
+                Err(NetError::Db(e)) => return Err(to_job_error(e)),
+                Err(e) => Outcome { text: format!("{what}: {e}"), failed: true },
+            });
+            continue;
+        }
         let mut notes = Vec::new();
         let result = match source {
             SyncSourceDto::Player { .. } => update_player(state, db, path, source, room, newest, ctx),
             SyncSourceDto::Study { .. } => update_study(state, db, path, source, ctx),
             SyncSourceDto::Server { .. } => update_server(state, db, path, source, ctx, &mut notes),
+            SyncSourceDto::ChessBase { .. } => unreachable!("done above"),
         };
         let notes: String = notes.iter().map(|n| format!(", {n}")).collect();
         out.push(match result {

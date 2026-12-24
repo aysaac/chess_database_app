@@ -6,6 +6,7 @@ use std::path::Path;
 use chess_db::Database;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::dto::sync::SyncSourceDto;
 use crate::dto::{RecentDbDto, UiPrefChangeDto, UiPrefsDto};
 use crate::error::AppResult;
 use crate::state::AppState;
@@ -15,10 +16,13 @@ pub const UI_PREF_EVENT: &str = "ui-pref";
 
 #[tauri::command]
 pub async fn recent_databases(state: State<'_, AppState>) -> AppResult<Vec<RecentDbDto>> {
-    let paths = state.settings.lock().expect("settings lock").recent_databases.clone();
+    let paths: Vec<_> = {
+        let s = state.settings.lock().expect("settings lock");
+        s.recent_databases.iter().map(|p| (p.clone(), s.synced(p).cloned())).collect()
+    };
     Ok(paths
         .into_iter()
-        .map(|p| {
+        .map(|(p, sync)| {
             let exists = p.is_dir();
             let counted = if exists { count(&state, &p) } else { None };
             RecentDbDto {
@@ -27,6 +31,11 @@ pub async fn recent_databases(state: State<'_, AppState>) -> AppResult<Vec<Recen
                 exists,
                 games: counted.map(|(games, _)| games),
                 size_bytes: counted.map(|(_, size)| size),
+                chess_base: sync
+                    .as_ref()
+                    .is_some_and(|s| s.sources.iter().any(|s| matches!(s, SyncSourceDto::ChessBase { .. }))),
+                updated: sync.as_ref().and_then(|s| s.last_update),
+                update_failed: sync.is_some_and(|s| s.last_failed),
             }
         })
         .collect())

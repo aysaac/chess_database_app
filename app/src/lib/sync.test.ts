@@ -38,6 +38,9 @@ test("sources are described in a few words", () => {
   };
   assert.equal(describeSource(server), "My games on chess.example.com");
   assert.equal(nameFor(server), "My games");
+  const cloud: SyncSourceDto = { kind: "chessBase", user: "me", database: "7", name: "Openings" };
+  assert.equal(describeSource(cloud), "Openings in ChessBase's cloud");
+  assert.equal(nameFor(cloud), "Openings");
   assert.equal(nameFor(player), "hikaru (Chess.com)");
   assert.equal(hostOf("http://192.168.1.2:8080"), "192.168.1.2:8080");
 });

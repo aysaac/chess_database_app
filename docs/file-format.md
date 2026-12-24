@@ -19,6 +19,7 @@ A database is a directory named `<Name>.chessdb/`:
 | `games.ids` | 16-byte header, then each game's permanent id (see [below](#permanent-game-ids)) |
 | `games.origins` | 16-byte header, then the origin of each game copied in from another database |
 | `games.links` | 32-byte header, then the games' links to Lichess study chapters (NET-13; see [below](#gameslinks)); only once a game was linked |
+| `chessbase.json` | Which games are which ChessBase cloud games (NET-15; `chess_net::chessbase::sync`, [`chessbase-cloud.md`](chessbase-cloud.md)); only in a copy of a cloud database. Not part of the format: chess-db neither reads nor writes it |
 | `players.names` | Name table for White/Black |
 | `events.names` | Name table for Event |
 | `sites.names` | Name table for Site |
