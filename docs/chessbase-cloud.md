@@ -9,7 +9,7 @@ ChessBase's help pages, and a read-only test against the server.
 | | How | Gets | State |
 |---|---|---|---|
 | A | Read the local cache | Games ChessBase has already downloaded | Format decoded, below; not used |
-| B | Talk to the cloud server | Everything, live, both ways | Reading built and in the app: NET-15. Writing built in `chess-net` only, not yet tried on the real server |
+| B | Talk to the cloud server | Everything, live, both ways | Reading built and in the app: NET-15. Writing built in `chess-net` only |
 | C | The user exports PGN, or copies to a `.cbh` | What they export | Works today with IO-01 / IO-03 |
 
 ## A. The local cache
@@ -62,8 +62,8 @@ A null move is `0, 0`.
 Tested on 2026-12-23 with the user's account, read-only: log in, list the
 databases (10, 356 games), load one game. Its moves were byte for byte the ones
 in the local cache. Later that day the app's own client loaded all 347 games
-not marked as deleted, with header batches. Writing (below) is known only
-from the web app's script; sharing is untested.
+not marked as deleted, with header batches. Writing (below) was tried on
+2026-12-24, only in databases made for it; sharing is untested.
 
 - **Login:** a form POST to `https://users.chessbase.com` (`cmd=chk`), with the
   name and password in base64 and a `key` computed from the name. It returns
@@ -91,7 +91,7 @@ Messages that change something. `Request` has only the first two:
 | Message (type 7400) | Answer |
 |---|---|
 | 1616 create database: string name, i32 code page (1252), 16-byte client id | 1617: i32 result (0 made, -1 the name exists, -2 no space, -3 too many databases), u64 id, string name |
-| 1606 save game: u64 database, i32 number (0: a new game, else over that one), 16-byte client id, u64 0, compact header, i32 0, moves | None. Clients with the database open get a notice: 1608 games changed, 1609 games added |
+| 1606 save game: u64 database, i32 number (0: a new game, else over that one), 16-byte client id, u64 0, compact header, i32 0, moves | 1613: u64 database, i32 (0 seen). Saves sent before it comes are stored in any order. Clients with the database open get a notice: 1608 games changed, 1609 games added |
 | 1628 save many games | 1629 |
 | 1620 mark games as deleted, 1621 reorganise, 1618 delete database, 1623 copy games between databases | 1622, 1619, 1625 for the last three |
 
@@ -158,7 +158,8 @@ asked for again next time; the others come in.
    last update saw. (Between that load and the save, a moment, someone else's
    change would be lost: the server has no "save if unchanged".) A game deleted
    on either side isn't sent, and nothing is ever deleted there.
-3. The server confirms no save. So each game is noted in `chessbase.json`
+3. Games go one at a time, each once the one before is answered, so they keep
+   their order. The answer doesn't say that a game is there. So each game is noted in `chessbase.json`
    before it goes, by the content it will have there; the update that finds
    that content links it to the game here. After a crash or a lost connection
    the next one finds it the same way, and nothing goes twice. If the first

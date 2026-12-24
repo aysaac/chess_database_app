@@ -68,6 +68,9 @@ pub struct State {
     pub create_result: i32,
     /// Once this many games were saved, it takes one more and breaks.
     pub break_after_saves: Option<usize>,
+    /// A message came before the answer to a save: the real server then
+    /// stores games in any order.
+    pub hurried: bool,
 }
 
 pub struct Standin {
@@ -341,6 +344,16 @@ fn serve(s: TcpStream, state: &Mutex<State>) -> Result<(), Box<dyn std::error::E
                 if breaks {
                     return Ok(());
                 }
+                drop(s);
+                std::thread::sleep(std::time::Duration::from_millis(3));
+                let tcp = ws.get_ref();
+                tcp.set_nonblocking(true)?;
+                let more = tcp.peek(&mut [0]).is_ok();
+                tcp.set_nonblocking(false)?;
+                state.lock().unwrap().hurried |= more;
+                let mut out = id.to_le_bytes().to_vec();
+                out.extend([0; 4]);
+                answer(&mut ws, 7400, 1613, &out)?;
             }
             _ => state.lock().unwrap().writes.push(sub),
         }

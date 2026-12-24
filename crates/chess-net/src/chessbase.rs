@@ -59,6 +59,7 @@ const REFUSALS: [i16; 7] = [7005, 7009, 7010, 7011, 7012, 7014, 7350];
 const DATABASES: i16 = 1601;
 const HEADERS: i16 = 1603;
 const GAME: i16 = 1605;
+const SAVED: i16 = 1613;
 const CREATED: i16 = 1617;
 /// Rights in the list of databases: may save, owns it.
 const MAY_WRITE: i32 = 0x8_0000 | 0x20_0000;
@@ -719,15 +720,17 @@ impl Session<'_> {
     }
 
     /// Saves a game ([`write::body`]) in database `id`: over game `number`,
-    /// or as a new one. The server says nothing back; a list read after it
-    /// shows whether it's there.
+    /// or as a new one, and waits for the answer: saves sent together are
+    /// stored in any order. Whether the game is there, only a list shows.
     fn save(&mut self, id: u64, number: Option<u32>, body: &[u8]) -> Result<(), NetError> {
         let number = number.unwrap_or(0);
         let mut body = body.to_vec();
         // Its header has the number too.
         body[6..10].copy_from_slice(&number.to_le_bytes());
         let out = Out::default().u64(id).u32(number).raw(&self.guid).u64(0).raw(&body);
-        self.send(Request::SaveGame, &out.0)
+        self.send(Request::SaveGame, &out.0)?;
+        self.receive(|a| (a.kind, a.sub) == (CLOUD, SAVED))?;
+        Ok(())
     }
 
     /// The list entries of games 1 to `games` of database `id`, by number;

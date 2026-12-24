@@ -112,7 +112,13 @@ fn try_write(s: &mut Session, folder: &Path) -> Result<(), Any> {
     for g in read_pgn_str(GAMES) {
         db.lock().expect("lock").append(&g)?;
     }
-    println!("three new games: {:?}", send::send(s, d.id, &db, &Vec::new, &NoProgress)?);
+    for i in 0..12 {
+        let g = &read_pgn_str(&format!("[White \"Order {i}\"]\n\n1. e4 *\n"))[0];
+        db.lock().expect("lock").append(g)?;
+    }
+    let start = Instant::now();
+    println!("15 new games: {:?}", send::send(s, d.id, &db, &Vec::new, &NoProgress)?);
+    println!("in {:.1?}", start.elapsed());
     {
         let mut db = db.lock().expect("lock");
         let mut g = db.read_game(2)?;

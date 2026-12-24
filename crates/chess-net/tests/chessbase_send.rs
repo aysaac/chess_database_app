@@ -243,11 +243,10 @@ fn a_connection_lost_on_the_way_sends_nothing_twice() {
     b.s.state.lock().unwrap().break_after_saves = None;
     let sent = b.send();
     assert_eq!(sent.problems, [""; 0]);
-    let mut there = b.there();
-    assert_eq!((there.len(), b.here()), (60, 60));
-    there.sort();
-    there.dedup();
-    assert_eq!(there.len(), 60);
+    // In the order they have here, one at a time.
+    let wanted: Vec<String> = (0..60).map(|i| format!("Game {i}: 1. e4 *")).collect();
+    assert_eq!((b.there(), b.here()), (wanted, 60));
+    assert!(!b.s.state.lock().unwrap().hurried);
 }
 
 #[test]

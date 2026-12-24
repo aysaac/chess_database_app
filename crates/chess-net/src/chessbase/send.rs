@@ -23,7 +23,7 @@ use super::sync::{Sending, Update, digest, file_of, read_links, update, write_li
 use super::{CloudDb, Session, write};
 use crate::NetError;
 
-/// New games noted, sent and answered for at a time.
+/// New games noted at a time, then sent one after the other.
 const AT_ONCE: usize = 25;
 const PAUSE: Duration = Duration::from_millis(500);
 
@@ -166,8 +166,6 @@ impl Sender<'_, '_> {
         for (job, body) in &going {
             self.session.save(self.id, job.over, body)?;
         }
-        // Its answer comes once it has taken those before it.
-        self.database()?;
         Ok(())
     }
 
