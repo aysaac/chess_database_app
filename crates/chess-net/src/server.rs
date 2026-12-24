@@ -499,6 +499,12 @@ pub fn copy_into(
             "no journal of changed games: the server is older than the app; update it",
         ));
     };
+    // A journal behind the copy's: the server was restored from an older
+    // backup. Its next changes would be numbered below what the copy has
+    // taken, and never be heard of.
+    if from.and_then(|m| m.seq).is_some_and(|seq| seq > latest) {
+        return Err(NetError::ServerWentBack);
+    }
     let base = format!("{url}/api/databases/{}", crate::http::encode(id));
     let mut local = Local { db, map: None };
     let mut out = ServerCopy {
@@ -659,22 +665,20 @@ fn changes_into(
         if !changes.games.is_empty() {
             let db = local.db;
             let map = local.map()?;
-            // Which to apply, asked of the caller before the database is
-            // locked (`keep_local` may take locks of its own).
-            let mut todo = Vec::with_capacity(changes.games.len());
+            let mut db = db.lock().expect("db lock");
             for c in &changes.games {
                 let uid = uid_of(url, &c.uid)?;
                 // Not copied yet (it comes with its part), or from before.
                 let Some(&slot) = map.get(&uid) else { continue };
+                // Asked holding the database: an edit here notes itself
+                // (`keep_local`) before it's written, which needs the
+                // database, so a game is either noted by now or written
+                // after this change, and the edit wins either way. (The
+                // caller's answer takes its own lock, and never asks for
+                // a database while holding it.)
                 if keep_local(uid) {
                     out.kept += 1;
-                } else {
-                    todo.push((slot, c));
-                }
-            }
-            let mut db = db.lock().expect("db lock");
-            for (slot, c) in todo {
-                if apply(&mut db, slot, url, c.game.as_ref())? {
+                } else if apply(&mut db, slot, url, c.game.as_ref())? {
                     out.changed += 1;
                 }
             }
@@ -826,7 +830,14 @@ pub fn push_edits(
             }
         };
         // The edit, kept as a new game here; then the server's version.
-        db.lock().expect("db lock").append(&game)?;
+        {
+            let mut d = db.lock().expect("db lock");
+            let copy = d.append(&game)?;
+            // A game deleted here stays deleted: not a live copy of it.
+            if deleted {
+                d.set_deleted(copy, true)?;
+            }
+        }
         out.kept_as_new += 1;
         if gone {
             db.lock().expect("db lock").set_deleted(slot, true)?;

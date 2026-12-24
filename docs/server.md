@@ -457,8 +457,12 @@ deletion and compaction. Every route that edits takes them
   on from there, and the games the compaction removed (deleted ones) come
   as `game: null` in the journal.
 - **Restoring a backup** takes the journal back to the backup's time too:
-  copies made after it may have numbers ahead of it, and miss changes made
-  since the restore until their games change again. Make such copies again.
+  copies made after it may have numbers ahead of it. An update whose copy
+  is ahead of the journal's latest change refuses
+  (`NetError::ServerWentBack`: make the copy again); one that has caught
+  up past the old numbers again can't tell, and misses changes made since
+  the restore until their games change again. Make copies again after a
+  restore.
 
 ### The desktop app's copy
 
@@ -557,11 +561,14 @@ CHESS_SERVER_BACKUP_KEY_FILE=/etc/chess-server/backup.key chess-server serve
 ```
 
 - Each file is written as `<name>.enc`: XChaCha20-Poly1305 in the STREAM
-  construction, in chunks of 64 KiB, with the file's path in the backup as
-  associated data, so a file that was changed, cut short, reordered or put
-  in another's place fails to decrypt. A backup's `ENCRYPTED` file names
-  its key's id (the first 8 bytes of the key's SHA-256), which the admin's
-  Backups page shows; the key never leaves its file.
+  construction, in chunks of 64 KiB, with the backup's random id and the
+  file's path in the backup as associated data, so a file that was changed,
+  cut short, reordered, put in another's place or taken from another backup
+  fails to decrypt. `BACKUP.enc`, written last, is the sealed list of the
+  files: a backup with one missing or added is refused too. A backup's
+  `ENCRYPTED` file names its key's id (the first 8 bytes of the key's
+  SHA-256) and the backup's id; the key's id is what the admin's Backups
+  page shows. The key never leaves its file.
 - The copy of the store is made in the data directory's `tmp/` and only
   its encrypted copy goes to the backup folder.
 - **Keep the key safe and away from the backups**: without it they can't

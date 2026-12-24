@@ -12,10 +12,14 @@
 //! - **A file**: `CHSBKE01`, a random 19-byte nonce, then the content in
 //!   chunks of 64 KiB, each sealed with XChaCha20-Poly1305 in the STREAM
 //!   construction (a counter and a last-chunk flag in each nonce), with the
-//!   file's path in the backup as associated data. A changed, cut short,
-//!   reordered or swapped file fails to decrypt; nothing is written from
-//!   a chunk before its tag is checked.
-//! - **Restoring**: `chess-server backup decrypt --key FILE BACKUP OUT`
+//!   backup's random id and the file's path in the backup as associated
+//!   data. A changed, cut short or reordered file, or one put in another
+//!   file's place or taken from another backup, fails to decrypt; nothing
+//!   is written from a chunk before its tag is checked.
+//! - **The set of files**: a sealed list of them (`BACKUP.enc`), written
+//!   last, so a backup with a file missing or added is refused too: its
+//!   files are each sound, but together they aren't the backup that was made.
+//! - **Restoring**: `chess-server backup decrypt KEYFILE BACKUP OUT`
 //!   writes the plain backup to a new folder, then it's restored as any
 //!   other (`docs/server.md`, Backups).
 //!
@@ -40,6 +44,8 @@ const TAG: usize = 16;
 /// The suffix of an encrypted file, and the file saying a backup is one.
 pub const SUFFIX: &str = ".enc";
 pub const MARKER: &str = "ENCRYPTED";
+/// The sealed list of a backup's files, as `BACKUP.enc` at its top.
+pub const MANIFEST: &str = "BACKUP";
 
 /// A backup key.
 #[derive(Clone)]
@@ -210,15 +216,34 @@ pub fn decrypt_file(key: &BackupKey, from: &Path, to: &Path, aad: &str) -> io::R
     result
 }
 
-/// The marker file's text for a backup made with `key`.
-pub fn marker(key: &BackupKey) -> String {
-    format!("chess-server encrypted backup, version 1\nkey {}\n", key.id())
+/// A new backup's id: 16 random bytes as 32 hex digits. It's in every
+/// file's associated data, so files of one backup don't pass for another's.
+pub fn new_backup_id() -> String {
+    let mut id = [0u8; 16];
+    getrandom::fill(&mut id).expect("the OS random number generator works");
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The marker file's text for backup `backup_id`, made with `key`.
+pub fn marker(key: &BackupKey, backup_id: &str) -> String {
+    format!("chess-server encrypted backup, version 2\nkey {}\nbackup {backup_id}\n", key.id())
+}
+
+fn marker_field(backup: &Path, field: &str) -> Option<String> {
+    let text = std::fs::read_to_string(backup.join(MARKER)).ok()?;
+    let prefix = format!("{field} ");
+    text.lines().find_map(|l| l.strip_prefix(prefix.as_str())).map(|k| k.trim().to_owned())
 }
 
 /// The id of the key a backup's marker names, if the backup is encrypted.
 pub fn marker_key(backup: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(backup.join(MARKER)).ok()?;
-    text.lines().find_map(|l| l.strip_prefix("key ")).map(|k| k.trim().to_owned())
+    marker_field(backup, "key")
+}
+
+/// A file's associated data: the backup's id, then its path in the backup
+/// (`rel`, parts joined by `/`, the same on every system).
+pub fn aad(backup_id: &str, rel: &str) -> String {
+    format!("{backup_id}/{rel}")
 }
 
 /// The files under `dir`, as paths relative to it, folders first.
@@ -242,6 +267,32 @@ pub fn aad_of(rel: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
+/// The encrypted files of `backup` (not the manifest), as the paths the
+/// manifest lists, sorted.
+fn sealed_files(backup: &Path) -> io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    files_under(backup, Path::new(""), &mut files)?;
+    let manifest = format!("{MANIFEST}{SUFFIX}");
+    let mut names: Vec<String> = files
+        .iter()
+        .map(|rel| aad_of(rel))
+        .filter(|name| name.ends_with(SUFFIX) && *name != manifest)
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+/// Seals the list of `backup`'s encrypted files, as its last file.
+pub fn seal_manifest(key: &BackupKey, backup_id: &str, backup: &Path) -> io::Result<()> {
+    let list = sealed_files(backup)?.join("\n");
+    let plain = backup.join(format!("{MANIFEST}.list"));
+    std::fs::write(&plain, list)?;
+    let result =
+        encrypt_file(key, &plain, &backup.join(format!("{MANIFEST}{SUFFIX}")), &aad(backup_id, MANIFEST));
+    let _ = std::fs::remove_file(&plain);
+    result
+}
+
 /// Decrypts the encrypted backup `backup` into the new folder `out`, as a
 /// plain backup to restore from; how many files. `out` must not exist (it's
 /// written as `<out>.partial` and renamed once complete).
@@ -255,22 +306,48 @@ pub fn decrypt_backup(key: &BackupKey, backup: &Path, out: &Path) -> io::Result<
     if out.exists() {
         return Err(io::Error::new(ErrorKind::AlreadyExists, format!("{} exists already", out.display())));
     }
+    let Some(backup_id) = marker_field(backup, "backup") else {
+        return Err(bad(format!("{}: its {MARKER} file has no backup id", backup.display())));
+    };
     let mut partial = out.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
+    if partial.exists() {
+        // A run cut short left it, or it's someone's: not ours to delete.
+        return Err(io::Error::new(
+            ErrorKind::AlreadyExists,
+            format!("{} exists already: remove it, or choose another folder", partial.display()),
+        ));
+    }
     let result = (|| {
-        let mut files = Vec::new();
-        files_under(backup, Path::new(""), &mut files)?;
+        std::fs::create_dir_all(&partial)?;
+        // The list of files first: what's there must be what was made.
+        let list = partial.join(format!("{MANIFEST}.list"));
+        let manifest = backup.join(format!("{MANIFEST}{SUFFIX}"));
+        if !manifest.exists() {
+            return Err(bad(format!(
+                "{}: the list of its files ({MANIFEST}{SUFFIX}) is missing",
+                backup.display()
+            )));
+        }
+        decrypt_file(key, &manifest, &list, &aad(&backup_id, MANIFEST))?;
+        let listed: Vec<String> = std::fs::read_to_string(&list)?.lines().map(str::to_owned).collect();
+        std::fs::remove_file(&list)?;
+        let found = sealed_files(backup)?;
+        if let Some(name) = listed.iter().find(|n| !found.contains(n)) {
+            return Err(bad(format!("{name} is missing from the backup")));
+        }
+        if let Some(name) = found.iter().find(|n| !listed.contains(n)) {
+            return Err(bad(format!("{name} isn't part of the backup")));
+        }
         let mut n = 0;
-        for rel in files {
-            let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let Some(plain) = name.strip_suffix(SUFFIX) else { continue };
-            let to_rel = rel.with_file_name(plain);
-            let to = partial.join(&to_rel);
+        for name in &listed {
+            let plain_name = name.strip_suffix(SUFFIX).expect("listed files end in the suffix");
+            let to = partial.join(plain_name);
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            decrypt_file(key, &backup.join(&rel), &to, &aad_of(&to_rel))?;
+            decrypt_file(key, &backup.join(name), &to, &aad(&backup_id, plain_name))?;
             n += 1;
         }
         std::fs::create_dir_all(partial.join("dbs"))?;
@@ -353,6 +430,75 @@ mod tests {
             std::fs::write(&sealed, bytes).unwrap();
             assert!(decrypt_file(&key, &sealed, &back, "f").is_err(), "case {i}");
             assert!(!back.exists(), "case {i}");
+        }
+    }
+
+    /// A tiny encrypted backup in `dir`, as `backup.rs` makes one.
+    fn make_backup(key: &BackupKey, dir: &Path, content: &[(&str, &[u8])]) -> String {
+        let id = new_backup_id();
+        std::fs::create_dir_all(dir.join("dbs/x")).unwrap();
+        std::fs::write(dir.join(MARKER), marker(key, &id)).unwrap();
+        let scratch = dir.join("scratch");
+        for (rel, data) in content {
+            std::fs::write(&scratch, data).unwrap();
+            encrypt_file(key, &scratch, &dir.join(format!("{rel}{SUFFIX}")), &aad(&id, rel)).unwrap();
+        }
+        std::fs::remove_file(&scratch).unwrap();
+        seal_manifest(key, &id, dir).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_backup_with_files_missing_added_or_from_another_backup_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = BackupKey::generate();
+        let files: [(&str, &[u8]); 3] =
+            [("server.sqlite", b"store"), ("dbs/x/games.idx", b"index"), ("dbs/x/games.blob", b"blobs")];
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        make_backup(&key, &a, &files);
+        make_backup(&key, &b, &files);
+        // As made: 3 files, whole.
+        assert_eq!(decrypt_backup(&key, &a, &tmp.path().join("out")).unwrap(), 3);
+        assert_eq!(std::fs::read(tmp.path().join("out/dbs/x/games.blob")).unwrap(), b"blobs");
+        // A file taken from another backup of the same data: every file is sound, not in this one.
+        let spliced = tmp.path().join("spliced");
+        copy_tree(&a, &spliced);
+        std::fs::copy(b.join("dbs/x/games.idx.enc"), spliced.join("dbs/x/games.idx.enc")).unwrap();
+        assert!(decrypt_backup(&key, &spliced, &tmp.path().join("o1")).is_err());
+        // A file missing, or one added.
+        let missing = tmp.path().join("missing");
+        copy_tree(&a, &missing);
+        std::fs::remove_file(missing.join("dbs/x/games.blob.enc")).unwrap();
+        let err = decrypt_backup(&key, &missing, &tmp.path().join("o2")).unwrap_err();
+        assert!(err.to_string().contains("missing"), "{err}");
+        let added = tmp.path().join("added");
+        copy_tree(&a, &added);
+        std::fs::copy(a.join("dbs/x/games.idx.enc"), added.join("dbs/x/extra.enc")).unwrap();
+        assert!(decrypt_backup(&key, &added, &tmp.path().join("o3")).is_err());
+        // No list at all.
+        let bare = tmp.path().join("bare");
+        copy_tree(&a, &bare);
+        std::fs::remove_file(bare.join(format!("{MANIFEST}{SUFFIX}"))).unwrap();
+        assert!(decrypt_backup(&key, &bare, &tmp.path().join("o4")).is_err());
+        for o in ["o1", "o2", "o3", "o4"] {
+            assert!(!tmp.path().join(o).exists() && !tmp.path().join(format!("{o}.partial")).exists(), "{o}");
+        }
+        // Another run's leftover isn't merged in.
+        std::fs::create_dir_all(tmp.path().join("left.partial")).unwrap();
+        assert!(decrypt_backup(&key, &a, &tmp.path().join("left")).is_err());
+        assert!(tmp.path().join("left.partial").exists(), "not ours to delete");
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let target = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_tree(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), target).unwrap();
+            }
         }
     }
 
