@@ -241,10 +241,13 @@ pub enum NetError {
     ChessBaseLoginRefused,
     #[error("ChessBase no longer takes the saved login. Log in to ChessBase again")]
     ChessBaseLoginExpired,
+    /// Not logged in as needed, in words.
+    #[error("{0}")]
+    ChessBaseLogin(String),
     #[error("couldn't reach ChessBase ({0}). Check the internet connection and try again")]
     ChessBaseUnreachable(String),
     #[error(
-        "ChessBase's cloud can't be read right now: it may have changed ({0}). Nothing was changed here or in ChessBase. An app update may fix it"
+        "ChessBase's cloud can't be read right now: it may have changed ({0}). Nothing was changed in ChessBase. An app update may fix it"
     )]
     ChessBaseChanged(String),
     #[error(

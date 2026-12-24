@@ -129,7 +129,9 @@ impl From<chess_net::NetError> for AppError {
             | NetError::ServerCompactedMeanwhile => ErrorCode::Network,
             NetError::ServerLoginRefused(_) | NetError::ServerSignInRejected => ErrorCode::Login,
             // NET-15: ChessBase's cloud.
-            NetError::ChessBaseLoginRefused | NetError::ChessBaseLoginExpired => ErrorCode::Login,
+            NetError::ChessBaseLogin(_)
+            | NetError::ChessBaseLoginRefused
+            | NetError::ChessBaseLoginExpired => ErrorCode::Login,
             NetError::ChessBaseUnreachable(_) | NetError::ChessBaseChanged(_) => ErrorCode::Network,
             NetError::NoSuchCloudDb => ErrorCode::NotFound,
             NetError::NoSuchServerDb => ErrorCode::NotFound,

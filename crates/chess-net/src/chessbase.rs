@@ -12,12 +12,15 @@
 pub mod game;
 pub mod sync;
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
@@ -86,6 +89,7 @@ pub struct ChessBase {
     client: Client,
     login_url: String,
     socket_url: String,
+    patience: Duration,
 }
 
 impl Default for ChessBase {
@@ -120,6 +124,8 @@ pub struct CloudHeader {
     /// When it last changed, as ChessBase writes it: only good to compare.
     pub stamp: u64,
     pub deleted: bool,
+    /// A digest of the rest of its entry: names, event, flags.
+    pub entry: String,
 }
 
 fn changed(what: impl Into<String>) -> NetError {
@@ -180,14 +186,58 @@ fn login_key(command: &str, name: &str) -> String {
     field(&String::from_utf8_lossy(&key))
 }
 
-trait Stream: Read + Write + Send {}
-impl<T: Read + Write + Send> Stream for T {}
+trait Stream: Read + Write {}
+impl<T: Read + Write> Stream for T {}
+
+/// The connection, whose reads end at a Cancel or a time limit however
+/// slowly the bytes come.
+struct Watched<'a> {
+    tcp: TcpStream,
+    stop: &'a dyn Fn() -> bool,
+    until: Rc<Cell<Instant>>,
+}
+
+impl Read for Watched<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if (self.stop)() {
+                return Err(std::io::Error::other("cancelled"));
+            }
+            if Instant::now() > self.until.get() {
+                return Err(ErrorKind::WouldBlock.into());
+            }
+            match self.tcp.read(buf) {
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                done => return done,
+            }
+        }
+    }
+}
+
+impl Write for Watched<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tcp.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tcp.flush()
+    }
+}
 
 impl ChessBase {
     /// Other servers: an `http(s)://` one to log in at, a `ws(s)://` one for
     /// the databases.
     pub fn with_servers(login_url: &str, socket_url: &str) -> ChessBase {
-        ChessBase { client: Client::new(), login_url: login_url.into(), socket_url: socket_url.into() }
+        ChessBase {
+            client: Client::new(),
+            login_url: login_url.into(),
+            socket_url: socket_url.into(),
+            patience: ANSWER,
+        }
+    }
+
+    /// Another longest wait for an answer than half a minute (tests).
+    pub fn with_patience(self, patience: Duration) -> ChessBase {
+        ChessBase { patience, ..self }
     }
 
     /// Logs in with the name and password of a ChessBase account, sent once.
@@ -257,6 +307,10 @@ impl ChessBase {
         login: &CloudLogin,
         stop: &'a dyn Fn() -> bool,
     ) -> Result<Session<'a>, NetError> {
+        self.connected(login, stop).map_err(|e| if stop() { NetError::Cancelled } else { e })
+    }
+
+    fn connected<'a>(&self, login: &CloudLogin, stop: &'a dyn Fn() -> bool) -> Result<Session<'a>, NetError> {
         let mut request =
             self.socket_url.as_str().into_client_request().map_err(|e| changed(e.to_string()))?;
         // Without an Origin the server never answers; any value does.
@@ -265,12 +319,13 @@ impl ChessBase {
         let host = request.uri().host().unwrap_or_default().to_owned();
         let tls = request.uri().scheme_str() == Some("wss");
         let port = request.uri().port_u16().unwrap_or(if tls { 443 } else { 80 });
-        let tcp = dial(&host, port)?;
-        tcp.set_read_timeout(Some(ANSWER)).map_err(|e| unreachable(&e))?;
+        let tcp = dial(&host, port, stop)?;
+        tcp.set_read_timeout(Some(POLL)).map_err(|e| unreachable(&e))?;
         tcp.set_write_timeout(Some(ANSWER)).map_err(|e| unreachable(&e))?;
         let _ = tcp.set_nodelay(true);
-        let handle = tcp.try_clone().map_err(|e| unreachable(&e))?;
-        let stream: Box<dyn Stream> = if tls { Box::new(encrypted(&host, tcp)?) } else { Box::new(tcp) };
+        let until = Rc::new(Cell::new(Instant::now() + self.patience));
+        let tcp = Watched { tcp, stop, until: until.clone() };
+        let stream: Box<dyn Stream + 'a> = if tls { Box::new(encrypted(&host, tcp)?) } else { Box::new(tcp) };
         let config =
             WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
         let (socket, _) =
@@ -280,8 +335,8 @@ impl ChessBase {
                     NetError::ChessBaseUnreachable("no answer in time".into())
                 }
             })?;
-        handle.set_read_timeout(Some(POLL)).map_err(|e| unreachable(&e))?;
-        let mut session = Session { socket, me: 0, sent: 0, user: login.user.clone(), stop };
+        let user = login.user.clone();
+        let mut session = Session { socket, me: 0, sent: 0, user, stop, until, patience: self.patience };
         session.log_on(login)?;
         Ok(session)
     }
@@ -292,13 +347,16 @@ fn percent_decoded(text: &str) -> String {
     crate::http::decode(&text.replace('+', "%2B"))
 }
 
-fn dial(host: &str, port: u16) -> Result<TcpStream, NetError> {
+fn dial(host: &str, port: u16, stop: &dyn Fn() -> bool) -> Result<TcpStream, NetError> {
     let addresses = (host, port)
         .to_socket_addrs()
         .map_err(|_| NetError::ChessBaseUnreachable("its address can't be found".into()))?;
     let mut last = NetError::ChessBaseUnreachable("its address can't be found".into());
     for a in addresses {
-        match TcpStream::connect_timeout(&a, Duration::from_secs(15)) {
+        if stop() {
+            return Err(NetError::Cancelled);
+        }
+        match TcpStream::connect_timeout(&a, Duration::from_secs(10)) {
             Ok(s) => return Ok(s),
             Err(e) => last = unreachable(&e),
         }
@@ -306,10 +364,10 @@ fn dial(host: &str, port: u16) -> Result<TcpStream, NetError> {
     Err(last)
 }
 
-fn encrypted(
+fn encrypted<'a>(
     host: &str,
-    tcp: TcpStream,
-) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, NetError> {
+    tcp: Watched<'a>,
+) -> Result<rustls::StreamOwned<rustls::ClientConnection, Watched<'a>>, NetError> {
     use rustls_platform_verifier::BuilderVerifierExt;
     let failed = |e: rustls::Error| NetError::ChessBaseUnreachable(format!("no secure connection: {e}"));
     let config =
@@ -440,13 +498,16 @@ struct Answer {
 
 /// A connection, logged on. Dropping it logs off.
 pub struct Session<'a> {
-    socket: WebSocket<Box<dyn Stream>>,
+    socket: WebSocket<Box<dyn Stream + 'a>>,
     /// Our id for the server.
     me: i32,
     /// Messages sent since the logon.
     sent: i32,
     user: String,
     stop: &'a dyn Fn() -> bool,
+    /// When the connection's reads give up.
+    until: Rc<Cell<Instant>>,
+    patience: Duration,
 }
 
 impl Session<'_> {
@@ -516,13 +577,20 @@ impl Session<'_> {
 
     /// The next message `wanted` takes; others are passed over.
     fn receive(&mut self, wanted: impl Fn(&Answer) -> bool) -> Result<Answer, NetError> {
-        let until = Instant::now() + ANSWER;
+        let none = || NetError::ChessBaseUnreachable("no answer in time".into());
+        self.wait_for(wanted)?.ok_or_else(none)
+    }
+
+    /// The same; `None` if it doesn't come in time.
+    fn wait_for(&mut self, wanted: impl Fn(&Answer) -> bool) -> Result<Option<Answer>, NetError> {
+        let until = Instant::now() + self.patience;
+        self.until.set(until);
         loop {
             if (self.stop)() {
                 return Err(NetError::Cancelled);
             }
             if Instant::now() > until {
-                return Err(NetError::ChessBaseUnreachable("no answer in time".into()));
+                return Ok(None);
             }
             let m = match self.socket.read() {
                 Ok(Message::Binary(m)) => m,
@@ -535,6 +603,7 @@ impl Session<'_> {
                 {
                     continue;
                 }
+                Err(_) if (self.stop)() => return Err(NetError::Cancelled),
                 Err(e) => return Err(socket_error(e)),
             };
             if m.len() < 16 {
@@ -560,7 +629,7 @@ impl Session<'_> {
             }
             let answer = Answer { kind, sub, data };
             if wanted(&answer) {
-                return Ok(answer);
+                return Ok(Some(answer));
             }
         }
     }
@@ -623,8 +692,12 @@ impl Session<'_> {
                     if u64::from(of) != id & 0xffff_ffff || !missing.remove(&number) || !found {
                         continue;
                     }
-                    let deleted = game::is_deleted(item.sized()?.left())?;
-                    all.push(CloudHeader { number, stamp: item.u64()?, deleted });
+                    let entry = item.sized()?.left();
+                    // An entry that can't be read isn't one marked as
+                    // deleted: loading its game says what is wrong.
+                    let deleted = game::is_deleted(entry).unwrap_or(false);
+                    let entry = sync::hex(&Sha256::digest(game::numberless(entry, 0)));
+                    all.push(CloudHeader { number, stamp: item.u64()?, deleted, entry });
                 }
                 let got = Out::default().u64(vector).u64(bunch).u32(n as u32);
                 self.send(Request::GotHeaders, &got.0)?;
@@ -638,14 +711,17 @@ impl Session<'_> {
 
     /// Loads games of database `id` by number, handing each over as it
     /// comes, in the order asked for, until `each` says to end (`false`).
+    /// One the server doesn't answer is handed over as `None`.
     pub fn load(
         &mut self,
         id: u64,
         numbers: &[u32],
-        mut each: impl FnMut(u32, Vec<u8>) -> Result<bool, NetError>,
+        mut each: impl FnMut(u32, Option<Vec<u8>>) -> Result<bool, NetError>,
     ) -> Result<(), NetError> {
         let mut ask = numbers.iter();
         let mut waiting: VecDeque<(u32, Option<Vec<u8>>)> = VecDeque::new();
+        // Whether it has answered a load lately.
+        let mut answering = false;
         loop {
             while waiting.len() < LOADS_AT_ONCE
                 && let Some(&number) = ask.next()
@@ -656,7 +732,26 @@ impl Session<'_> {
             if waiting.is_empty() {
                 return Ok(());
             }
-            let answer = self.receive(|a| (a.kind, a.sub) == (CLOUD, GAME))?;
+            let Some(answer) = self.wait_for(|a| (a.kind, a.sub) == (CLOUD, GAME))? else {
+                // Others came meanwhile: it's this game. None did: they are
+                // all past their time, or the server is gone.
+                let none = waiting.iter().all(|w| w.1.is_none());
+                if none && waiting.len() > 1 && !answering {
+                    return Err(NetError::ChessBaseUnreachable("no answer in time".into()));
+                }
+                let past = if none { waiting.len() } else { 1 };
+                for (number, _) in waiting.drain(..past) {
+                    if !each(number, None)? {
+                        return Ok(());
+                    }
+                }
+                // Another round without any answer is the server.
+                answering &= !none;
+                if !hand_over(&mut waiting, &mut each)? {
+                    return Ok(());
+                }
+                continue;
+            };
             let mut b = Bytes::new(&answer.data);
             let (of, number) = (b.u64()?, b.u32()?);
             if of != id {
@@ -664,15 +759,28 @@ impl Session<'_> {
             }
             if let Some(w) = waiting.iter_mut().find(|w| w.0 == number) {
                 w.1 = Some(b.left().to_vec());
+                answering = true;
             }
-            while let Some((_, Some(_))) = waiting.front() {
-                let (number, body) = waiting.pop_front().expect("looked at it");
-                if !each(number, body.expect("looked at it"))? {
-                    return Ok(());
-                }
+            if !hand_over(&mut waiting, &mut each)? {
+                return Ok(());
             }
         }
     }
+}
+
+/// Hands over the games that are in, up to the first still waited for;
+/// whether to go on.
+fn hand_over(
+    waiting: &mut VecDeque<(u32, Option<Vec<u8>>)>,
+    each: &mut impl FnMut(u32, Option<Vec<u8>>) -> Result<bool, NetError>,
+) -> Result<bool, NetError> {
+    while let Some((_, Some(_))) = waiting.front() {
+        let (number, body) = waiting.pop_front().expect("looked at it");
+        if !each(number, body)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl Drop for Session<'_> {

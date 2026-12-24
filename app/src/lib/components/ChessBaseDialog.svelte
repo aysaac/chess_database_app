@@ -24,9 +24,12 @@
   let auto = $state(true);
   let error = $state("");
   let job = $state<number | null>(null);
+  /** Asked for, and not yet a job. */
+  let starting = $state(false);
   let done = $state<JobDto | null>(null);
   let folder = $state("");
 
+  const busy = $derived(starting || job !== null);
   const running = $derived(jobs.running.find((j) => j.id === job) ?? null);
   const total = $derived(cloudTotal(list ?? [], picked));
 
@@ -38,18 +41,25 @@
     const user = account?.user ?? null;
     if (user === listedFor) return;
     listedFor = user;
+    asked++;
     list = null;
     error = "";
     if (user) void load();
   });
 
+  /** The latest list asked for: an earlier one may be another account's. */
+  let asked = 0;
+
   async function load() {
+    const ask = ++asked;
     error = "";
     try {
       const got = await api.chessbaseDatabases();
+      if (ask !== asked) return;
       list = got;
       picked = got.filter(startsPicked).map((d) => d.id);
     } catch (e) {
+      if (ask !== asked) return;
       error = errorMessage(e);
       // A login ChessBase no longer takes is forgotten: back to the form.
       const now = await api.chessbaseAccount().catch(() => account);
@@ -63,13 +73,14 @@
   }
 
   async function download() {
-    if (!list || !picked.length || job !== null) return;
+    if (!list || !picked.length || busy) return;
     if (together && !name.trim()) {
       error = "Type a name for the database.";
       return;
     }
     error = "";
     done = null;
+    starting = true;
     try {
       const picks = list.filter((d) => picked.includes(d.id)).map((d) => ({ id: d.id, name: d.name }));
       job = await api.chessbaseDownload(picks, folder, together ? name.trim() : null, auto);
@@ -78,6 +89,7 @@
       error = errorMessage(e);
     } finally {
       job = null;
+      starting = false;
       void db.loadRecent();
     }
     if (done && done.state !== "done") {
@@ -88,8 +100,10 @@
 
   /** What is here changed: the list says so, and the picks left stay. */
   async function refresh() {
+    const ask = ++asked;
     try {
       const got = await api.chessbaseDatabases();
+      if (ask !== asked) return;
       list = got;
       picked = picked.filter((id) => got.some((d) => d.id === id && !d.here));
     } catch {
@@ -99,7 +113,7 @@
 
   const close = () => {
     // The download goes on until it's cancelled, so its progress stays up.
-    if (job === null) onClose();
+    if (!busy) onClose();
   };
 </script>
 
@@ -114,7 +128,7 @@
       ChessBase.
     </p>
   {:else}
-    <ChessBaseAccount bind:account disabled={job !== null} />
+    <ChessBaseAccount bind:account disabled={busy} />
     {#if account?.user}
       {#if list === null && !error}
         <p class="soft">Looking at your databases…</p>
@@ -128,7 +142,7 @@
                 <input
                   type="checkbox"
                   checked={picked.includes(d.id)}
-                  disabled={job !== null || d.here !== null}
+                  disabled={busy || d.here !== null}
                   onchange={(e) => toggle(d.id, e.currentTarget.checked)}
                 />
                 <span class="name">{d.name}</span>
@@ -144,7 +158,7 @@
             </li>
           {/each}
         </ul>
-        <fieldset disabled={job !== null}>
+        <fieldset disabled={busy}>
           <label class="check">
             <input type="radio" name="cloud-into" checked={!together} onchange={() => (together = false)} />
             One database here for each
@@ -159,7 +173,7 @@
         <p class="soft">Saved in {folder}. Nothing is changed in ChessBase.</p>
       {/if}
     {/if}
-    {#if job !== null}
+    {#if busy}
       <div class="progress" role="status">
         <progress max="1" value={running && running.total ? running.done / running.total : 0}></progress>
         <span>Downloading…</span>
@@ -180,7 +194,7 @@
   {#snippet actions()}
     {#if done?.state === "done"}
       <button class="primary" onclick={onClose}>Close</button>
-    {:else if job !== null}
+    {:else if busy}
       <button disabled={!running} onclick={() => job !== null && jobs.cancel(job)}>Cancel download</button>
     {:else}
       <button onclick={onBack}>Back</button>

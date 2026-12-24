@@ -15,25 +15,39 @@
 //!   version comes in as a game of its own, which later updates follow;
 //! - changed there, open in a tab: left for the next update;
 //! - gone there: the game here stays, and is only counted;
-//! - deleted here: it stays deleted.
+//! - deleted here: it stays deleted, and catches up if it's restored.
+//!
+//! A number alone never says which game is which: a deleted game's number
+//! can go to another once the cloud is reorganised. A changed game takes
+//! the place of the one here only if it's recognisably the same
+//! ([`Updater::same_game`]); in doubt it comes in as new, and the one here
+//! stays: a game twice is better than a game lost.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chess_core::game::Game;
+use chess_core::game::{Game, Headers};
 use chess_core::pgn::write_game;
+use chess_core::shakmaty::fen::Fen;
+use chess_core::shakmaty::{CastlingMode, EnPassantMode, Move};
 use chess_db::{Database, GameId, GameUid, PreparedGame, Progress};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::Session;
 use super::game::{self, CloudGame};
+use super::{CloudHeader, Session};
 use crate::NetError;
 
 const FILE: &str = "chessbase.json";
 const VERSION: u32 = 1;
+/// Of a game's main line, the moves a link keeps to know it by.
+const LINE: usize = 60;
+/// Moves the same all through that make it the same game under other names.
+const TELLING: usize = 10;
+/// A line with fewer moves is short.
+const SHORT: usize = 4;
 /// New games go into the database this often during a download.
 const BATCH: usize = 50;
 const BATCH_AGE: Duration = Duration::from_secs(2);
@@ -63,9 +77,91 @@ struct Link {
     /// The game here as the last update left it ([`local_digest`]): another
     /// now means it was edited here.
     here: String,
+    /// The same, with the comments to the letter, which `here` isn't.
+    #[serde(default)]
+    exact: Option<String>,
     /// It's no longer in the cloud.
     #[serde(default)]
     gone: bool,
+    /// It changed there while the game here was deleted.
+    #[serde(default)]
+    behind: bool,
+    // What the cloud last sent, to know the game by. Notes from before
+    // these get them at their next update.
+    /// Its entry in the cloud's list, a digest.
+    #[serde(default)]
+    entry: Option<String>,
+    /// Its players, event, site, date and round, a digest.
+    #[serde(default)]
+    who: Option<String>,
+    #[serde(default)]
+    line: Option<Line>,
+}
+
+/// The start of a game's main line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Line {
+    /// The position it starts from, if it's a set-up one.
+    from: Option<String>,
+    moves: Vec<String>,
+}
+
+fn uci(m: Move) -> String {
+    m.to_uci(CastlingMode::Standard).to_string()
+}
+
+impl Line {
+    fn of(game: &Game) -> Line {
+        let mut moves = Vec::new();
+        let mut at = game.root();
+        while let Some(&next) = at.children.first()
+            && moves.len() < LINE
+        {
+            at = game.node(next);
+            moves.extend(at.mv.map(uci));
+        }
+        Line { from: Line::start(game), moves }
+    }
+
+    fn start(game: &Game) -> Option<String> {
+        let setup = game.setup.as_ref()?;
+        Some(Fen::from_position(setup, EnPassantMode::Always).to_string())
+    }
+
+    /// How many of its moves can be followed in `game`, main line or not.
+    fn shared(&self, game: &Game) -> usize {
+        if self.from != Line::start(game) {
+            return 0;
+        }
+        let mut at = game.root();
+        for (i, m) in self.moves.iter().enumerate() {
+            let next = at.children.iter().map(|&c| game.node(c)).find(|n| n.mv.map(uci).as_ref() == Some(m));
+            match next {
+                Some(n) => at = n,
+                None => return i,
+            }
+        }
+        self.moves.len()
+    }
+
+    /// Whether `game` may be this one changed: it still has half of the
+    /// line, and all of a very short one, which says little.
+    fn kept_in(&self, game: &Game) -> bool {
+        let (all, shared) = (self.moves.len(), self.shared(game));
+        if self.from != Line::start(game) {
+            return false;
+        }
+        if all == 0 {
+            // Without a position either, nothing tells it from any other.
+            return self.from.is_some() || game.root().children.is_empty();
+        }
+        shared * 2 >= all && (all >= SHORT || shared == all)
+    }
+}
+
+fn who(h: &Headers) -> String {
+    let all = [&h.white, &h.black, &h.event, &h.site, &h.date, &h.round];
+    hex(&Sha256::digest(all.map(|s| s.as_str()).join("\n")))
 }
 
 /// What an update did.
@@ -88,6 +184,14 @@ pub struct Update {
     pub cancelled: bool,
 }
 
+impl Link {
+    /// The cloud has the same content as `g`.
+    fn is_now(&mut self, g: &Loaded) {
+        (self.number, self.stamp, self.gone) = (g.number, g.stamp, false);
+        self.entry = Some(g.entry.clone());
+    }
+}
+
 impl Update {
     fn problem(&mut self, text: String) {
         self.problem_count += 1;
@@ -97,7 +201,7 @@ impl Update {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -108,8 +212,22 @@ fn digest(body: &[u8]) -> String {
 /// A game here, told by its PGN. (A release whose PGN writer writes a game
 /// differently would take it for edited, which only costs a second copy
 /// when ChessBase changes it too: raise `VERSION` and convert if that comes.)
-fn local_digest(db: &Database, id: GameId) -> Result<String, NetError> {
-    Ok(hex(&Sha256::digest(write_game(&db.read_game(id)?))))
+fn local_digest(game: &Game) -> String {
+    hex(&Sha256::digest(write_game(game)))
+}
+
+/// The same with its comments to the letter: the PGN writer joins their
+/// lines and changes braces.
+fn exact_digest(game: &Game) -> String {
+    let mut all = Sha256::new_with_prefix(write_game(game));
+    for id in game.preorder() {
+        let n = game.node(id);
+        for c in [&n.comment_before, &n.comment_after] {
+            all.update((c.len() as u64).to_le_bytes());
+            all.update(c);
+        }
+    }
+    hex(&all.finalize())
 }
 
 fn file_of(db: &Database) -> PathBuf {
@@ -149,6 +267,7 @@ fn write_links(path: &Path, links: &Links) -> Result<(), NetError> {
 struct Loaded {
     number: u32,
     stamp: u64,
+    entry: String,
     cloud: String,
     game: Game,
 }
@@ -158,6 +277,8 @@ struct Updater<'a> {
     id: u64,
     path: PathBuf,
     links: Links,
+    /// The numbers the cloud has marked as deleted.
+    deleted: HashSet<u32>,
     done: Update,
 }
 
@@ -178,13 +299,19 @@ impl Updater<'_> {
             let mut db = self.db.lock().expect("db lock");
             let ids = db.append_prepared(&prepared)?;
             for (id, g) in ids.zip(games.drain(..)) {
+                let here = db.read_game(id)?;
                 noted.push(Link {
                     uid: db.uid(id)?.to_string(),
                     number: g.number,
                     stamp: g.stamp,
                     cloud: g.cloud,
-                    here: local_digest(&db, id)?,
+                    here: local_digest(&here),
+                    exact: Some(exact_digest(&here)),
                     gone: false,
+                    behind: false,
+                    entry: Some(g.entry),
+                    who: Some(who(&g.game.headers)),
+                    line: Some(Line::of(&g.game)),
                 });
             }
         }
@@ -194,13 +321,18 @@ impl Updater<'_> {
 
     /// Decodes a loaded game; one that can't be read is a problem, and is
     /// asked for again by the next update.
-    fn read(&mut self, number: u32, stamp: u64, body: &[u8]) -> Option<Loaded> {
+    fn read(&mut self, h: &CloudHeader, body: Option<&[u8]>) -> Option<Loaded> {
+        let number = h.number;
+        let Some(body) = body else {
+            self.done.problem(format!("Game {number}: ChessBase sent no answer for it"));
+            return None;
+        };
         match game::read(body) {
             Ok(CloudGame { game, problems }) => {
                 for p in problems {
                     self.done.problem(format!("Game {number}: {p}"));
                 }
-                Some(Loaded { number, stamp, cloud: digest(body), game })
+                Some(Loaded { number, stamp: h.stamp, entry: h.entry.clone(), cloud: digest(body), game })
             }
             Err(e) => {
                 let why = match e {
@@ -213,6 +345,87 @@ impl Updater<'_> {
         }
     }
 
+    /// The game here that a link is of, and whether it's deleted; none once
+    /// it's compacted away.
+    fn local(db: &mut Database, link: &Link) -> Result<Option<(GameId, bool)>, NetError> {
+        let uid: GameUid = link.uid.parse()?;
+        let Some(id) = db.game_by_uid(uid)? else { return Ok(None) };
+        Ok(Some((id, db.row(id)?.deleted)))
+    }
+
+    /// Whether the game here is as the last update left it.
+    fn unedited(link: &Link, here: &Game) -> bool {
+        match &link.exact {
+            Some(e) => *e == exact_digest(here),
+            None => link.here == local_digest(here),
+        }
+    }
+
+    /// Fills in what links from an earlier version lack, from the game
+    /// here where it's still what the cloud sent.
+    fn know(&mut self, links: &[usize]) -> Result<(), NetError> {
+        let db = self.db;
+        let mut db = db.lock().expect("db lock");
+        for &i in links {
+            let link = &mut self.mine()[i];
+            if link.who.is_some() {
+                continue;
+            }
+            if let Some((id, _)) = Self::local(&mut db, link)? {
+                let here = db.read_game(id)?;
+                if Self::unedited(link, &here) {
+                    link.exact = Some(exact_digest(&here));
+                    link.who = Some(who(&here.headers));
+                    link.line = Some(Line::of(&here));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `new` is the changed game of link `i`, which had its number.
+    /// `left`: the links it could be instead; `came`: the changed games by
+    /// number. Anything unclear is a no: the game here then stays.
+    fn same_game(&self, i: usize, new: &Loaded, left: &[usize], came: &HashMap<u32, &Loaded>) -> bool {
+        let links = &self.links.databases[&self.id];
+        let (Some(names), Some(line)) = (&links[i].who, &links[i].line) else { return false };
+        let new_names = who(&new.game.headers);
+        let now = Line::of(&new.game);
+        let named = *names == new_names;
+        // Under other names, the moves must say it all.
+        let telling = |l: &Line| *l == now && now.moves.len() >= TELLING;
+        if !(if named { line.kept_in(&new.game) } else { telling(line) }) {
+            return false;
+        }
+        let shared = line.shared(&new.game);
+        left.iter().filter(|&&o| o != i).all(|&o| {
+            let other = &links[o];
+            let g = came.get(&other.number);
+            // Notes from an earlier version, of a game edited here.
+            let Some(l) = &other.line else { return g.is_some() };
+            let its_names = other.who.as_ref() == Some(&new_names);
+            if !telling(l) && !(its_names && l.kept_in(&new.game)) {
+                return !its_names || l.shared(&new.game) <= shared;
+            }
+            // It fits as well: only if it's settled what became of it, and
+            // it's no closer.
+            (named || !its_names)
+                && l.shared(&new.game) <= shared
+                && (self.deleted.contains(&other.number)
+                    || g.is_some_and(|g| {
+                        other.who.as_ref() == Some(&who(&g.game.headers)) && l.kept_in(&g.game)
+                    }))
+        })
+    }
+
+    /// Whether link `o` could be the game that link `i` is of, by what the
+    /// cloud last sent of both.
+    fn alike(&self, i: usize, o: usize) -> bool {
+        let links = &self.links.databases[&self.id];
+        let (a, b) = (&links[i], &links[o]);
+        a.who.is_none() || b.who.is_none() || a.who == b.who || a.line == b.line
+    }
+
     /// Brings a cloud game that changed to the game here that was it.
     fn change(
         &mut self,
@@ -222,19 +435,25 @@ impl Updater<'_> {
         open: &dyn Fn() -> Vec<GameId>,
     ) -> Result<(), NetError> {
         let old = self.mine()[link].clone();
-        let uid: GameUid = old.uid.parse()?;
-        let mut now =
-            Link { number: new.number, stamp: new.stamp, cloud: new.cloud.clone(), gone: false, ..old };
-        let mut db = self.db.lock().expect("db lock");
-        // Deleted here (compacted away too): it stays so.
-        let here = match db.game_by_uid(uid)? {
-            Some(id) if !db.row(id)?.deleted => Some(id),
-            _ => None,
+        let mut now = Link {
+            number: new.number,
+            stamp: new.stamp,
+            cloud: new.cloud.clone(),
+            gone: false,
+            behind: false,
+            entry: Some(new.entry.clone()),
+            who: Some(who(&new.game.headers)),
+            line: Some(Line::of(&new.game)),
+            ..old.clone()
         };
-        if let Some(id) = here {
-            let local = local_digest(&db, id)?;
+        let mut db = self.db.lock().expect("db lock");
+        let here = Self::local(&mut db, &old)?;
+        // Deleted here (compacted away too): it stays so.
+        now.behind = here.is_some_and(|(_, deleted)| deleted);
+        if let Some((id, false)) = here {
+            let local = db.read_game(id)?;
             // Edited here, and not the same way there.
-            if local != now.here && local != hex(&Sha256::digest(write_game(&new.game))) {
+            if !Self::unedited(&old, &local) && exact_digest(&local) != exact_digest(&new.game) {
                 drop(db);
                 self.done.both += 1;
                 self.mine().remove(link);
@@ -247,7 +466,8 @@ impl Updater<'_> {
                 return Ok(());
             }
             db.replace(id, &new.game)?;
-            now.here = local_digest(&db, id)?;
+            let local = db.read_game(id)?;
+            (now.here, now.exact) = (local_digest(&local), Some(exact_digest(&local)));
             self.done.updated += 1;
         }
         drop(db);
@@ -269,11 +489,12 @@ pub fn update(
     let games = session.databases()?.into_iter().find(|d| d.id == id).ok_or(NetError::NoSuchCloudDb)?.games;
     let path = file_of(&db.lock().expect("db lock"));
     let links = read_links(&path)?;
-    let mut up = Updater { db, id, path, links, done: Update::default() };
+    let mut up = Updater { db, id, path, links, deleted: HashSet::new(), done: Update::default() };
 
     let total = u64::from(games) + 1;
     let headers = session.headers(id, games, |_| progress.report(0, total))?;
-    up.done.deleted_there = headers.iter().filter(|h| h.deleted).count() as u64;
+    up.deleted = headers.iter().filter(|h| h.deleted).map(|h| h.number).collect();
+    up.done.deleted_there = up.deleted.len() as u64;
     let live: Vec<_> = headers.into_iter().filter(|h| !h.deleted).collect();
 
     // The cloud games that are as they were, and the links left to match.
@@ -281,29 +502,52 @@ pub fn update(
         up.mine().iter().enumerate().filter(|(_, l)| !l.gone).map(|(i, l)| (l.number, i)).collect();
     let mut left: HashSet<usize> = (0..up.mine().len()).collect();
     let mut wanted = Vec::new();
+    let mut older = Vec::new();
     for h in &live {
-        match by_number.get(&h.number) {
-            Some(&i) if up.mine()[i].stamp == h.stamp => {
-                left.remove(&i);
-            }
-            _ => wanted.push(h.number),
+        let Some(&i) = by_number.get(&h.number) else {
+            wanted.push(h.number);
+            continue;
+        };
+        let link = &mut up.mine()[i];
+        // The entry too: games may share a stamp.
+        let same = link.stamp == h.stamp && link.entry.as_ref().is_none_or(|e| *e == h.entry);
+        let link = link.clone();
+        if !same || (link.behind && restored(db, &link)?) {
+            wanted.push(h.number);
+            continue;
+        }
+        left.remove(&i);
+        if link.entry.is_none() {
+            up.mine()[i].entry = Some(h.entry.clone());
+            older.push(i);
         }
     }
-    let stamps: HashMap<u32, u64> = live.iter().map(|h| (h.number, h.stamp)).collect();
+    older.extend(left.iter().copied());
+    up.know(&older)?;
+    let by_header: HashMap<u32, &CloudHeader> = live.iter().map(|h| (h.number, h)).collect();
     let before = total - wanted.len() as u64;
     progress.report(before, total);
 
-    // With no link left to match, every game is new: they go in as they
-    // come, and a download cut short keeps them.
-    let straight_in = left.is_empty();
+    // With no link left to match, every game is new, or one that was gone:
+    // they go in as they come, and a download cut short keeps them.
+    let straight_in = left.iter().all(|&i| up.mine()[i].gone);
+    let mut back: HashMap<String, Vec<usize>> = HashMap::new();
+    if straight_in {
+        for &i in &left {
+            back.entry(up.mine()[i].cloud.clone()).or_default().push(i);
+        }
+    }
     let mut batch: Vec<Loaded> = Vec::new();
     let mut since = Instant::now();
     let mut came = 0;
     let mut unread = HashSet::new();
     let loaded = session.load(id, &wanted, |number, body| {
         came += 1;
-        match up.read(number, stamps[&number], &body) {
-            Some(g) => batch.push(g),
+        match up.read(by_header[&number], body.as_deref()) {
+            Some(g) => match back.get_mut(&g.cloud).and_then(|same| take(same, up.mine(), g.number)) {
+                Some(i) => up.mine()[i].is_now(&g),
+                None => batch.push(g),
+            },
             None => _ = unread.insert(number),
         }
         if straight_in && (batch.len() >= BATCH || since.elapsed() > BATCH_AGE) {
@@ -334,10 +578,25 @@ pub fn update(
     }
 
     if !straight_in {
-        settle(&mut up, batch, &unread, left, games, open)?;
+        // Whatever ends it, the games replaced so far are noted.
+        let settled = settle(&mut up, batch, &unread, left, open, progress);
+        write_links(&up.path, &up.links)?;
+        settled?;
     }
     write_links(&up.path, &up.links)?;
     Ok(up.done)
+}
+
+/// Whether a link's game was deleted here and isn't any more.
+fn restored(db: &Mutex<Database>, link: &Link) -> Result<bool, NetError> {
+    let here = Updater::local(&mut db.lock().expect("db lock"), link)?;
+    Ok(here.is_some_and(|(_, deleted)| !deleted))
+}
+
+/// Of links with equal content, takes the one with `number`, or else the last.
+fn take(places: &mut Vec<usize>, links: &[Link], number: u32) -> Option<usize> {
+    let at = places.iter().position(|&i| links[i].number == number).or(places.len().checked_sub(1))?;
+    Some(places.remove(at))
 }
 
 /// Matches the games that came with the links left, and does what each
@@ -348,8 +607,8 @@ fn settle(
     came: Vec<Loaded>,
     unread: &HashSet<u32>,
     mut left: HashSet<usize>,
-    games: u32,
     open: &dyn Fn() -> Vec<GameId>,
+    progress: &dyn Progress,
 ) -> Result<(), NetError> {
     // The same content first, wherever it is now.
     let mut same: HashMap<String, Vec<usize>> = HashMap::new();
@@ -359,34 +618,32 @@ fn settle(
         let cloud = up.mine()[i].cloud.clone();
         same.entry(cloud).or_default().push(i);
     }
-    let mut moved = up.mine().iter().any(|l| !l.gone && l.number > games);
     let mut changes = Vec::new();
+    let mut pairs = Vec::new();
     for g in came {
-        let Some(places) = same.get_mut(&g.cloud).filter(|p| !p.is_empty()) else {
+        let links = up.links.databases.entry(up.id).or_default();
+        let Some(i) = same.get_mut(&g.cloud).and_then(|places| take(places, links, g.number)) else {
             changes.push(g);
             continue;
         };
-        // Equal games: the one with the same number, if there is one.
-        let links = up.links.databases.entry(up.id).or_default();
-        let at = places.iter().position(|&i| links[i].number == g.number).unwrap_or(places.len() - 1);
-        let i = places.remove(at);
         left.remove(&i);
-        let l = &mut links[i];
-        moved |= l.number != g.number;
-        (l.number, l.stamp, l.gone) = (g.number, g.stamp, false);
+        links[i].is_now(&g);
+        if links[i].behind {
+            pairs.push((i, g));
+        }
     }
-    // Then the same number, unless the cloud was reorganised: a number may
-    // be another game now, so the names must agree too.
+    // Then the same number, if it's the same game.
     let links = up.mine();
     let numbers: HashMap<u32, usize> =
         left.iter().filter(|&&i| !links[i].gone).map(|&i| (links[i].number, i)).collect();
-    let mut pairs = Vec::new();
+    let others: Vec<usize> = left.iter().copied().filter(|&i| !links[i].gone).collect();
+    let came: HashMap<u32, &Loaded> = changes.iter().map(|g| (g.number, g)).collect();
+    let its: Vec<Option<usize>> = changes
+        .iter()
+        .map(|g| numbers.get(&g.number).copied().filter(|&i| up.same_game(i, g, &others, &came)))
+        .collect();
     let mut new = Vec::new();
-    for g in changes {
-        let link = match numbers.get(&g.number) {
-            Some(&i) if !moved || same_players(up, i, &g.game)? => Some(i),
-            _ => None,
-        };
+    for (g, link) in changes.into_iter().zip(its) {
         match link {
             Some(i) => {
                 left.remove(&i);
@@ -395,9 +652,16 @@ fn settle(
             None => new.push(g),
         }
     }
+    // A game that couldn't be read may be any that is like the one that had
+    // its number: which of them is gone shows once it can be.
+    let unsure: Vec<usize> =
+        left.iter().copied().filter(|&i| unread.contains(&up.links.databases[&up.id][i].number)).collect();
     for l in left {
+        if unsure.iter().any(|&i| i == l || up.alike(i, l)) {
+            continue;
+        }
         let link = &mut up.mine()[l];
-        if !link.gone && !unread.contains(&link.number) {
+        if !link.gone {
             link.gone = true;
             up.done.gone += 1;
         }
@@ -405,18 +669,19 @@ fn settle(
     up.done.added += new.len() as u64;
     // From the last on: a link taken out moves only those after it.
     pairs.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
-    for (i, g) in pairs {
+    for (n, (i, g)) in pairs.into_iter().enumerate() {
+        if progress.is_cancelled() {
+            // The rest are as they were, for the next update.
+            up.done.added = 0;
+            up.done.cancelled = true;
+            return Ok(());
+        }
         up.change(i, g, &mut new, open)?;
-        // At once: a game replaced here but not noted would look edited.
-        write_links(&up.path, &up.links)?;
+        // A crash before this is no loss: a game that is what the cloud
+        // has doesn't count as edited.
+        if n % BATCH == BATCH - 1 {
+            write_links(&up.path, &up.links)?;
+        }
     }
     up.add(&mut new)
-}
-
-fn same_players(up: &mut Updater, link: usize, game: &Game) -> Result<bool, NetError> {
-    let uid: GameUid = up.mine()[link].uid.parse()?;
-    let mut db = up.db.lock().expect("db lock");
-    let Some(id) = db.game_by_uid(uid)? else { return Ok(false) };
-    let row = db.row(id)?;
-    Ok((row.white, row.black) == (game.headers.white.clone(), game.headers.black.clone()))
 }

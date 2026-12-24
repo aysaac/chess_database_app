@@ -116,8 +116,22 @@ both sides at the last update). Only reading messages can be sent (`Request`).
 | deleted | any | stays, and the update says how many |
 | same games, new numbers (reorganised) | any | only the notes change |
 
-After a reorganisation a number may be another game: a changed game is then
-matched by number only if the players' names agree too, else it comes in as new.
+A number never says alone which game is which, since a reorganised cloud gives
+a deleted game's number to another. A game counts as unchanged if its number,
+stamp and list entry (a digest) are, and as moved if its whole content is
+found under another number. A changed one replaces the game here only if it is
+recognisably the same: the same players, event, site, date and round, and at
+least half of its main line still there (all of it if it has under 4 half-
+moves); or other headers and the very same main line of 10 half-moves or more.
+If another game fits as well, that one must have come under its own number
+too, or be marked as deleted there. In doubt it comes in as new and the one
+here stays, counted as deleted there: also a game cut to under half, or whose
+first moves changed. What stays possible: a game deleted, the cloud
+reorganised and a new game with the same headers and a similar line added
+under its number, all between two updates.
+
+A game that can't be read, or that the server doesn't answer, is reported and
+asked for again next time; the others come in.
 
 To try it without the app: `cargo run -p chess-net --example chessbase_cloud`
 (the name and password from `CHESSBASE_USER` and `CHESSBASE_PASSWORD`). Tests

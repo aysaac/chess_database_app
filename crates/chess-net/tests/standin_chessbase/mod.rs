@@ -43,6 +43,12 @@ pub struct State {
     pub load_delay_ms: u64,
     /// Games sent cut short: (database, number).
     pub garbled: Vec<(u64, u32)>,
+    /// Games whose load is never answered.
+    pub silent: Vec<(u64, u32)>,
+    /// List entries sent cut short.
+    pub bad_entries: Vec<(u64, u32)>,
+    /// The list of databases comes a byte at a time, this far apart.
+    pub trickle_ms: u64,
 }
 
 pub struct Standin {
@@ -201,7 +207,17 @@ fn serve(s: TcpStream, state: &Mutex<State>) -> Result<(), Box<dyn std::error::E
                     sized(&mut out, &e);
                 }
                 out.extend([0; 20]);
+                let trickle = s.trickle_ms;
                 drop(s);
+                if trickle > 0 {
+                    // One frame that takes far longer than anyone waits.
+                    let raw = ws.get_mut();
+                    raw.write_all(&[0x82, 126, 0x10, 0])?;
+                    for _ in 0..0x1000 {
+                        raw.write_all(&[0])?;
+                        std::thread::sleep(std::time::Duration::from_millis(trickle));
+                    }
+                }
                 answer(&mut ws, 7400, 1601, &out)?;
             }
             (7400, 1602) => {
@@ -220,7 +236,11 @@ fn serve(s: TcpStream, state: &Mutex<State>) -> Result<(), Box<dyn std::error::E
                         let mut e = (id as u32).to_le_bytes().to_vec();
                         e.extend(number.to_le_bytes());
                         e.extend(0u32.to_le_bytes());
-                        sized(&mut e, &header(g, number));
+                        let mut h = header(g, number);
+                        if s.bad_entries.contains(&(id, number)) {
+                            h.truncate(12);
+                        }
+                        sized(&mut e, &h);
                         e.extend(g.stamp.to_le_bytes());
                         sized(&mut out, &e);
                     }
@@ -240,6 +260,9 @@ fn serve(s: TcpStream, state: &Mutex<State>) -> Result<(), Box<dyn std::error::E
                 }
                 s.loads.push((id, number));
                 let delay = s.load_delay_ms;
+                if s.silent.contains(&(id, number)) {
+                    continue;
+                }
                 let garbled = s.garbled.contains(&(id, number));
                 let g = s.databases.iter().find(|d| d.0 == id).unwrap().2[number as usize - 1].clone();
                 drop(s);

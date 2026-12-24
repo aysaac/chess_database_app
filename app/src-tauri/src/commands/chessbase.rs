@@ -142,11 +142,11 @@ pub(crate) fn update_source(
         unreachable!("a ChessBase source")
     };
     let l = login::login(state)
-        .map_err(|e| NetError::ChessBaseUnreachable(e.message))?
+        .map_err(|e| NetError::ChessBaseLogin(e.message))?
         .ok_or(NetError::ChessBaseLoginExpired)?;
     if !l.user.eq_ignore_ascii_case(user) {
         // Another account's list wouldn't have it, which reads like "deleted".
-        return Err(NetError::ChessBaseUnreachable(format!(
+        return Err(NetError::ChessBaseLogin(format!(
             "it's {user}'s database, and you're logged in as {}",
             l.user
         )));
@@ -175,7 +175,10 @@ pub(crate) fn update_source(
 /// `name` as a file name on any system.
 fn file_name(name: &str) -> String {
     let bad = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
-    let name: String = name.chars().map(|c| if bad(c) { '_' } else { c }).take(100).collect();
+    let name: String = name.chars().map(|c| if bad(c) { '_' } else { c }).collect();
+    // File systems take 255 bytes; some goes to a number and `.chessdb`.
+    let end = (0..=name.len().min(150)).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+    let name = &name[..end];
     let name = name.trim().trim_matches('.').trim();
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
@@ -254,6 +257,9 @@ pub async fn chessbase_download(
         None => picks.iter().map(|p| (p.name.clone(), vec![source(p)])).collect(),
     };
     let folder = PathBuf::from(folder);
+    if !folder.is_absolute() {
+        return Err(AppError::invalid("Your Documents folder can't be found, so there's nowhere to save"));
+    }
     let label = "Downloading from ChessBase".to_owned();
     let slot = claim_download(&app, &label)?;
     Ok(state.jobs.spawn("chessbase", label, move |ctx| {
@@ -266,7 +272,15 @@ pub async fn chessbase_download(
         for (name, sources) in copies {
             ctx.check_cancelled()?;
             let path = place(&state, &folder, &name, &sources);
-            let (db, _) = state.db_at(&path, true).map_err(|e| JobError::failed(e.message))?;
+            let db = match state.db_at(&path, true) {
+                Ok((db, _)) => db,
+                Err(e) => {
+                    failed = true;
+                    before += sources.len() as u64;
+                    said.push(format!("{name}: {}", e.message));
+                    continue;
+                }
+            };
             let path = dunce::canonicalize(&path).unwrap_or(path);
             state.update_settings(|s| {
                 s.set_sources(&path, sources.clone(), auto, None, LimitPolicyDto::default());
@@ -326,6 +340,8 @@ mod tests {
         assert_eq!(file_name("con"), "con_");
         assert_eq!(file_name("Com1.x"), "Com1.x_");
         assert_eq!(file_name("Combo"), "Combo");
+        let long = file_name(&"棋".repeat(120));
+        assert!(long.len() <= 150 && long.chars().all(|c| c == '棋'));
     }
 
     #[test]

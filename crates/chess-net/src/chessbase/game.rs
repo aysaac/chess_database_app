@@ -12,6 +12,8 @@ use crate::NetError;
 
 /// Variations inside variations: no real game comes near it.
 const MAX_DEPTH: usize = 200;
+/// The kind of list entry that is a game.
+const GAME_ENTRY: u16 = 1;
 const DELETED: u16 = 1;
 
 /// What a cloud entry holds.
@@ -62,7 +64,10 @@ fn eco(n: u16) -> String {
 fn header(bytes: &[u8]) -> Result<(Headers, u16), NetError> {
     let mut b = Bytes::new(bytes);
     let mut h = Headers::default();
-    b.u16()?; // what kind of entry
+    let kind = b.u16()?;
+    if kind != GAME_ENTRY {
+        return Err(changed(format!("it isn't a game but an entry of kind {kind}")));
+    }
     b.u32()?; // its number
     h.white = player(&mut b)?;
     h.black = player(&mut b)?;
@@ -99,11 +104,16 @@ pub(super) fn is_deleted(bytes: &[u8]) -> Result<bool, NetError> {
 /// What tells the content of a game: its body without the number it has in
 /// the database, which changes when the database is reorganised.
 pub(super) fn content(body: &[u8]) -> Vec<u8> {
-    let mut content = body.to_vec();
-    if let Some(number) = content.get_mut(6..10) {
+    numberless(body, 4)
+}
+
+/// A header at `at`, and what follows it, without the game's number.
+pub(super) fn numberless(bytes: &[u8], at: usize) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    if let Some(number) = out.get_mut(at + 2..at + 6) {
         number.fill(0);
     }
-    content
+    out
 }
 
 fn square(n: u8) -> Square {
