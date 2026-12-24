@@ -3,6 +3,8 @@
 
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
+/// Medals on games (GAME-11).
+pub mod medal;
 /// A database kept in step with a Lichess study (NET-13, the Sync button).
 pub mod study_sync;
 /// Databases kept up to date, and the server sign-in (NET-01, IO-10, NET-03).
@@ -17,6 +19,7 @@ use chess_jobs::{JobState, JobStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::dto::medal::{MedalDto, medal_dtos, medal_set};
 use crate::error::AppError;
 use crate::settings::{DbView, FilterStep};
 
@@ -37,6 +40,8 @@ pub struct DbInfoDto {
     pub index: IndexStatusDto,
     /// Games marked as deleted (removed for good by compacting).
     pub deleted: u32,
+    /// Games with medals (GAME-11): the list has a column for them if any do.
+    pub medals: u32,
 }
 
 /// The reference database (DB-13) from the settings.
@@ -117,6 +122,7 @@ impl DbInfoDto {
             players: info.players,
             events: info.events,
             size_bytes: info.size_bytes,
+            medals: info.medals,
         }
     }
 }
@@ -146,6 +152,7 @@ pub struct GameRowDto {
     /// Classified opening (empty until the position index is built).
     pub opening: String,
     pub opening_eco: String,
+    pub medals: Vec<MedalDto>,
 }
 
 impl From<GameRow> for GameRowDto {
@@ -171,6 +178,7 @@ impl From<GameRow> for GameRowDto {
             has_setup: r.has_setup,
             opening: r.opening.map(|o| o.name.to_owned()).unwrap_or_default(),
             opening_eco: r.opening.map(|o| o.eco.to_owned()).unwrap_or_default(),
+            medals: medal_dtos(r.medals),
         }
     }
 }
@@ -978,6 +986,8 @@ pub struct HeaderQueryDto {
     pub moves_max: Option<u16>,
     pub annotated_only: bool,
     pub skip_deleted: bool,
+    /// Games with at least one of these medals (GAME-11).
+    pub medals: Vec<MedalDto>,
 }
 
 impl From<HeaderQueryDto> for HeaderQuery {
@@ -1011,6 +1021,7 @@ impl From<HeaderQueryDto> for HeaderQuery {
             moves_max: d.moves_max,
             annotated_only: d.annotated_only,
             skip_deleted: d.skip_deleted,
+            medals: medal_set(&d.medals),
         }
     }
 }

@@ -140,6 +140,9 @@ pub fn run() {
             commands::db::export_pgn,
             commands::db::set_deleted,
             commands::db::set_deleted_rows,
+            commands::medals::game_medals,
+            commands::medals::set_medals,
+            commands::medals::set_medals_rows,
             commands::db::copy_games,
             commands::db::search_games,
             // Searching several databases at once (SRCH-13).

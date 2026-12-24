@@ -10,4 +10,8 @@ filter: FilterDto | null, index: IndexStatusDto,
 /**
  * Games marked as deleted (removed for good by compacting).
  */
-deleted: number, };
+deleted: number, 
+/**
+ * Games with medals (GAME-11): the list has a column for them if any do.
+ */
+medals: number, };

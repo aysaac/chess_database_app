@@ -5,6 +5,7 @@ use chess_core::notation;
 use chess_core::pgn::{PgnReader, PgnWarning, write_game};
 use chess_core::position;
 use chess_core::shakmaty::{Position, Role, Square};
+use chess_db::PreparedGame;
 use tauri::{State, Webview};
 
 use crate::dto::{
@@ -495,8 +496,17 @@ pub(crate) fn save(
             let db_handle = handle
                 .or(source.map(|(h, _)| h))
                 .ok_or_else(|| AppError::invalid("choose a database to save into"))?;
-            let id = state.db(db_handle)?.lock().expect("db lock").append(&game)?;
-            (db_handle, id)
+            let mut prepared = PreparedGame::new(&game);
+            // The new game is a copy of the one it was opened from: it gets
+            // the medals that one has now (GAME-11).
+            if let Some((h, id)) = source
+                && let Ok(db) = state.db(h)
+                && let Ok(medals) = db.lock().expect("db lock").medals(id)
+            {
+                prepared = prepared.with_medals(medals);
+            }
+            let ids = state.db(db_handle)?.lock().expect("db lock").append_prepared(&[prepared])?;
+            (db_handle, ids.start)
         }
     };
     state.with_session(session, |s| {
@@ -555,6 +565,29 @@ mod tests {
         assert!(view.source.is_none() && !view.dirty, "a new unsaved game");
         assert!(view.notation.is_some(), "the notation is sent");
         assert_eq!(main_line(&state, id), ["e4", "e5", "Nf3"]);
+    }
+
+    /// Save as new makes a copy with the medals the original has (GAME-11),
+    /// in another database too; Save leaves them as they are.
+    #[test]
+    fn a_game_saved_as_new_keeps_its_medals() {
+        use chess_db::{Database, Medal, Medals};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let add =
+            |name| state.add_db(Database::create(&dir.path().join(name)).unwrap(), crate::state::DbUse::List);
+        let (here, there) = (add("Here"), add("There"));
+        let medals = |handle, id| state.db(handle).unwrap().lock().unwrap().medals(id).unwrap();
+        let text = "[White \"Tal\"]\n[Medals \"Sacrifice\"]\n\n1. e4 *";
+        let id = pasted(paste(&state, None, None, text).unwrap()).0.session;
+        save(&state, id, SaveModeDto::New, Some(here)).unwrap();
+        assert_eq!(medals(here, 0), Medal::Sacrifice.into());
+        let novelty = Medals::from(Medal::Novelty);
+        state.db(here).unwrap().lock().unwrap().change_medals(&[0], novelty, Medals::EVERY).unwrap();
+        save(&state, id, SaveModeDto::Replace, None).unwrap();
+        assert_eq!(medals(here, 0), novelty);
+        save(&state, id, SaveModeDto::New, Some(there)).unwrap();
+        assert_eq!((medals(there, 0), medals(here, 0)), (novelty, novelty));
     }
 
     #[test]
