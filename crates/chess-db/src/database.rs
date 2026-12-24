@@ -820,6 +820,44 @@ impl Database {
         Ok(())
     }
 
+    /// Replaces games whose annotations changed (evaluations, symbols,
+    /// comments, variations, the annotator) but not their moves, in one
+    /// crash-safe commit: a batch analysis (ANL-03) stores many games one
+    /// after the other. Unlike [`replace`](Self::replace) it keeps the
+    /// position index's entries, and the sort orders unless a header they
+    /// sort by changed, so the list and the tree stay as fast while it runs.
+    /// Fails, writing nothing, if a game's main line is another one. Deleted
+    /// flags are kept.
+    pub fn replace_annotations(&mut self, games: &[(GameId, Game)]) -> Result<(), DbError> {
+        if games.is_empty() {
+            return Ok(());
+        }
+        let mut headers = false;
+        let mut writes = Vec::with_capacity(games.len());
+        for (id, game) in games {
+            let old = self.record(*id)?;
+            let prepared = PreparedGame::new(game);
+            if crate::blob::mainline(&self.blob_of(&old)?)? != crate::blob::mainline(&prepared.blob)? {
+                return Err(DbError::Invalid(format!("game {id}'s moves changed, not only its annotations")));
+            }
+            let mut rec = self.make_record(&prepared, 0);
+            rec.flags |= old.flags & FLAG_DELETED;
+            // No sort order depends on these.
+            headers |= old
+                != IndexRecord {
+                    blob_offset: old.blob_offset,
+                    blob_len: old.blob_len,
+                    flags: old.flags,
+                    annotator: old.annotator,
+                    ..rec
+                };
+            writes.push((*id, Some(prepared.blob), rec));
+        }
+        // An annotator's new name before the records that point at it.
+        self.flush_names()?;
+        self.write_records(&mut writes, headers)
+    }
+
     /// Rewrites games' index records, with a new blob for some, in one
     /// crash-safe commit: a kept duplicate taking the fields it lacks from
     /// its copies before they're deleted (DB-08). The new blobs are appended
@@ -832,6 +870,16 @@ impl Database {
     pub(crate) fn rewrite_records(
         &mut self,
         writes: &mut [(GameId, Option<Vec<u8>>, IndexRecord)],
+    ) -> Result<(), DbError> {
+        self.write_records(writes, true)
+    }
+
+    /// [`rewrite_records`](Self::rewrite_records); `headers`: whether a
+    /// header may change that a sort order depends on.
+    fn write_records(
+        &mut self,
+        writes: &mut [(GameId, Option<Vec<u8>>, IndexRecord)],
+        headers: bool,
     ) -> Result<(), DbError> {
         let mut dirty = Vec::new();
         for (id, _, rec) in writes.iter() {
@@ -854,7 +902,7 @@ impl Database {
         }
         // Before the records change (see `replace`).
         self.positions.mark_dirty_many(&dirty)?;
-        self.update_records(true, |db, tried| {
+        self.update_records(headers, |db, tried| {
             for (id, _, rec) in writes.iter() {
                 *tried += 1;
                 db.put_record(*id, rec)?;
@@ -2328,6 +2376,58 @@ mod tests {
         assert_eq!(db.record(0).unwrap(), rec);
         assert_eq!(db.set_deleted_many(&[0, 1], true).unwrap(), 2);
         assert!(db.game_stats().unwrap().iter().all(|s| s.deleted));
+    }
+
+    /// ANL-03: annotations are replaced several games at once, keeping the
+    /// sort orders and the position index, and only annotations.
+    #[test]
+    fn replacing_annotations_keeps_sorts_and_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::create(&dir.path().join("Notes")).unwrap();
+        for g in sample_games() {
+            db.append(&g).unwrap();
+        }
+        db.set_deleted(1, true).unwrap();
+        let spec = SortSpec::new(crate::SortKey::White, true);
+        db.store_sort(spec, Arc::new(vec![0, 1]));
+        let (generation, epoch) = (db.generation(), db.sort_epoch());
+
+        let annotated = |db: &Database, id| {
+            let mut g = db.read_game(id).unwrap();
+            let first = g.root().children[0];
+            g.node_mut(first).commands.push(("eval".into(), "0.3".into()));
+            g.headers.annotator = "Fake UCI".into();
+            (id, g)
+        };
+        let games = [annotated(&db, 0), annotated(&db, 1)];
+        db.replace_annotations(&games).unwrap();
+        assert!(db.has_sort(spec) && db.sort_epoch() == epoch && db.generation() == generation + 1);
+        assert!(db.record(1).unwrap().is_deleted(), "the deleted flag is kept");
+
+        // Other moves: refused, with nothing written, not even the game
+        // before it in the batch.
+        let before = db.record(0).unwrap();
+        let mut shorter = annotated(&db, 1);
+        let first = shorter.1.root().children[0];
+        shorter.1.node_mut(first).children.clear();
+        assert!(matches!(db.replace_annotations(&[annotated(&db, 0), shorter]), Err(DbError::Invalid(_))));
+        assert_eq!(db.record(0).unwrap(), before);
+
+        // A header the list sorts by: the sort orders go.
+        let mut other = db.read_game(1).unwrap();
+        other.headers.white_elo = Some(1234);
+        db.replace_annotations(&[(1, other)]).unwrap();
+        assert!(!db.has_sort(spec) && db.sort_epoch() > epoch);
+
+        // Still there after reopening.
+        let path = db.path().to_path_buf();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        for (id, game) in &games {
+            let read = db.read_game(*id).unwrap();
+            assert_eq!(read.headers.annotator, "Fake UCI");
+            assert_eq!(read.node(read.root().children[0]), game.node(game.root().children[0]));
+        }
     }
 
     #[test]

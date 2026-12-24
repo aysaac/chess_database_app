@@ -482,6 +482,12 @@ fn search_steps(within: Option<Vec<FilterStep>>, search: FilterStep) -> Vec<Filt
 #[tauri::command]
 pub async fn compact_db(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
     let db = state.db(handle)?;
+    // A batch analysis (ANL-03) knows its games by their ids, and would stop.
+    if state.batch.lock().expect("batch lock").is_on(&db, &state.jobs) {
+        return Err(AppError::invalid(
+            "the games of this database are being analysed: compact it after that, or cancel the analysis first",
+        ));
+    }
     state.clear_filter(handle);
     Ok(state.jobs.spawn("compact", "Compacting the database", move |ctx| {
         let summary = db.lock().expect("db lock").compact(ctx).map_err(to_job_error)?;

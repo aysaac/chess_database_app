@@ -226,7 +226,7 @@ Two sides of one program:
 |---|---|---|---|---|---|
 | ANL-01 | **Blunder check**: per-move eval pass, mark inaccuracy/mistake/blunder with better line | CB+FR | P1 | ENG-01, GAME-06/12 | Users now expect this (Lichess sets the bar) |
 | ANL-02 | Full / tactical analysis: annotate with variations, auto text commentary, eval profile | CB+FR | P2 | ANL-01 | |
-| ANL-03 | Batch analysis of a DB or filter (queued, resumable) | CB+FR | P2 | ANL-01, INF-01 | |
+| ANL-03 | Batch analysis of a DB or filter (queued, resumable) | CB+FR | P2 | ANL-01, INF-01 | Done: "Analyse games…" (ribbon and list menu) for the selected games, the list's filter or all: an evaluation stored after every main-line move (`[%eval]`, for ANL-06), optionally with ANL-01's marks and better lines on moves without a mark. Time per move or depth, 1 thread by default. Resumed by running it again, skipping games with evaluations; one batch at a time, no queue. It waits while the engine pane analyses (see stack.md) |
 | ANL-04 | Clickable evaluation graph (+ time graph from GAME-08) | CB+FR | P1 | GAME-12 | Lichess-style; at the bottom of the Notation panel tab since UI-19 (2026-09-30). No time graph yet |
 | ANL-05 | Deep position analysis: engine builds an annotated tree of best lines | CB | P3 | ANL-01 | |
 | ANL-06 | Accuracy / avg centipawn loss / move-classification counts per player | — | P2 | ANL-01 | Lichess-style, expected now |

@@ -10,6 +10,7 @@
   import type { IconName } from "../icons/lucide";
   import { pasteGame, pastePosition } from "../paste";
   import { analysis } from "../stores/analysis.svelte";
+  import { batch } from "../stores/batch.svelte";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
@@ -18,6 +19,7 @@
   import { studySync } from "../stores/studySync.svelte";
   import { buttonTitle } from "../studySync";
   import { tree } from "../stores/tree.svelte";
+  import BatchDialog from "./BatchDialog.svelte";
   import BlunderCheckDialog from "./BlunderCheckDialog.svelte";
   import BoardImageMenu from "./BoardImageMenu.svelte";
   import BuildBookDialog from "./BuildBookDialog.svelte";
@@ -343,6 +345,9 @@
       disabled={!db.info || db.info.games === 0}
       onclick={() => db.exportDialog()}
     />
+  </div>
+  <!-- Two more buttons of the Database group, in a column of their own: the one before holds three already. -->
+  <div class="col">
     <RibbonButton
       icon="book-plus"
       label="Build book…"
@@ -350,6 +355,14 @@
       {compact}
       disabled={!db.info || db.info.games === 0}
       onclick={() => (bookDialog = true)}
+    />
+    <RibbonButton
+      icon="cpu"
+      label="Analyse games…"
+      title="Evaluate the games of the list (filtered or all) with the engine, in the background, and store the evaluations in them"
+      {compact}
+      disabled={!db.info || db.info.games === 0}
+      onclick={() => (batch.dialog = { ranges: null })}
     />
   </div>
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
@@ -511,6 +524,10 @@
 
 {#if lichess.exportDialog}
   <StudyExportDialog ranges={lichess.exportDialog.ranges} onClose={() => (lichess.exportDialog = null)} />
+{/if}
+
+{#if batch.dialog}
+  <BatchDialog ranges={batch.dialog.ranges} onClose={() => (batch.dialog = null)} />
 {/if}
 
 <style>
