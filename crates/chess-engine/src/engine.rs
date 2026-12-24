@@ -332,7 +332,8 @@ impl Engine {
 
     /// Runs a search to completion. `on_info` sees every `info` line;
     /// `cancelled` is polled and stops the search early (the result then
-    /// holds what was found so far).
+    /// holds what was found so far). An engine that doesn't stop then fails
+    /// with [`EngineError::Timeout`] rather than hold up who cancelled.
     pub fn search(
         &mut self,
         position: &SearchPosition,
@@ -342,11 +343,18 @@ impl Engine {
     ) -> Result<SearchResult, EngineError> {
         self.go(position, limits)?;
         let mut result = SearchResult::default();
-        let mut stop_sent = false;
+        let mut stop_sent: Option<Instant> = None;
         loop {
-            if !stop_sent && cancelled() {
-                self.send("stop")?;
-                stop_sent = true;
+            match stop_sent {
+                None if cancelled() => {
+                    self.send("stop")?;
+                    stop_sent = Some(Instant::now());
+                }
+                Some(sent) if sent.elapsed() > STOP_TIMEOUT => {
+                    self.searching = false;
+                    return Err(EngineError::Timeout("stop".into()));
+                }
+                _ => {}
             }
             match self.next_event(Duration::from_millis(50))? {
                 None => {}

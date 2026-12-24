@@ -375,7 +375,9 @@ Game ids (u32 each) replaced since their segment was built. `replace()`
 appends the id and fsyncs *before* rewriting the game's index record, so the
 index never trusts entries of a changed game. A kept duplicate taking fields
 from its copies (DB-08) keeps its moves, so it is added only if its result
-changes (entries hold the result), and so is one whose fill Restore undoes. Entries of dirty games are
+changes (entries hold the result), and so is one whose fill Restore undoes.
+The same goes for a game that a batch analysis (ANL-03) puts evaluations in
+(`replace_annotations()`, which refuses other moves). Entries of dirty games are
 ignored; dirty games and games not covered yet are replayed at query time
 (up to 20,000 of them; beyond that results are marked partial until the next
 update). A rebuild clears the list, keeping ids added while it ran.

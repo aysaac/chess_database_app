@@ -258,6 +258,29 @@ fn blunder_check_marks_the_hung_queen() {
     assert!(matches!(err, EngineError::Cancelled));
 }
 
+/// A review stopped partway (ANL-03 gives way to the interactive analysis)
+/// goes on where it was, and ends as one that ran through.
+#[test]
+fn a_review_goes_on_where_it_stopped() {
+    use chess_engine::review::{GameReview, ReviewSettings, review_game};
+    use std::cell::Cell;
+
+    let game = chess_core::pgn::read_pgn_str("1. e4 d5 2. Qg4 Bxg4 *").remove(0);
+    let mut engine = Engine::start(fake()).unwrap();
+    let settings = ReviewSettings { limits: Limits { depth: Some(2), ..Limits::default() }, max_line: 4 };
+    let whole = review_game(&game, &mut engine, &settings, &mut |_, _| {}, &|| false).unwrap();
+
+    let mut review = GameReview::new(&game);
+    let done = Cell::new(0);
+    let stopped = review.run(&mut engine, &settings, &mut |d, _| done.set(d), &|| done.get() == 2);
+    assert!(matches!(stopped, Err(EngineError::Cancelled)));
+    assert_eq!(review.finish(&settings), whole[..1], "the moves with both positions searched");
+    let mut searched = Vec::new();
+    review.run(&mut engine, &settings, &mut |d, _| searched.push(d), &|| false).unwrap();
+    assert_eq!(searched, [3, 4, 5], "none searched twice");
+    assert_eq!(review.finish(&settings), whole);
+}
+
 /// Runs against a real Stockfish when one is available.
 #[test]
 fn real_stockfish_if_present() {
