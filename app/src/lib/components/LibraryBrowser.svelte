@@ -4,7 +4,7 @@
   // library window (LibraryHome.svelte) and the in-editor modal
   // (LibraryView.svelte). Opening a database always spawns a separate
   // editor window (`onOpen`) rather than changing the current one.
-  import { api } from "../api";
+  import { api, errorMessage } from "../api";
   import { formatBytes, formatCount, resultLabel } from "../format";
   import { db } from "../stores/db.svelte";
   import { inferDbIcon, library } from "../stores/library.svelte";
@@ -118,7 +118,7 @@
       sampleTotal = page.total;
       if (page.rows.length) void pickGame(page.rows[0].id);
     } catch (e) {
-      peekError = e instanceof Error ? e.message : String(e);
+      peekError = errorMessage(e);
     } finally {
       loading = false;
     }
@@ -435,6 +435,7 @@
   }
 
   .note {
+    overflow-wrap: anywhere;
     margin: 8px;
     color: var(--ink-soft);
     font-size: 13px;

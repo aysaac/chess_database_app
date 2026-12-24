@@ -371,7 +371,9 @@ fn leftover_finding(found: &[PathBuf]) -> Finding {
         Severity::Warning,
         n,
         format!("{} left over from an interrupted write", count(n, "temporary file", "temporary files")),
-        Remedy::Repair("Delete them; nothing uses them.".into()),
+        Remedy::Repair(
+            if n == 1 { "Delete it; nothing uses it." } else { "Delete them; nothing uses them." }.into(),
+        ),
     )
     .with(found.iter().map(|p| file_name(p)).collect())
 }

@@ -141,7 +141,7 @@
           {:else if report.errors}
             <strong>{name}</strong> has {count(report.errors, "problem", "problems")}
           {:else if report.warnings}
-            The games of <strong>{name}</strong> are sound
+            <strong>{name}</strong> has no errors, but {count(report.warnings, "warning", "warnings")}
           {:else}
             <strong>{name}</strong> is sound
           {/if}
@@ -238,6 +238,12 @@
   ul {
     margin: 0;
     padding-left: 18px;
+  }
+
+  /* The arrow of what unfolds is its bullet. */
+  .done li:has(> details) {
+    margin-left: -14px;
+    list-style: none;
   }
 
   details ul {

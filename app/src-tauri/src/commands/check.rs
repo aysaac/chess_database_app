@@ -136,7 +136,7 @@ fn summary(name: &str, result: &CheckResultDto) -> String {
         (true, 0, _) => format!("Repaired {name}"),
         (true, ..) => format!("Repaired {name} in part: some problems are left"),
         (false, 0, 0) => format!("{name} is sound"),
-        (false, 0, _) => format!("{name} is sound; there's something to tidy up"),
+        (false, 0, _) => format!("{name} has no errors, but there are warnings"),
         (false, ..) => format!("{name} is damaged"),
     }
 }

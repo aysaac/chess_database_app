@@ -94,6 +94,7 @@
     card().click();
     const preview = () => document.querySelector(".browser .preview");
     await until(() => preview().textContent.includes("Couldn't read this database"), "it doesn't open");
+    expect(!preview().textContent.includes("[object"), "a readable reason: " + preview().textContent);
     [...preview().querySelectorAll("button")].find((e) => e.textContent.trim() === "Check…").click();
     await finished("the check of its files");
     expect(text(".summary") === "victim is damaged", "damaged: " + text(".summary"));
@@ -107,6 +108,7 @@
       text(".done").includes(`${victimGames} games marked as deleted`),
       "every game marked as deleted: " + text(".done"),
     );
+    expect(text(".summary") === "victim has no errors, but 1 warning", "the warning that stays: " + text(".summary"));
     expect(!button("Repair"), "nothing more to repair: " + findings());
     dialog().querySelector(".done details").open = true;
     await shot("05-damaged-repaired");
