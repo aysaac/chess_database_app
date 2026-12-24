@@ -626,6 +626,7 @@
 </section>
 
 {#if menu}
+  <!-- `row` is read from `menu` each time: an item closes the menu last. -->
   {@const row = menu.row}
   {@const what = pickedCount > 1 ? `${formatCount(pickedCount)} games` : "game"}
   <div
@@ -644,8 +645,8 @@
     }}
     {@attach (el) => el.querySelector<HTMLElement>("[role='menuitem']")?.focus()}
   >
-    <button role="menuitem" onclick={() => { const i = selected; menu = null; openRow(row, i ?? 0); }}>Open game</button>
-    <button role="menuitem" onclick={() => { const i = selected; menu = null; openRow(row, i ?? 0, true); }}>Open in a new tab</button>
+    <button role="menuitem" onclick={() => { openRow(row, selected ?? 0); menu = null; }}>Open game</button>
+    <button role="menuitem" onclick={() => { openRow(row, selected ?? 0, true); menu = null; }}>Open in a new tab</button>
     <hr />
     <button role="menuitem" onclick={() => { menu = null; copyDialog = { ranges: $state.snapshot(picked), mode: "copy" }; }}>
       Copy {pickedCount > 1 ? what : "game"} to database…
@@ -657,7 +658,7 @@
       Send {pickedCount > 1 ? what : "game"} to a Lichess study…
     </button>
     <hr />
-    <button role="menuitem" onclick={() => { menu = null; db.setDeletedRows($state.snapshot(picked), !row.deleted); }}>
+    <button role="menuitem" onclick={() => { db.setDeletedRows($state.snapshot(picked), !row.deleted); menu = null; }}>
       {row.deleted ? `Restore ${what}` : `Mark ${what} as deleted`}
     </button>
   </div>
