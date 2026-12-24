@@ -1,7 +1,7 @@
 // Unit tests for the search dialog's Material fields (SRCH-06): `npm test` in app/.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blankMaterial, clamp, type MaterialForm, materialForm, materialQuery, needsPieces, setEnd } from "./material.ts";
+import { blankMaterial, blankMeans, clamp, type MaterialForm, materialForm, materialQuery, needsPieces, setEnd } from "./material.ts";
 
 const none = { min: 0, max: 0 };
 const one = { min: 1, max: 1 };
@@ -44,6 +44,12 @@ test("bishops and knights together leave open which", () => {
     minors: { min: 2, max: 2 },
     pawns: none,
   });
+  // The blank fields say so.
+  const f = form((f) => (f.white.minors = { min: 2, max: 2 }));
+  assert.equal(blankMeans(f, "white", "bishops"), "any");
+  assert.equal(blankMeans(f, "white", "rooks"), "0");
+  assert.equal(blankMeans(f, "black", "bishops"), "0");
+  assert.equal(blankMeans({ ...f, nothingElse: false }, "white", "rooks"), "any");
 });
 
 test("a query fills the fields it came from", () => {

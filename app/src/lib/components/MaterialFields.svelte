@@ -1,7 +1,7 @@
 <script lang="ts">
   // The search dialog's Material section (SRCH-06): how many of each piece
   // both sides have, and when in the game.
-  import { clamp, hasMaterial, type MaterialForm, PIECES, setEnd } from "../material";
+  import { blankMeans, clamp, hasMaterial, type MaterialForm, PIECES, setEnd } from "../material";
 
   let { form = $bindable() }: { form: MaterialForm } = $props();
 
@@ -41,7 +41,7 @@
               min="0"
               max={piece.most}
               aria-label="{what}, {end === 'min' ? 'at least' : 'at most'}"
-              placeholder={form.nothingElse && !(piece.id === "minors") ? "0" : "any"}
+              placeholder={blankMeans(form, side.id, piece.id)}
               value={cell[end]}
               onchange={(e) =>
                 (form[side.id][piece.id] = setEnd(cell, end, numberFrom(e, 0, piece.most)))}

@@ -69,7 +69,7 @@
     await wait(20);
   };
   const open = async () => {
-    button(document.querySelector(".bar"), "Search…").click();
+    [...document.querySelectorAll(".bar button")].find((b) => b.textContent.trim() === "Search…").click();
     await until(dialog, "the search dialog");
   };
   const unfold = async () => {
@@ -188,6 +188,7 @@
     await shot("03-no-pieces");
     await type("From move", "");
     await type("White: bishops and knights together", 2);
+    expect(field("White: knights, at least").placeholder === "any", "either kind of minor piece");
     await type("White: pawns, at most", 8);
     await type("White: pawns, at least", 0);
     await type("Black: rooks, at least", 1);

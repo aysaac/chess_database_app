@@ -95,6 +95,12 @@ function sideQuery(side: Record<Piece, Cell>, nothingElse: boolean): SideMateria
   };
 }
 
+/** What a piece left blank stands for, as its fields show. */
+export function blankMeans(form: MaterialForm, side: Side, id: Piece): "0" | "any" {
+  const range = sideQuery({ ...form[side], [id]: { min: null, max: null } }, form.nothingElse)[id];
+  return range ? "0" : "any";
+}
+
 /** The search the fields ask for; null when no piece is filled in. */
 export function materialQuery(form: MaterialForm): MaterialQueryDto | null {
   if (!hasMaterial(form)) return null;
