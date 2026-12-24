@@ -26,6 +26,7 @@ import type { BoardImageDto } from "./bindings/BoardImageDto";
 import type { BookDto } from "./bindings/BookDto";
 import type { BookInfoDto } from "./bindings/BookInfoDto";
 import type { BookOptionsDto } from "./bindings/BookOptionsDto";
+import type { CheckResultDto } from "./bindings/CheckResultDto";
 import type { CommentSlotDto } from "./bindings/CommentSlotDto";
 import type { CopyModeDto } from "./bindings/CopyModeDto";
 import type { CrossTableDto } from "./bindings/CrossTableDto";
@@ -161,6 +162,13 @@ export const api = {
   closeSearch: (search: number) => invoke<void>("close_search", { search }),
   clearFilter: (handle: number) => invoke<DbInfoDto>("clear_filter", { handle }),
   compactDb: (handle: number) => invoke<number>("compact_db", { handle }),
+  /**
+   * Starts checking the database in a folder (DB-12), open or not, or
+   * repairing it, as a job; `checkResult` then has the outcome, once.
+   */
+  checkDatabase: (path: string, repair: boolean) =>
+    invoke<number>("check_database", { path, repair }),
+  checkResult: (job: number) => invoke<CheckResultDto | null>("check_result", { job }),
   /** Starts looking for duplicate games (DB-08); the result is in `duplicatesReport`. */
   findDuplicates: (handle: number, fuzzy: boolean) =>
     invoke<number>("find_duplicates", { handle, fuzzy }),

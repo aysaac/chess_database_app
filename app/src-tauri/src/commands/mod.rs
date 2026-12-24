@@ -1,4 +1,5 @@
 pub mod batch;
+pub mod check;
 pub mod chessbase;
 pub mod book;
 pub mod clipboard;

@@ -23,6 +23,7 @@
   import BlunderCheckDialog from "./BlunderCheckDialog.svelte";
   import BoardImageMenu from "./BoardImageMenu.svelte";
   import BuildBookDialog from "./BuildBookDialog.svelte";
+  import CheckDialog from "./CheckDialog.svelte";
   import DownloadGamesDialog from "./DownloadGamesDialog.svelte";
   import SyncDialog from "./SyncDialog.svelte";
   import { lastUpdate } from "../sync";
@@ -48,6 +49,8 @@
   let blunderDialog = $state(false);
   let duplicatesDialog = $state(false);
   let bookDialog = $state(false);
+  /** The folder of the database being checked (DB-12). */
+  let checking = $state<string | null>(null);
 
   type Form = "full" | "compact" | "collapsed";
   type Group = { id: string; label: string; icon: IconName; body: Snippet<[boolean]> };
@@ -296,6 +299,14 @@
       disabled={!db.info || db.info.games === 0}
       onclick={() => (duplicatesDialog = true)}
     />
+    <RibbonButton
+      icon="shield-check"
+      label="Check database…"
+      title="Look for damaged games and files in the open database, and repair what can be repaired safely"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (checking = db.info?.path ?? null)}
+    />
   </div>
   <div class="col">
     <RibbonButton
@@ -508,6 +519,10 @@
 
 {#if bookDialog}
   <BuildBookDialog onClose={() => (bookDialog = false)} />
+{/if}
+
+{#if checking}
+  <CheckDialog path={checking} onClose={() => (checking = null)} />
 {/if}
 
 {#if online.dialog}

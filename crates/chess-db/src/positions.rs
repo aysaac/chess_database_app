@@ -84,7 +84,7 @@ impl PosEntry {
     }
 }
 
-struct Segment {
+pub(crate) struct Segment {
     path: PathBuf,
     file: File,
     generation: u64,
@@ -115,6 +115,28 @@ impl Segment {
         read_exact_at(&file, &mut buf, fence_at)?;
         let fences = buf.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
         Ok(Segment { path: path.to_path_buf(), file, generation, first, end, count, max_ply, fences })
+    }
+
+    /// The games it covers.
+    pub(crate) fn games(&self) -> std::ops::Range<GameId> {
+        self.first..self.end
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.count
+    }
+
+    /// Entries `from..from + n` as they are in the file (DB-12's check).
+    pub(crate) fn entries(&self, from: u64, n: u64) -> Result<Vec<PosEntry>, DbError> {
+        let n = n.min(self.count.saturating_sub(from));
+        let mut buf = vec![0u8; n as usize * ENTRY];
+        read_exact_at(&self.file, &mut buf, HEADER + from * ENTRY as u64)?;
+        Ok(buf.as_chunks::<ENTRY>().0.iter().map(|c| PosEntry::decode(c)).collect())
+    }
+
+    /// Whether the fence table says what entry `at` holds, if it has a fence.
+    pub(crate) fn fence_fits(&self, at: u64, entry: &PosEntry) -> bool {
+        !at.is_multiple_of(BLOCK) || self.fences.get((at / BLOCK) as usize) == Some(&entry.key)
     }
 
     fn lookup(&self, key: u64, out: &mut Vec<PosEntry>) -> Result<(), DbError> {
@@ -262,6 +284,25 @@ impl PositionIndex {
         self.segments.last().map_or(0, |s| s.end)
     }
 
+    pub(crate) fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// Which segments it has: another list after an update or a rebuild.
+    pub(crate) fn generations(&self) -> Vec<u64> {
+        self.segments.iter().map(|s| s.generation).collect()
+    }
+
+    /// The games replaced since they were indexed.
+    pub(crate) fn dirty(&self) -> &[GameId] {
+        &self.dirty
+    }
+
+    /// How many games are classified by opening.
+    pub(crate) fn classified(&self) -> usize {
+        self.openings.len()
+    }
+
     pub fn max_ply(&self) -> u16 {
         self.segments.first().map_or(DEFAULT_MAX_PLY, |s| s.max_ply)
     }
@@ -335,7 +376,7 @@ impl PositionIndex {
 
 /// The positions of one game's main line, up to `max_ply` (all plies if
 /// `None`), and the game's opening.
-fn game_entries(
+pub(crate) fn game_entries(
     id: GameId,
     rec: &IndexRecord,
     blob: &[u8],
@@ -362,6 +403,16 @@ fn game_entries(
     Ok(classifier.result().map_or(0, |o| o.id))
 }
 
+/// A game's blob, or an empty one, which no game has, if its record points
+/// outside the blob file: a damaged game (DB-12) is skipped as one that
+/// can't be decoded, rather than failing what reads all the others.
+fn blob_or_empty(db: &Database, rec: &IndexRecord) -> Result<Vec<u8>, DbError> {
+    match db.blob_of(rec) {
+        Err(DbError::Corrupt(_)) => Ok(Vec::new()),
+        other => other,
+    }
+}
+
 /// Reads games `ids` in batches and runs `work` on each one in parallel.
 /// `sink` gets each batch's results in id order.
 pub(crate) fn for_each_game<T: Send>(
@@ -381,7 +432,7 @@ pub(crate) fn for_each_game<T: Send>(
                 .iter()
                 .map(|&id| {
                     let rec = db.record(id)?;
-                    Ok((id, rec, db.blob_of(&rec)?))
+                    Ok((id, rec, blob_or_empty(&db, &rec)?))
                 })
                 .collect::<Result<_, DbError>>()?
         };
@@ -501,12 +552,26 @@ pub struct IndexSummary {
 /// update, or rebuilds everything when needed (see [`IndexPlan`]). Runs
 /// outside the database lock except while reading games and installing.
 pub fn update_position_index(db: &Mutex<Database>, progress: &dyn Progress) -> Result<IndexSummary, DbError> {
+    build_index(db, false, progress)
+}
+
+/// Builds the whole position index again, up to date or not: DB-12's repair
+/// of one that doesn't match the games. The old one is in use until the new
+/// one replaces it.
+pub fn rebuild_position_index(
+    db: &Mutex<Database>,
+    progress: &dyn Progress,
+) -> Result<IndexSummary, DbError> {
+    build_index(db, true, progress)
+}
+
+fn build_index(db: &Mutex<Database>, whole: bool, progress: &dyn Progress) -> Result<IndexSummary, DbError> {
     let (plan, dir, count, dirty_before, max_ply, generation, compactions) = {
         let db = db.lock().expect("db lock");
         let index = db.positions();
         let generation = index.segments.iter().map(|s| s.generation).max().unwrap_or(0) + 1;
         let max_ply = if index.is_built() { index.max_ply() } else { DEFAULT_MAX_PLY };
-        let plan = index.plan(db.count());
+        let plan = if whole { IndexPlan::Rebuild } else { index.plan(db.count()) };
         (plan, db.path().to_path_buf(), db.count(), index.dirty.len(), max_ply, generation, db.compactions())
     };
     // A compaction renumbers the games and deletes the index files, ours
@@ -647,7 +712,7 @@ pub fn find_position(db: &Mutex<Database>, pos: &Chess) -> Result<PositionHits, 
         for id in replay {
             let rec = db.record(id)?;
             scratch.clear();
-            if game_entries(id, &rec, &db.read_blob(id)?, Some(max_ply), &mut scratch).is_ok() {
+            if game_entries(id, &rec, &blob_or_empty(&db, &rec)?, Some(max_ply), &mut scratch).is_ok() {
                 entries.extend(scratch.iter().filter(|e| e.key == key));
             }
         }

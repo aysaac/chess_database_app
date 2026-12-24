@@ -157,6 +157,8 @@ pub fn run() {
             commands::cross::close_search,
             commands::db::clear_filter,
             commands::db::compact_db,
+            commands::check::check_database,
+            commands::check::check_result,
             commands::duplicates::find_duplicates,
             commands::duplicates::duplicates_report,
             commands::duplicates::delete_duplicates,

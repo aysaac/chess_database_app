@@ -471,7 +471,9 @@ Opening a database:
 - Index bytes and ids beyond the committed count are truncated.
 - A torn entry at the end of a name table or of `games.origins` is
   truncated. A name can't be referenced, because records are written after
-  names. A whole origin entry whose id no game has is never looked up, and
+  names. (A whole name entry that isn't UTF-8 keeps its place and is read
+  as near as can be: cutting it off, with every name after it, lost the
+  names of games.) A whole origin entry whose id no game has is never looked up, and
   the next compaction drops it.
 - Bytes past `games.links`'s committed end are truncated when it's first
   read. A link committed before its game (a crash between steps 3 and 5)
@@ -514,6 +516,53 @@ the copies first, then the kept games' earlier records.
 
 Only one process may have a database open at a time: `.lock` is held with
 `File::try_lock` (Rust ≥ 1.89, works on Linux, macOS and Windows).
+
+## Checking and repairing (DB-12)
+
+`crates/chess-db/src/check.rs`; in the app Check database…, on the command
+line `cargo run --release -p chess-db --example check -- DB [--repair]`. A
+database is **consistent** when:
+
+| What | Else, a repair |
+|---|---|
+| `db.meta`, `games.idx`, `games.blob` and the name tables are there | can't: a backup |
+| Each file starts with its magic and a version this app knows | writes the header again (a wrong magic; the count is then the whole records held); a version is never changed |
+| `games.idx` holds the records its count says | sets the count to those held; the others are lost |
+| No game uses a name past its table's end, torn or not | keeps the file as `<table>.damaged`, cuts it, and sets those ids to 0 (unknown), so that the next new name isn't taken for them |
+| Names are UTF-8 | writes the table again with `U+FFFD` for what isn't |
+| Each record's blob is inside `games.blob` and decodes, to its last annotation | marks the game as deleted; the blob stays |
+| The record's flags (but deleted), plies, Date, Round and ECO are what its blob gives, and its result is 0 to 3 | corrects the record from the blob (result: 0) |
+| Every game has a permanent id: version 4 UUID bits, no two the same | gives it a new one (of two the same, the later game) |
+| Origins and links name ids of games here | drops those entries |
+| Links decode, base and layer | can't: link the game again |
+| The position index's entries are in order, its fences fit, and together with `positions.dirty` they are exactly what the games make, as are `openings.idx`'s openings | builds it again |
+
+Warnings, not errors: temporary and `.new` files and uncommitted tails of a
+write cut short, a compaction to finish, an index that lacks the latest
+games, dangling origins and links, and unreadable games already marked as
+deleted. A `.damaged` file is a repair's copy, which nothing reads.
+
+- **Before opening.** Opening a database cuts uncommitted tails and makes
+  lost ids anew, so the files of one that isn't open are checked first, read
+  only. If opening would fail or lose something, the check ends there with
+  nothing changed, and Repair is the user's choice; else it opens the
+  database, which tidies the rest, and checks the games.
+- **Streaming.** Games are read in batches of 4,096 (or 64 MB of blobs)
+  under the database's lock and decoded outside it, on up to 8 threads. The
+  index isn't rebuilt to compare it: the hashes of the entries the games
+  make are summed, and so are those of the entries it holds. In memory: a
+  few bits a game, and 8 bytes a game while ids are compared. Checking
+  the first 1M Lichess games of January 2024 (46M index positions) took
+  21–40 s with the machine busy, at a peak of 290 MB. If the
+  database changes meanwhile, the index isn't compared (the report says so).
+- **Crash safety.** Records are rewritten as in [Crash safety](#crash-safety)
+  (whole, then fsync; `positions.dirty` first where the result changes),
+  tables as a temp file renamed over the old one, headers in place, then
+  fsync. Each step leaves a database that opens, and a repair cut short is
+  finished by another.
+- **What it can't see.** There are no checksums: a damaged byte that still
+  makes a legal game (another legal move, another letter in a comment, a
+  changed rating) goes unnoticed.
 
 ## Measured (prototype, release build, Sep 2026)
 
