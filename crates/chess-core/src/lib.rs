@@ -4,6 +4,7 @@
 //! headless.
 
 pub mod game;
+pub mod material;
 pub mod notation;
 pub mod openings;
 pub mod pgn;

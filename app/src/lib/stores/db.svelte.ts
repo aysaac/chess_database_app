@@ -8,6 +8,7 @@ import type { DbViewDto } from "../bindings/DbViewDto";
 import type { DownloadRequestDto } from "../bindings/DownloadRequestDto";
 import type { GameRowDto } from "../bindings/GameRowDto";
 import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
+import type { MaterialQueryDto } from "../bindings/MaterialQueryDto";
 import type { ImportReportDto } from "../bindings/ImportReportDto";
 import type { JobDto } from "../bindings/JobDto";
 import type { ListSelectionDto } from "../bindings/ListSelectionDto";
@@ -66,6 +67,8 @@ class DbStore {
   quickText = $state("");
   /** The last header search, to start the search dialog from. */
   lastQuery = $state<Partial<HeaderQueryDto>>({});
+  /** The material that search was for (SRCH-06), if any. */
+  lastMaterial = $state<MaterialQueryDto | null>(null);
   searching = $state(false);
   /** The reference database (DB-13) the opening tree can use, if one is set. */
   reference = $state<ReferenceDbDto | null>(null);
@@ -400,7 +403,10 @@ class DbStore {
     }
     if (this.info?.handle !== handle) return;
     this.columns = view.columns;
-    if (view.lastQuery) this.lastQuery = view.lastQuery;
+    if (view.lastQuery || view.lastMaterial) {
+      this.lastQuery = view.lastQuery ?? {};
+      this.lastMaterial = view.lastMaterial;
+    }
     await Promise.all([
       view.sort && this.setSort(view.sort, false, false),
       view.filter && this.#restoreFilter(handle, view.filter, view.quickText),
@@ -679,15 +685,24 @@ class DbStore {
 
   /**
    * Runs a header search whose results become the list (SRCH-01/14);
-   * `quick` is the filter box (SRCH-02). An empty query shows all games.
+   * `quick` is the filter box (SRCH-02). With `material`, only the games with
+   * that material (SRCH-06). An empty query shows all games.
    */
-  async search(query: Partial<HeaderQueryDto>, within = false, quick = false) {
+  async search(
+    query: Partial<HeaderQueryDto>,
+    within = false,
+    quick = false,
+    material: MaterialQueryDto | null = null,
+  ) {
     const info = this.info;
     if (!info) return;
-    if (!quick) this.lastQuery = query;
+    if (!quick) {
+      this.lastQuery = query;
+      this.lastMaterial = material;
+    }
     this.searching = true;
     try {
-      const job = await api.searchGames(info.handle, query, within, quick);
+      const job = await api.searchGames(info.handle, query, within, quick, material);
       if (job !== null) {
         const done = await jobs.waitFor(job);
         if (done.state !== "done") return;

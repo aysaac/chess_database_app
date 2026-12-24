@@ -9,6 +9,8 @@ pub mod drop;
 pub mod lichess;
 /// Medals on games (GAME-11).
 pub mod medal;
+/// Material search (SRCH-06).
+pub mod material;
 /// A database kept in step with a Lichess study (NET-13, the Sync button).
 pub mod study_sync;
 /// Databases kept up to date, and the server sign-in (NET-01, IO-10, NET-03).
@@ -84,6 +86,8 @@ pub struct DbViewDto {
     pub quick_text: String,
     /// The saved filter's last header search, to start the search dialog from.
     pub last_query: Option<HeaderQueryDto>,
+    /// The material search (SRCH-06) the saved filter ends with, for the dialog too.
+    pub last_material: Option<material::MaterialQueryDto>,
 }
 
 impl From<&DbView> for DbViewDto {
@@ -97,12 +101,17 @@ impl From<&DbView> for DbViewDto {
             FilterStep::Header { query, quick: false } => Some(query.clone()),
             _ => None,
         });
+        let last_material = match steps.last() {
+            Some(FilterStep::Material { query }) => Some(*query),
+            _ => None,
+        };
         DbViewDto {
             sort: v.sort,
             columns: v.columns.clone(),
             filter: v.filter.as_ref().map(|f| f.description.clone()),
             quick_text,
             last_query,
+            last_material,
         }
     }
 }
@@ -1815,5 +1824,13 @@ mod tests {
         ]));
         assert_eq!((dto.quick_text.as_str(), dto.last_query), ("", Some(q("", "Carlsen"))));
         assert_eq!(DbViewDto::from(&DbView::default()), DbViewDto::default());
+
+        // Players and material searched together are two steps.
+        let material = material::MaterialQueryDto { at_end: true, ..Default::default() };
+        let header = FilterStep::Header { query: q("", "Carlsen"), quick: false };
+        let dto = DbViewDto::from(&view(vec![header.clone(), FilterStep::Material { query: material }]));
+        assert_eq!((dto.last_query, dto.last_material), (Some(q("", "Carlsen")), Some(material)));
+        let dto = DbViewDto::from(&view(vec![FilterStep::Material { query: material }, header]));
+        assert_eq!(dto.last_material, None, "the last search was for a player");
     }
 }

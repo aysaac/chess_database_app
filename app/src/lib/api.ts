@@ -4,6 +4,7 @@ import type { LimitPolicyDto } from "./bindings/LimitPolicyDto";
 import type { ChessBaseAccountDto } from "./bindings/ChessBaseAccountDto";
 import type { CloudDbDto } from "./bindings/CloudDbDto";
 import type { CloudPickDto } from "./bindings/CloudPickDto";
+import type { MaterialQueryDto } from "./bindings/MaterialQueryDto";
 import type { ServerAccountDto } from "./bindings/ServerAccountDto";
 import type { ServerDbDto } from "./bindings/ServerDbDto";
 import type { SyncSourceDto } from "./bindings/SyncSourceDto";
@@ -133,14 +134,24 @@ export const api = {
     invoke<number>("set_medals_rows", { handle, selection, medals, on }),
   copyGames: (handle: number, selection: ListSelectionDto, target: string, create: boolean, mode: CopyModeDto) =>
     invoke<number>("copy_games", { handle, selection, target, create, mode }),
-  searchGames: (handle: number, query: Partial<HeaderQueryDto>, within: boolean, quick: boolean) =>
-    invoke<number | null>("search_games", { handle, query, within, quick }),
+  /** `material` (SRCH-06) limits it to the games with that material. */
+  searchGames: (
+    handle: number,
+    query: Partial<HeaderQueryDto>,
+    within: boolean,
+    quick: boolean,
+    material: MaterialQueryDto | null = null,
+  ) => invoke<number | null>("search_games", { handle, query, within, quick, material }),
   // Searching several databases at once (SRCH-13).
   /** The databases open in any window, and the reference database: what a search can read. */
   openDatabases: () => invoke<OpenDbDto[]>("open_databases"),
   /** Searches several open databases as a job; `session` limits it to its board's position. */
-  searchDatabases: (handles: number[], query: Partial<HeaderQueryDto>, session: number | null) =>
-    invoke<SearchStartDto>("search_databases", { handles, query, session }),
+  searchDatabases: (
+    handles: number[],
+    query: Partial<HeaderQueryDto>,
+    session: number | null,
+    material: MaterialQueryDto | null = null,
+  ) => invoke<SearchStartDto>("search_databases", { handles, query, session, material }),
   searchInfo: (search: number) => invoke<SearchInfoDto>("cross_info", { search }),
   /** Puts the results in a sort order, as a job (null when they're in it already). */
   searchSort: (search: number, sort: SortSpecDto) => invoke<number | null>("cross_sort", { search, sort }),

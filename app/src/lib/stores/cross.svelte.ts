@@ -1,5 +1,6 @@
 import { api } from "../api";
 import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
+import type { MaterialQueryDto } from "../bindings/MaterialQueryDto";
 import type { OpenDbDto } from "../bindings/OpenDbDto";
 import type { SearchInfoDto } from "../bindings/SearchInfoDto";
 import type { SortKeyDto } from "../bindings/SortKeyDto";
@@ -35,12 +36,18 @@ class CrossStore {
 
   /**
    * Searches the open databases `handles` for `query`; with `session`, only
-   * the games reaching the position on that tab's board.
+   * the games reaching the position on that tab's board, and with `material`
+   * the ones with that material (SRCH-06).
    */
-  async run(handles: number[], query: Partial<HeaderQueryDto>, session: number | null = null) {
+  async run(
+    handles: number[],
+    query: Partial<HeaderQueryDto>,
+    session: number | null = null,
+    material: MaterialQueryDto | null = null,
+  ) {
     this.searching = true;
     try {
-      const start = await api.searchDatabases(handles, query, session);
+      const start = await api.searchDatabases(handles, query, session, material);
       const done = await jobs.waitFor(start.job);
       if (done.state !== "done") return;
       const previous = this.info?.search;
