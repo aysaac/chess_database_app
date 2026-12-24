@@ -1,7 +1,7 @@
 <script lang="ts">
   // "New database, From ChessBase cloud" (NET-15): log in, pick the account's
   // databases, and download them: a database here for each, or all in one.
-  // Nothing is sent to ChessBase. Afterwards they update like the other
+  // This sends nothing to ChessBase. Afterwards they update like the other
   // online databases (the ribbon's Update, or on opening).
   import { api, errorMessage } from "../api";
   import type { ChessBaseAccountDto } from "../bindings/ChessBaseAccountDto";
@@ -124,8 +124,8 @@
       {#each done.message.split("; ") as line, i (i)}<li>{line}</li>{/each}
     </ul>
     <p class="soft">
-      Update in the ribbon brings in what changes in ChessBase. What you change here stays here: nothing is sent to
-      ChessBase.
+      Update in the ribbon brings in what changes in ChessBase. What you change here stays here until you send it, in
+      Keep up to date….
     </p>
   {:else}
     <ChessBaseAccount bind:account disabled={busy} />

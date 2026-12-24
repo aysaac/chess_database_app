@@ -117,7 +117,7 @@ fn try_write(s: &mut Session, folder: &Path) -> Result<(), Any> {
         db.lock().expect("lock").append(g)?;
     }
     let start = Instant::now();
-    println!("15 new games: {:?}", send::send(s, d.id, &db, &Vec::new, &NoProgress)?);
+    println!("15 new games: {:?}", send::send(s, d.id, &db, true, &Vec::new, &NoProgress)?);
     println!("in {:.1?}", start.elapsed());
     {
         let mut db = db.lock().expect("lock");
@@ -126,8 +126,8 @@ fn try_write(s: &mut Session, folder: &Path) -> Result<(), Any> {
         db.replace(2, &g)?;
         db.append(&read_pgn_str("[White \"Fourth\"]\n\n1. Nf3 d5 *\n")[0])?;
     }
-    println!("one edited, one new: {:?}", send::send(s, d.id, &db, &Vec::new, &NoProgress)?);
-    println!("again: {:?}", send::send(s, d.id, &db, &Vec::new, &NoProgress)?);
+    println!("one edited, one new: {:?}", send::send(s, d.id, &db, true, &Vec::new, &NoProgress)?);
+    println!("again: {:?}", send::send(s, d.id, &db, true, &Vec::new, &NoProgress)?);
 
     // What someone else's copy gets.
     let copy = Mutex::new(Database::create(&folder.join(format!("read-{now}.chessdb")))?);

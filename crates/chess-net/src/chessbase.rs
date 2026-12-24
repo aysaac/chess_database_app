@@ -668,6 +668,11 @@ impl Session<'_> {
         }
     }
 
+    /// Whose session it is.
+    pub fn user(&self) -> &str {
+        &self.user
+    }
+
     /// The databases the account can see: its own and those shared with it.
     pub fn databases(&mut self) -> Result<Vec<CloudDb>, NetError> {
         let user = self.user.clone();

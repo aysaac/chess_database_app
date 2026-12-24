@@ -58,7 +58,7 @@ impl Job {
 }
 
 /// The games here that ChessBase's database `id` hasn't as they are.
-fn jobs(id: u64, db: &Mutex<Database>) -> Result<Vec<Job>, NetError> {
+fn jobs(id: u64, db: &Mutex<Database>, add_new: bool) -> Result<Vec<Job>, NetError> {
     let mut db = db.lock().expect("db lock");
     let links = read_links(&file_of(&db))?;
     let deleted: Vec<bool> = db.game_stats()?.iter().map(|g| g.deleted).collect();
@@ -77,7 +77,7 @@ fn jobs(id: u64, db: &Mutex<Database>) -> Result<Vec<Job>, NetError> {
         let game = match mine {
             Some(l) if l.gone || l.behind => continue,
             // Another cloud database's.
-            None if elsewhere => continue,
+            None if elsewhere || !add_new => continue,
             _ => db.read_game(at)?,
         };
         if mine.is_some_and(|l| l.unedited(&game)) {
@@ -90,8 +90,8 @@ fn jobs(id: u64, db: &Mutex<Database>) -> Result<Vec<Job>, NetError> {
 }
 
 /// How many games a sending would add and change, by the last update.
-pub fn count(id: u64, db: &Mutex<Database>) -> Result<(u64, u64), NetError> {
-    let jobs = jobs(id, db)?;
+pub fn count(id: u64, db: &Mutex<Database>, add_new: bool) -> Result<(u64, u64), NetError> {
+    let jobs = jobs(id, db, add_new)?;
     let changed = jobs.iter().filter(|j| j.over.is_some()).count();
     Ok(((jobs.len() - changed) as u64, changed as u64))
 }
@@ -198,11 +198,13 @@ impl Sender<'_, '_> {
 }
 
 /// Brings `db`'s copy of the cloud database `id` up to date, then sends
-/// what is new or edited here.
+/// what is edited here and, with `add_new`, new. (A copy of several cloud
+/// databases can't say which of them a new game is for.)
 pub fn send(
     session: &mut Session,
     id: u64,
     db: &Mutex<Database>,
+    add_new: bool,
     open: &dyn Fn() -> Vec<GameId>,
     progress: &dyn Progress,
 ) -> Result<Sent, NetError> {
@@ -224,7 +226,7 @@ pub fn send(
         write_links(&path, &links)?;
     }
 
-    let mut jobs = jobs(id, db)?;
+    let mut jobs = jobs(id, db, add_new)?;
     jobs.sort_by_key(|j| j.over.is_none()); // the edited first
     let (edited, new) = jobs.split_at(jobs.partition_point(|j| j.over.is_some()));
     let total = jobs.len() as u64;

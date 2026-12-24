@@ -9,7 +9,7 @@ ChessBase's help pages, and a read-only test against the server.
 | | How | Gets | State |
 |---|---|---|---|
 | A | Read the local cache | Games ChessBase has already downloaded | Format decoded, below; not used |
-| B | Talk to the cloud server | Everything, live, both ways | Reading built and in the app: NET-15. Writing built in `chess-net` only |
+| B | Talk to the cloud server | Everything, live, both ways | Reading built and in the app: NET-15. Writing too, only when the user asks |
 | C | The user exports PGN, or copies to a `.cbh` | What they export | Works today with IO-01 / IO-03 |
 
 ## A. The local cache
@@ -149,7 +149,10 @@ asked for again next time; the others come in.
 
 ## Sending games (NET-15)
 
-`chess_net::chessbase::send` and `write`. Not in the app yet.
+`chess_net::chessbase::send` and `write`. In the app it only happens on
+request, in Keep up to date…: Send to ChessBase for a copy (new games only if
+it's a copy of one cloud database), and Make it in ChessBase and send for a
+database with no sources.
 
 1. An update first, so a game changed on both sides is two games before
    anything is sent, and ChessBase's version isn't written over.

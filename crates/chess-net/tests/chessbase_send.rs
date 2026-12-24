@@ -48,7 +48,7 @@ impl Both {
     }
     fn try_send(&self) -> Result<Sent, NetError> {
         let mut s = self.c.connect(&self.login, &|| false).unwrap();
-        send(&mut s, ID, &self.db, &Vec::new, &NoProgress)
+        send(&mut s, ID, &self.db, true, &Vec::new, &NoProgress)
     }
     fn send(&self) -> Sent {
         self.try_send().unwrap()
@@ -183,7 +183,8 @@ fn new_and_edited_games_go_and_are_known_afterwards() {
     b.append(&pgn(RICH));
     b.append(&pgn("[White \"Plain\"]\n\n1. c4 *\n"));
     b.edit(1, |g| g.node_mut(NodeId(1)).comment_after = "mine".into());
-    assert_eq!(count(ID, &b.db).unwrap(), (2, 1));
+    assert_eq!(count(ID, &b.db, true).unwrap(), (2, 1));
+    assert_eq!(count(ID, &b.db, false).unwrap(), (0, 1));
     let sent = b.send();
     assert_eq!((sent.added, sent.changed, sent.problems.len()), (2, 1, 0), "{sent:?}");
     let there = b.there();
@@ -193,7 +194,7 @@ fn new_and_edited_games_go_and_are_known_afterwards() {
     assert!(there[2].starts_with("Łuczak, Zoë: {Before all} 1. e4 $1"), "{}", there[2]);
 
     // Nothing left to send, and nothing came twice.
-    assert_eq!((b.here(), count(ID, &b.db).unwrap()), (4, (0, 0)));
+    assert_eq!((b.here(), count(ID, &b.db, true).unwrap()), (4, (0, 0)));
     let writes = b.s.state.lock().unwrap().writes.len();
     assert_eq!(b.send(), Sent::default());
     assert_eq!(b.s.state.lock().unwrap().writes.len(), writes);
@@ -267,7 +268,7 @@ fn a_game_whose_bytes_come_back_different_is_known() {
     b.s.state.lock().unwrap().rewrites = true;
     b.append(&pgn(RICH));
     let sent = b.send();
-    assert_eq!((sent.added, b.here(), count(ID, &b.db).unwrap()), (1, 1, (0, 0)), "{sent:?}");
+    assert_eq!((sent.added, b.here(), count(ID, &b.db, true).unwrap()), (1, 1, (0, 0)), "{sent:?}");
 }
 
 #[test]
