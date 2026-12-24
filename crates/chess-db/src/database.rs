@@ -47,24 +47,24 @@ pub const EXTENSION: &str = "chessdb";
 /// 3: every game has a permanent id in `games.ids` (an older version would
 /// add, compact or copy games without keeping them, so it must not open
 /// it either).
-const META_VERSION: u32 = 3;
+pub(crate) const META_VERSION: u32 = 3;
 /// Version in the headers of `games.idx` and `games.blob`.
-const FORMAT_VERSION: u32 = 1;
+pub(crate) const FORMAT_VERSION: u32 = 1;
 
-const IDX_MAGIC: &[u8; 8] = b"CHDBIDX1";
-const IDX_HEADER: u64 = 64;
-const IDX_COUNT_OFFSET: u64 = 16;
+pub(crate) const IDX_MAGIC: &[u8; 8] = b"CHDBIDX1";
+pub(crate) const IDX_HEADER: u64 = 64;
+pub(crate) const IDX_COUNT_OFFSET: u64 = 16;
 
-const BLOB_MAGIC: &[u8; 8] = b"CHDBBLOB";
-const BLOB_HEADER: u64 = 16;
+pub(crate) const BLOB_MAGIC: &[u8; 8] = b"CHDBBLOB";
+pub(crate) const BLOB_HEADER: u64 = 16;
 
-const META_FILE: &str = "db.meta";
-const IDX_FILE: &str = "games.idx";
-const BLOB_FILE: &str = "games.blob";
+pub(crate) const META_FILE: &str = "db.meta";
+pub(crate) const IDX_FILE: &str = "games.idx";
+pub(crate) const BLOB_FILE: &str = "games.blob";
 const LOCK_FILE: &str = ".lock";
 /// Present while a compaction swaps in its new files (see [`Database::compact`]).
-const COMPACT_MARKER: &str = "compact.commit";
-const NEW_SUFFIX: &str = ".new";
+pub(crate) const COMPACT_MARKER: &str = "compact.commit";
+pub(crate) const NEW_SUFFIX: &str = ".new";
 
 /// Which name table a field uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,7 +75,7 @@ pub enum NameKind {
     Annotator = 3,
 }
 
-const NAME_FILES: [&str; 4] = ["players.names", "events.names", "sites.names", "annotators.names"];
+pub(crate) const NAME_FILES: [&str; 4] = ["players.names", "events.names", "sites.names", "annotators.names"];
 
 /// A game list row, resolved from the index record without reading the blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,30 +117,57 @@ pub struct PreparedGame {
     link: Option<Box<StudyLink>>,
 }
 
+/// The record flags that say what a game holds.
+const CONTENT_FLAGS: u32 = FLAG_VARIATIONS | FLAG_COMMENTS | FLAG_ANNOTATIONS | FLAG_SETUP;
+
+fn content_flags(game: &Game) -> u32 {
+    let mut flags = 0;
+    if game.has_variations() {
+        flags |= FLAG_VARIATIONS;
+    }
+    if game.has_comments() {
+        flags |= FLAG_COMMENTS;
+    }
+    if game.setup.is_some() {
+        flags |= FLAG_SETUP;
+    }
+    if game.preorder().iter().any(|&id| {
+        let n = game.node(id);
+        !n.nags.is_empty() || !n.shapes.is_empty()
+    }) {
+        flags |= FLAG_ANNOTATIONS;
+    }
+    flags
+}
+
+fn plies_of(game: &Game) -> u16 {
+    game.mainline_len().min(u16::MAX as usize) as u16
+}
+
+/// `rec` with the fields its game's blob also tells (what the game holds,
+/// its length, date, round and ECO) as `game`, decoded from it, has them:
+/// what the record must be (DB-12).
+pub(crate) fn matching_record(rec: &IndexRecord, game: &Game) -> IndexRecord {
+    let (round, subround) = pack_round(&game.headers.round);
+    IndexRecord {
+        flags: rec.flags & !CONTENT_FLAGS | content_flags(game),
+        plies: plies_of(game),
+        date: pack_date(&game.headers.date),
+        round,
+        subround,
+        eco: pack_eco(&game.headers.eco),
+        ..*rec
+    }
+}
+
 impl PreparedGame {
     pub fn new(game: &Game) -> PreparedGame {
-        let mut flags = 0;
-        if game.has_variations() {
-            flags |= FLAG_VARIATIONS;
-        }
-        if game.has_comments() {
-            flags |= FLAG_COMMENTS;
-        }
-        if game.setup.is_some() {
-            flags |= FLAG_SETUP;
-        }
-        if game.preorder().iter().any(|&id| {
-            let n = game.node(id);
-            !n.nags.is_empty() || !n.shapes.is_empty()
-        }) {
-            flags |= FLAG_ANNOTATIONS;
-        }
         // Extra tags live in the blob only.
         let headers = Headers { extra: Vec::new(), ..game.headers.clone() };
         PreparedGame {
             headers,
-            flags,
-            plies: game.mainline_len().min(u16::MAX as usize) as u16,
+            flags: content_flags(game),
+            plies: plies_of(game),
             blob: encode_game(game),
             origin: None,
             link: None,
@@ -302,7 +329,7 @@ fn random_id() -> String {
 /// moment, so reopening it right after closing it could fail with `Locked`
 /// while an engine started (the `chess-app` tests did, 1 run in 2 at worst;
 /// `tests/lock_race.rs`). Unlocking releases it at once, copies or not.
-struct DirLock(File);
+pub(crate) struct DirLock(File);
 
 impl Drop for DirLock {
     fn drop(&mut self) {
@@ -311,7 +338,7 @@ impl Drop for DirLock {
     }
 }
 
-fn lock_dir(dir: &Path) -> Result<DirLock, DbError> {
+pub(crate) fn lock_dir(dir: &Path) -> Result<DirLock, DbError> {
     let lock =
         OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(LOCK_FILE))?;
     match lock.try_lock() {
@@ -333,7 +360,7 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), DbError> {
     Ok(())
 }
 
-fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
+pub(crate) fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
     let mut h = Vec::with_capacity(size as usize);
     h.extend_from_slice(magic);
     h.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -346,7 +373,7 @@ fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
 
 /// The format version and id in `dir`'s `db.meta`, if it's a database this
 /// version can open.
-fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
+pub(crate) fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
     let meta =
         std::fs::read_to_string(dir.join(META_FILE)).map_err(|_| DbError::NotADatabase(dir.to_path_buf()))?;
     let mut lines = meta.lines();
@@ -369,7 +396,8 @@ fn committed_count(idx: &File) -> Result<(u32, u64), DbError> {
     let mut count_buf = [0u8; 8];
     read_exact_at(idx, &mut count_buf, IDX_COUNT_OFFSET)?;
     let count = u64_at(&count_buf, 0);
-    let expected_len = IDX_HEADER + count * RECORD_SIZE as u64;
+    // A damaged count can be anything.
+    let expected_len = count.saturating_mul(RECORD_SIZE as u64).saturating_add(IDX_HEADER);
     let idx_len = idx.metadata()?.len();
     if idx_len < expected_len {
         return Err(DbError::Corrupt(format!(
@@ -1488,6 +1516,89 @@ impl Database {
         Ok(entries.into_iter().filter_map(|(id, origin)| Some((origin, *slots.get(&id)?))).collect())
     }
 
+    // ---- integrity check and repair (DB-12, `crate::check`) ---------------
+
+    /// Bytes in `games.blob`, its header included.
+    pub(crate) fn blob_file_len(&self) -> u64 {
+        self.blob_len
+    }
+
+    /// The slots whose permanent id an earlier slot has too.
+    pub(crate) fn repeated_uids(&self) -> Result<Vec<GameId>, DbError> {
+        self.ids.index(self.count)?.repeated(|slot| self.ids.get(slot))
+    }
+
+    /// Gives games new permanent ids, in place of damaged or repeated ones.
+    /// Each is written whole, then all are synced.
+    pub(crate) fn renew_uids(&mut self, games: &[GameId]) -> Result<(), DbError> {
+        if let Some(&bad) = games.iter().find(|&&id| id >= self.count) {
+            return Err(DbError::NotFound(bad));
+        }
+        let new = mint(games.len())?;
+        self.uid_index = None;
+        for (&id, uid) in games.iter().zip(new) {
+            self.ids.put(id, &[uid])?;
+        }
+        self.ids.sync()?;
+        self.generation += 1;
+        Ok(())
+    }
+
+    /// Whether the map of permanent ids is in memory.
+    pub(crate) fn has_uid_index(&self) -> bool {
+        self.uid_index.is_some()
+    }
+
+    /// Frees the map of permanent ids (built again when it's needed).
+    pub(crate) fn drop_uid_index(&mut self) {
+        self.uid_index = None;
+    }
+
+    pub(crate) fn origins(&self) -> &Origins {
+        &self.origins
+    }
+
+    /// Drops the origins of ids no game has (temp file + rename). Returns
+    /// how many entries went.
+    pub(crate) fn drop_dangling_origins(&mut self) -> Result<u32, DbError> {
+        self.ensure_uid_index()?;
+        let path = self.dir.join(ORIGINS_FILE);
+        let tmp = tmp_path(&path);
+        let _ = std::fs::remove_file(&tmp);
+        let index = self.uid_index.as_ref().expect("just built");
+        let before = self.origins.len();
+        let kept =
+            self.origins.write_kept(&tmp, |uid| Ok(index.find(uid, |slot| self.ids.get(slot))?.is_some()))?;
+        let dropped = before - kept.len();
+        // The old file is closed before the new one replaces it (Windows).
+        self.origins = kept;
+        if let Err(e) = std::fs::rename(&tmp, &path) {
+            // Back to the table that's in place.
+            self.origins = Origins::open(&path)?;
+            return Err(e.into());
+        }
+        Ok(dropped)
+    }
+
+    /// The games `games.links` has a link for, whether they're here or not,
+    /// by id.
+    pub(crate) fn link_uids(&mut self) -> Result<Vec<GameUid>, DbError> {
+        let mut uids: Vec<GameUid> = self.links_loaded()?.all().map(|(u, _)| u).collect();
+        uids.sort_unstable();
+        Ok(uids)
+    }
+
+    /// Writes the name tables with damaged names again. Returns how many
+    /// names that was.
+    pub(crate) fn rewrite_damaged_names(&mut self) -> Result<u32, DbError> {
+        let mut n = 0;
+        for table in self.names.iter_mut().filter(|t| !t.damaged().is_empty()) {
+            n += table.damaged().len() as u32;
+            table.rewrite()?;
+        }
+        Ok(n)
+    }
+
     /// Per-game stats for every game, loaded on first use.
     pub fn game_stats(&mut self) -> Result<&[GameStat], DbError> {
         if self.stats.is_none() {
@@ -1516,6 +1627,11 @@ impl Database {
 
     /// The encoded game of a record already read.
     pub(crate) fn blob_of(&self, rec: &IndexRecord) -> Result<Vec<u8>, DbError> {
+        // Checked first: a damaged length could ask for gigabytes.
+        let end = rec.blob_offset.checked_add(u64::from(rec.blob_len));
+        if rec.blob_offset < BLOB_HEADER || end.is_none_or(|end| end > self.blob_len) {
+            return Err(DbError::Corrupt("a game's moves are outside games.blob".into()));
+        }
         let mut blob = vec![0u8; rec.blob_len as usize];
         read_exact_at(&self.blob, &mut blob, rec.blob_offset)?;
         Ok(blob)
@@ -1564,11 +1680,10 @@ impl Database {
             annotator: name(NameKind::Annotator, rec.annotator),
             extra: Vec::new(),
         };
-        let content = FLAG_VARIATIONS | FLAG_COMMENTS | FLAG_ANNOTATIONS | FLAG_SETUP;
         // Not its origin nor its link: a copy is another game, linked to nothing.
         Ok(PreparedGame {
             headers,
-            flags: rec.flags & content,
+            flags: rec.flags & CONTENT_FLAGS,
             plies: rec.plies,
             blob,
             origin: None,

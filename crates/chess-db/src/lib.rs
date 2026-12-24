@@ -7,6 +7,7 @@ pub mod blob;
 /// other crates' blobs kept in a database (NET-13's local-only layer).
 pub mod bytes;
 pub mod cb;
+mod check;
 mod copy;
 pub mod cross;
 pub mod crosstable;
@@ -28,6 +29,10 @@ mod uid;
 use std::path::PathBuf;
 
 pub use cb::import::{import_cb, import_cb_resumable};
+pub use check::{
+    Change, CheckReport, Finding, FindingKind, Remedy, RepairOutcome, Severity, check_database, check_path,
+    repair_database, repair_path,
+};
 pub use copy::{CopySummary, copy_games};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};
 pub use database::{
@@ -46,7 +51,7 @@ pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
 pub use names::NameTable;
 pub use positions::{
     IndexPlan, IndexSummary, PositionHits, PositionIndex, PositionTree, TreeStats, find_position,
-    position_tree, scan_position, update_position_index,
+    position_tree, rebuild_position_index, scan_position, update_position_index,
 };
 pub use reference::{
     BestPlayer, Hot, Line, LineStats, ReferenceLines, ReferenceMove, ReferenceOverview, TopGame, Trend,
