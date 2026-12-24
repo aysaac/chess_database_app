@@ -18,8 +18,8 @@ mod export;
 mod import;
 mod io;
 mod links;
-mod medals;
 mod material;
+mod medals;
 mod names;
 pub mod positions;
 pub mod record;
@@ -52,8 +52,8 @@ pub use import::{
     import_reader,
 };
 pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
-pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use material::search_material;
+pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use names::NameTable;
 pub use positions::{
     IndexPlan, IndexSummary, PositionHits, PositionIndex, PositionTree, TreeStats, find_position,
