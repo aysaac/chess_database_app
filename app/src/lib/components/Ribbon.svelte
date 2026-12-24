@@ -20,6 +20,7 @@
   import { tree } from "../stores/tree.svelte";
   import BlunderCheckDialog from "./BlunderCheckDialog.svelte";
   import BoardImageMenu from "./BoardImageMenu.svelte";
+  import BuildBookDialog from "./BuildBookDialog.svelte";
   import DownloadGamesDialog from "./DownloadGamesDialog.svelte";
   import SyncDialog from "./SyncDialog.svelte";
   import { lastUpdate } from "../sync";
@@ -44,6 +45,7 @@
   let syncDialog = $state(false);
   let blunderDialog = $state(false);
   let duplicatesDialog = $state(false);
+  let bookDialog = $state(false);
 
   type Form = "full" | "compact" | "collapsed";
   type Group = { id: string; label: string; icon: IconName; body: Snippet<[boolean]> };
@@ -341,6 +343,14 @@
       disabled={!db.info || db.info.games === 0}
       onclick={() => db.exportDialog()}
     />
+    <RibbonButton
+      icon="book-plus"
+      label="Build book…"
+      title="Build a Polyglot opening book (.bin) from this database's games"
+      {compact}
+      disabled={!db.info || db.info.games === 0}
+      onclick={() => (bookDialog = true)}
+    />
   </div>
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
   <div class="col">
@@ -401,9 +411,17 @@
   </div>
   <div class="col">
     <RibbonButton
+      icon="book"
+      label="Book"
+      title="Show the Book tab: an opening book's moves for this position"
+      {compact}
+      aria-pressed={panels.isShowing("book")}
+      onclick={() => panels.show("book")}
+    />
+    <RibbonButton
       icon="layout-dashboard"
       label="Reset layout"
-      title="Put the panels back where they start: Notation, Opening tree and Reference on the right, the game list at the bottom"
+      title="Put the panels back where they start: Notation, Opening tree, Reference and Book on the right, the game list at the bottom"
       {compact}
       onclick={() => panels.reset()}
     />
@@ -473,6 +491,10 @@
 
 {#if duplicatesDialog}
   <DuplicatesDialog onClose={() => (duplicatesDialog = false)} />
+{/if}
+
+{#if bookDialog}
+  <BuildBookDialog onClose={() => (bookDialog = false)} />
 {/if}
 
 {#if online.dialog}

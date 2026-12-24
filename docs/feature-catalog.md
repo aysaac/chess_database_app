@@ -92,7 +92,7 @@ Two sides of one program:
 | CORE-01 | Board representation, legal move gen, check/mate/stalemate, castling, e.p., promotion | CB+FR | P0 | — | Use a proven lib (shakmaty / python-chess / chess.js) |
 | CORE-02 | Move formats: SAN, LAN, UCI; figurine output; localized piece letters (K/D/T/L/S etc.) | CB+FR | P0 | CORE-01 | Localized letters matter for PGN from German sources |
 | CORE-03 | FEN parse/write (incl. X-FEN / Shredder-FEN for 960) | CB+FR | P0 | CORE-01 | |
-| CORE-04 | Zobrist hashing; draw rules (threefold, 50-move, insufficient material) | CB+FR | P0 | CORE-01 | Same hash as Polyglot, so Polyglot books work for free |
+| CORE-04 | Zobrist hashing; draw rules (threefold, 50-move, insufficient material) | CB+FR | P0 | CORE-01 | Same hash as Polyglot, but for a pinned en passant pawn, which only Polyglot counts: books use `polyglot::key` (IO-06) |
 | CORE-05 | Chess960 support throughout (rules, FEN, UI castling) | CB+FR | P3 | CORE-01..03 | Cheap if designed in from day one, expensive to retrofit |
 
 ### GAME — Game model, notation & annotation
@@ -127,7 +127,7 @@ Two sides of one program:
 | IO-03 | ChessBase **.cbh** read (+ .cbg/.cba/.cbp/.cbt/.cbs/.cbj… companions) | CB | P3 | DB-01 | Done (2026-10-08): Import games takes a `.cbh`. Moves with variations (encoding mode 0, the translation table read from the user's own ChessBase 16), comments, symbols, coloured squares and arrows, players, events, sites, annotators, dates, results, Elos, ECO. Mega Database 2019: 7,623,531 of 7,623,697 games; Chess960 and two rare modes are skipped, lines with a null move are cut. Not yet: Chess960, null moves, `.cbj`, sources, teams, guiding texts. Spec: [io-03-cbh.md](io-03-cbh.md) |
 | IO-04 | .cbh write | CB | P5 | IO-03 | Low value, high risk |
 | IO-05 | .cbv (compressed ChessBase archive) read | CB | P4 | IO-03 | |
-| IO-06 | Opening books: Polyglot .bin read/write; ChessBase .ctg read | CB+FR | P2 (bin) / P4 (ctg) | CORE-04 | CTG is proprietary, Polyglot is open |
+| IO-06 | Opening books: Polyglot .bin read/write; ChessBase .ctg read | CB+FR | P2 (bin) / P4 (ctg) | CORE-04 | CTG is proprietary, Polyglot is open. Polyglot half done (2026-12-23): `chess_core::polyglot` reads (a binary search in the file) and writes `.bin`; `chess_db::build_book` builds one as a job from a database's games or the filtered ones, up to a move number, leaving out moves played in too few games, weighted by results (2 a win, 1 a draw, as Polyglot does) or by games. The **Book** panel tab opens a book (remembered) and shows its moves with how often it plays each; a click plays one. Build book… is in the ribbon's Database group. Not yet: editing weights (OPEN-03), engines playing from a book (ENG-12), `.ctg` |
 | IO-07 | EPD read/write with opcodes (test suites, engine matches) | CB+FR | P3 | CORE-03 | |
 | IO-08 | Clipboard: copy/paste FEN, PGN, whole game, position image | CB+FR | P1 | IO-01/02 | Done (2026-09-30, with UI-18): Copy game/position, Board image (QOL-06), Paste position (QOL-10) and Paste game in the ribbon; Ctrl+V takes a position or a PGN game. The clipboard is read and written in Rust |
 | IO-09 | Drag-and-drop PGN/files onto the app to open/import | CB | P2 | IO-01 | |

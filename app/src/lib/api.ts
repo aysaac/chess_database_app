@@ -17,6 +17,9 @@ import type { AnalysisDto } from "./bindings/AnalysisDto";
 import type { AnalysisStatusDto } from "./bindings/AnalysisStatusDto";
 import type { AppError } from "./bindings/AppError";
 import type { BoardImageDto } from "./bindings/BoardImageDto";
+import type { BookDto } from "./bindings/BookDto";
+import type { BookInfoDto } from "./bindings/BookInfoDto";
+import type { BookOptionsDto } from "./bindings/BookOptionsDto";
 import type { CommentSlotDto } from "./bindings/CommentSlotDto";
 import type { CopyModeDto } from "./bindings/CopyModeDto";
 import type { CrossTableDto } from "./bindings/CrossTableDto";
@@ -157,6 +160,12 @@ export const api = {
   showEditionGames: (handle: number, event: number, edition: number) =>
     invoke<DbInfoDto>("show_edition_games", { handle, event, edition }),
   updateIndex: (handle: number) => invoke<number | null>("update_index", { handle }),
+  /** Checks that a file is a Polyglot opening book (IO-06). */
+  openBook: (path: string) => invoke<BookInfoDto>("open_book", { path }),
+  bookMoves: (path: string, session: number) => invoke<BookDto>("book_moves", { path, session }),
+  /** Builds a Polyglot book from a database's games, as a job. */
+  buildBook: (handle: number, path: string, options: BookOptionsDto) =>
+    invoke<number>("build_book", { handle, path, options }),
   openingTree: (handle: number, session: number) => invoke<TreeDto>("opening_tree", { handle, session }),
   searchPosition: (handle: number, session: number) =>
     invoke<DbInfoDto>("search_position", { handle, session }),

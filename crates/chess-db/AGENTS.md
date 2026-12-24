@@ -57,6 +57,8 @@ cargo run --release -p chess-db --example cb_decode_stats -- "path/to/Base"  [ST
 
 - `import_bench.rs`: imports a PGN or a `.cbh` and times open, paging,
   sorting and random game reads. Use it to catch performance regressions.
+- `book.rs`: builds a Polyglot book (IO-06) from a database, timed, or shows
+  a book's moves for a FEN.
 - `cb_decode_stats.rs`: decodes every game (or every STEP-th) of a
   ChessBase database and counts the outcomes by message; `show ID` prints
   one game as PGN. The first stop when a `.cbh` imports badly.

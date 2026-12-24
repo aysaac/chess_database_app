@@ -168,6 +168,10 @@ pub fn run() {
             commands::tree::opening_tree,
             commands::tree::search_position,
             commands::tree::scan_position_games,
+            // Polyglot opening books (IO-06).
+            commands::book::open_book,
+            commands::book::book_moves,
+            commands::book::build_book,
             commands::reference::reference_view,
             commands::reference::reference_lines,
             commands::reference::game_line,

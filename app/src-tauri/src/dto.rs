@@ -1082,6 +1082,72 @@ pub struct TreeDto {
     pub max_ply: u16,
 }
 
+/// An opening book the Book panel (IO-06) can open.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookInfoDto {
+    /// The file's name.
+    pub name: String,
+    /// Its entries: a move of a position each.
+    #[ts(type = "number")]
+    pub entries: u64,
+}
+
+/// A move an opening book (IO-06) has for a position.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookMoveDto {
+    pub uci: String,
+    pub san: String,
+    pub weight: u32,
+    /// Its part of the position's weights, 0…1.
+    pub share: f64,
+}
+
+/// An opening book's moves for a position, the heaviest first.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookDto {
+    pub fen: String,
+    pub moves: Vec<BookMoveDto>,
+}
+
+/// What the weights of a book being built count (IO-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum BookWeightsDto {
+    /// Two for a win, one for a draw; moves that only lost are left out.
+    Results,
+    Games,
+}
+
+impl From<BookWeightsDto> for chess_db::BookWeights {
+    fn from(w: BookWeightsDto) -> chess_db::BookWeights {
+        match w {
+            BookWeightsDto::Results => chess_db::BookWeights::Results,
+            BookWeightsDto::Games => chess_db::BookWeights::Games,
+        }
+    }
+}
+
+/// How to build an opening book from a database (IO-06).
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookOptionsDto {
+    /// Full moves of each game that go in.
+    pub max_moves: u16,
+    /// Games a move must have been played in.
+    pub min_games: u32,
+    pub weights: BookWeightsDto,
+    /// Only the games the list is limited to.
+    pub filtered: bool,
+}
+
 /// Whether a move is played more (↑) or less (↓) lately than over all
 /// years (the Reference tab's Hot, OPEN-14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

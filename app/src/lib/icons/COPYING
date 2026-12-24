@@ -6,7 +6,7 @@ lucide.ts
     licence, not deprecated; checked 2026-09-30). Only the icons the app
     uses are copied: the children of each icon's <svg> in
     package/icons/<name>.svg, unchanged. The icons are badge-alert,
-    bookmark, check, chess-knight, chevron-down, clipboard, clipboard-copy,
+    book, book-plus, bookmark, check, chess-knight, chevron-down, clipboard, clipboard-copy,
     clipboard-paste, clock, cloud-download, copy, copy-x, cpu, crosshair, database, database-plus,
     database-search, file-down, file-plus, file-up, folder-open, grid-3x3,
     history, hourglass, image, layout-dashboard, library, list, mail, minus,
