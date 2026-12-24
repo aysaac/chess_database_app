@@ -330,4 +330,42 @@ fn edits_and_deletions_follow_both_ways() {
             .unwrap();
     assert_eq!((pushed.sent, pushed.kept_as_new), (0, 1));
     assert_eq!(white_of(&local, u13), "White 13");
+
+    // A game deleted here that the server won't take the deletion of comes
+    // back as the server's, and the copy kept of it is deleted too: not a
+    // live duplicate.
+    let (u15, count) = (uid(15), local.lock().unwrap().count());
+    let slot = local_of(&local, u15);
+    local.lock().unwrap().set_deleted(slot, true).unwrap();
+    let pushed =
+        server::push_edits(&client, source, &local, &[server::LocalEdit { uid: u15, base_seq: latest }])
+            .unwrap();
+    assert_eq!((pushed.sent, pushed.kept_as_new), (0, 1));
+    {
+        let l = local.lock().unwrap();
+        assert_eq!(l.count(), count + 1);
+        assert!(!l.record(slot).unwrap().is_deleted(), "the server's game is live there");
+        assert!(l.record(count).unwrap().is_deleted(), "its kept copy stays deleted");
+    }
+}
+
+#[test]
+fn a_server_restored_from_a_backup_is_noticed() {
+    let s = TestServer::start();
+    let admin = s.admin();
+    let alice = s.user(&admin, "alice");
+    let db = alice.create_db("Games", "private");
+    upload(&alice, &db, &many_games(5));
+    let client = Client::new();
+    let login = server::sign_in(&client, &s.base, "alice", PASSWORD, "Laptop").unwrap();
+    let source = CopySource { url: &s.base, token: &login.token, id: &db };
+    let tmp = tempfile::tempdir().unwrap();
+    let local = Mutex::new(Database::create(&tmp.path().join("Copy")).unwrap());
+    let none = |_: GameUid| false;
+    let copy =
+        server::copy_into(&client, source, None, &local, &Cancel::default(), &none, &mut |_| {}).unwrap();
+    // The copy has followed changes the server's journal no longer has.
+    let ahead = CopyMark { seq: Some(copy.reached.seq.unwrap() + 40), ..copy.reached };
+    let r = server::copy_into(&client, source, Some(ahead), &local, &Cancel::default(), &none, &mut |_| {});
+    assert!(matches!(r, Err(NetError::ServerWentBack)), "{r:?}");
 }

@@ -119,9 +119,10 @@ impl From<chess_net::NetError> for AppError {
             | NetError::NotLinked
             | NetError::NothingToSend => ErrorCode::InvalidInput,
             // NET-03: the self-hosted server.
-            NetError::NotAServerAddress(_) | NetError::NotAChessServer(_) | NetError::ServerCompacted => {
-                ErrorCode::InvalidInput
-            }
+            NetError::NotAServerAddress(_)
+            | NetError::NotAChessServer(_)
+            | NetError::ServerCompacted
+            | NetError::ServerWentBack => ErrorCode::InvalidInput,
             NetError::ServerUnreachable { .. }
             | NetError::ServerError { .. }
             | NetError::ServerBadData { .. }

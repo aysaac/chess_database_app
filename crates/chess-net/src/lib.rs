@@ -229,6 +229,10 @@ pub enum NetError {
         "the database was compacted on the server during the update: the next update goes on from where this one got to"
     )]
     ServerCompactedMeanwhile,
+    #[error(
+        "the server's journal of changed games is behind the copy's: the server was probably restored from a backup, so the copy has changes the server doesn't, and can't tell what it missed. Make a new copy of it (New database, From my server)"
+    )]
+    ServerWentBack,
 }
 
 /// A server's message after its error, if it sent one.

@@ -173,9 +173,10 @@ fn take_slot<'a>(
     }
 }
 
-/// Copies a database's files into the backup, encrypted with `key` (as
-/// `<file>.enc`, bound to `dbs/<folder>/<file>`) when there is one.
-fn copy_db(from: &Path, to: &Path, key: Option<&BackupKey>) -> std::io::Result<()> {
+/// Copies a database's files into the backup, encrypted when there's a key
+/// and the backup's id (as `<file>.enc`, bound to the id and
+/// `dbs/<folder>/<file>`).
+fn copy_db(from: &Path, to: &Path, key: Option<(&BackupKey, &str)>) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     let mut names: Vec<String> = std::fs::read_dir(from)?
         .filter_map(|e| e.ok())
@@ -189,8 +190,8 @@ fn copy_db(from: &Path, to: &Path, key: Option<&BackupKey>) -> std::io::Result<(
     let folder = to.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     for n in names {
         match key {
-            Some(key) => {
-                let aad = format!("dbs/{folder}/{n}");
+            Some((key, backup_id)) => {
+                let aad = crate::crypt::aad(backup_id, &format!("dbs/{folder}/{n}"));
                 crate::crypt::encrypt_file(
                     key,
                     &from.join(&n),
@@ -219,8 +220,11 @@ fn run(state: &AppState, dir: &Path, ctx: &JobContext) -> Result<String, JobErro
     let result = (|| -> Result<(), JobError> {
         std::fs::create_dir_all(partial.join("dbs")).map_err(|e| fail(&e))?;
         let key = state.config.backup_key.as_ref();
+        // Encrypted, each file is bound to this backup's own id.
+        let backup_id = crate::crypt::new_backup_id();
+        let sealing = key.map(|k| (k, backup_id.as_str()));
         if let Some(key) = key {
-            std::fs::write(partial.join(crate::crypt::MARKER), crate::crypt::marker(key))
+            std::fs::write(partial.join(crate::crypt::MARKER), crate::crypt::marker(key, &backup_id))
                 .map_err(|e| fail(&e))?;
         }
         // Encrypted, the store is copied where the live data is, and only
@@ -247,7 +251,7 @@ fn run(state: &AppState, dir: &Path, ctx: &JobContext) -> Result<String, JobErro
                 }
             };
             let _slot = take_slot(state, &open, ctx)?;
-            copy_db(&state.pool.path(&meta.id), &to, key).map_err(|e| fail(&e))?;
+            copy_db(&state.pool.path(&meta.id), &to, sealing).map_err(|e| fail(&e))?;
         }
         if !gone.is_empty() {
             let copy = crate::store::Store::open(&store).map_err(|e| fail(&e))?;
@@ -264,9 +268,12 @@ fn run(state: &AppState, dir: &Path, ctx: &JobContext) -> Result<String, JobErro
             p.push(suffix);
             let _ = std::fs::remove_file(PathBuf::from(p));
         }
-        if let Some(key) = key {
+        if let Some((key, backup_id)) = sealing {
             let sealed = partial.join(format!("server.sqlite{}", crate::crypt::SUFFIX));
-            crate::crypt::encrypt_file(key, &store, &sealed, "server.sqlite").map_err(|e| fail(&e))?;
+            let aad = crate::crypt::aad(backup_id, "server.sqlite");
+            crate::crypt::encrypt_file(key, &store, &sealed, &aad).map_err(|e| fail(&e))?;
+            // Last: the list of the files, so one missing or added is known.
+            crate::crypt::seal_manifest(key, backup_id, &partial).map_err(|e| fail(&e))?;
         }
         Ok(())
     })();
