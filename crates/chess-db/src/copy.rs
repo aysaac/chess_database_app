@@ -5,7 +5,7 @@
 //! are looked up again in the target's name tables, so nothing is decoded
 //! and a copy is exactly the original. A copy gets its own permanent id in
 //! the target, which records the original's as its origin
-//! ([`Database::origin`]).
+//! ([`Database::origin`]), and the original's medals (GAME-11).
 
 use std::sync::Mutex;
 
@@ -56,7 +56,8 @@ pub fn copy_games(
                 if rec.is_deleted() {
                     summary.skipped_deleted += 1;
                 } else {
-                    batch.push(db.prepared_from(&rec)?.with_origin(db.uid(id)?));
+                    let copy = db.prepared_from(&rec)?.with_origin(db.uid(id)?);
+                    batch.push(copy.with_medals(db.medals(id)?));
                     batch_ids.push(id);
                 }
             }

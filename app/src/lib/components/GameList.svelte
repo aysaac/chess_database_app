@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { api, isAppError } from "../api";
   import type { GameRowDto } from "../bindings/GameRowDto";
+  import type { MedalDto } from "../bindings/MedalDto";
   import type { SortKeyDto } from "../bindings/SortKeyDto";
   import type { CopyModeDto } from "../bindings/CopyModeDto";
   import { formatCount, resultLabel } from "../format";
@@ -15,6 +16,8 @@
   import { online } from "../stores/online.svelte";
   import CopyGamesDialog from "./CopyGamesDialog.svelte";
   import FilterBar from "./FilterBar.svelte";
+  import MedalMarks from "./MedalMarks.svelte";
+  import MedalPicker from "./MedalPicker.svelte";
 
   const ROW = 26;
   const PAGE = 200;
@@ -60,6 +63,8 @@
       fr: 1.5,
     },
     { id: "plies", key: "plies", label: "Moves", name: "Moves", num: true, min: 50 },
+    // Only in a database whose games have some (GAME-11).
+    { id: "medals", key: null, label: "Medals", name: "Medals", min: 66 },
     {
       id: "flags",
       key: null,
@@ -81,6 +86,7 @@
     ["result"],
     ["date"],
     ["whiteElo", "blackElo"],
+    ["medals"],
     ["event"],
     ["id"],
     ["opening"],
@@ -99,10 +105,12 @@
   const shown = $derived.by(() => {
     // The rows' padding and the scrollbar.
     const room = listW - 16 - 14;
-    if (listW <= 0) return columns;
+    const some = db.info?.medals ? columns : columns.filter((c) => c.id !== "medals");
+    if (listW <= 0) return some;
     const keep = new Set<string>();
     let used = 0;
     for (const ids of PRIORITY) {
+      if (!some.some((c) => ids.includes(c.id))) continue;
       const w = ids.reduce((sum, id) => sum + widthOf(id), 0);
       if (keep.size && used + w > room) break;
       for (const id of ids) keep.add(id);
@@ -128,6 +136,8 @@
   /** Where Shift+click and Shift+arrows extend the selection from. */
   let anchor: number | null = null;
   let menu = $state<{ x: number; y: number; row: GameRowDto } | null>(null);
+  /** The medals of the rows it was opened on (GAME-11); the cursor row's show as on. */
+  let medalMenu = $state<{ x: number; y: number; ranges: Ranges; medals: MedalDto[]; label: string } | null>(null);
   let headMenu = $state<{ x: number; y: number; column: Column } | null>(null);
   /** Id of the column whose edge is being dragged. */
   let resizing = $state<string | null>(null);
@@ -256,6 +266,7 @@
       selected = null;
       picked = [];
       anchor = null;
+      medalMenu = null;
       virtualTop = 0;
       if (viewport) viewport.scrollTop = 0;
       // Row numbers now mean other games.
@@ -478,6 +489,8 @@
     <span class="cell" title={row.opening}>{row.opening}</span>
   {:else if c.id === "plies"}
     <span class="cell num">{Math.ceil(row.plies / 2)}</span>
+  {:else if c.id === "medals"}
+    <span class="cell"><MedalMarks medals={row.medals} /></span>
   {:else if c.id === "flags"}
     <span class="cell flags">{flags(row)}</span>
   {/if}
@@ -626,6 +639,7 @@
 </section>
 
 {#if menu}
+  <!-- `row` is read from `menu` each time: an item closes the menu last. -->
   {@const row = menu.row}
   {@const what = pickedCount > 1 ? `${formatCount(pickedCount)} games` : "game"}
   <div
@@ -633,7 +647,7 @@
     role="menu"
     tabindex="-1"
     style:left="{menu.x}px"
-    style:top="{Math.min(menu.y, window.innerHeight - 180)}px"
+    style:top="{Math.min(menu.y, window.innerHeight - 215)}px"
     onmousedown={(e) => e.stopPropagation()}
     onkeydown={(e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -644,8 +658,8 @@
     }}
     {@attach (el) => el.querySelector<HTMLElement>("[role='menuitem']")?.focus()}
   >
-    <button role="menuitem" onclick={() => { const i = selected; menu = null; openRow(row, i ?? 0); }}>Open game</button>
-    <button role="menuitem" onclick={() => { const i = selected; menu = null; openRow(row, i ?? 0, true); }}>Open in a new tab</button>
+    <button role="menuitem" onclick={() => { openRow(row, selected ?? 0); menu = null; }}>Open game</button>
+    <button role="menuitem" onclick={() => { openRow(row, selected ?? 0, true); menu = null; }}>Open in a new tab</button>
     <hr />
     <button role="menuitem" onclick={() => { menu = null; copyDialog = { ranges: $state.snapshot(picked), mode: "copy" }; }}>
       Copy {pickedCount > 1 ? what : "game"} to database…
@@ -657,10 +671,41 @@
       Send {pickedCount > 1 ? what : "game"} to a Lichess study…
     </button>
     <hr />
-    <button role="menuitem" onclick={() => { menu = null; db.setDeletedRows($state.snapshot(picked), !row.deleted); }}>
+    <button
+      role="menuitem"
+      onclick={() => {
+        const { x, y } = menu!;
+        const label = pickedCount > 1 ? `Medals of ${what}` : `Medals of ${players(row)}`;
+        medalMenu = { x, y, ranges: $state.snapshot(picked), medals: row.medals, label };
+        menu = null;
+      }}
+    >
+      Medals{pickedCount > 1 ? ` of ${what}` : ""}…
+    </button>
+    <button role="menuitem" onclick={() => { db.setDeletedRows($state.snapshot(picked), !row.deleted); menu = null; }}>
       {row.deleted ? `Restore ${what}` : `Mark ${what} as deleted`}
     </button>
   </div>
+{/if}
+
+{#if medalMenu}
+  {@const at = medalMenu}
+  <MedalPicker
+    medals={at.medals}
+    label={at.label}
+    opener={() => viewport}
+    place={(box) => ({
+      left: Math.max(8, Math.min(at.x, window.innerWidth - box.offsetWidth - 8)),
+      top: Math.max(8, Math.min(at.y, window.innerHeight - box.offsetHeight - 8)),
+    })}
+    onChange={async (change, on) => {
+      if (!(await db.setMedalsRows(at.ranges, change, on))) return false;
+      const rest = at.medals.filter((m) => !change.includes(m));
+      if (medalMenu) medalMenu.medals = on ? [...rest, ...change] : rest;
+      return true;
+    }}
+    onClose={() => (medalMenu = null)}
+  />
 {/if}
 
 {#if headMenu}

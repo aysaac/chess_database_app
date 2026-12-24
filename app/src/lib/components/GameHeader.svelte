@@ -1,9 +1,15 @@
 <script lang="ts">
+  import { api } from "../api";
   import type { HeadersDto } from "../bindings/HeadersDto";
+  import type { MedalDto } from "../bindings/MedalDto";
   import { playerLabel, resultLabel } from "../format";
+  import { placeUnder } from "../popover";
+  import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import CrossTableDialog from "./CrossTableDialog.svelte";
   import HeaderEditor from "./HeaderEditor.svelte";
+  import MedalMarks from "./MedalMarks.svelte";
+  import MedalPicker from "./MedalPicker.svelte";
 
   let editing = $state(false);
   /** The cross-table of the game's event (DB-16): its database and game, while open. */
@@ -11,6 +17,48 @@
 
   const view = $derived(game.view);
   const h = $derived(view?.headers);
+
+  // The saved game's medals (GAME-11). They're its database's, not the
+  // editing session's: given at once, with no Save.
+  const sourceDb = $derived(view?.source?.db);
+  const sourceGame = $derived(view?.source?.game);
+  let medals = $state<MedalDto[]>([]);
+  let medalsFor = "";
+  let picking = $state<{ handle: number; game: number } | null>(null);
+  let medalButton = $state<HTMLButtonElement>();
+
+  $effect(() => {
+    // They may have been changed in the list.
+    void db.listVersion;
+    const [handle, id] = [sourceDb, sourceGame];
+    const key = `${handle}:${id}`;
+    if (key !== medalsFor) {
+      medalsFor = key;
+      medals = [];
+      picking = null;
+    }
+    if (handle === undefined || id === undefined) return;
+    let stale = false;
+    api.gameMedals(handle, id).then(
+      (m) => {
+        if (!stale) medals = m;
+      },
+      // Its database was closed: it can't be given any either.
+      () => {},
+    );
+    return () => (stale = true);
+  });
+
+  async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {
+    const at = picking;
+    if (!at) return false;
+    const ok = await db.setMedals(at.handle, at.game, change, on);
+    if (ok && at.handle === sourceDb && at.game === sourceGame) {
+      const rest = medals.filter((m) => !change.includes(m));
+      medals = on ? [...rest, ...change] : rest;
+    }
+    return ok;
+  }
 
   const details = $derived.by(() => {
     if (!h) return "";
@@ -59,6 +107,16 @@
             >Cross-table</button
           >
         {/if}
+        {#if view.source}
+          <button
+            bind:this={medalButton}
+            aria-haspopup="menu"
+            aria-expanded={picking !== null}
+            title="Give this game medals (best game, novelty, endgame…)"
+            onclick={() => (picking = picking || !view.source ? null : { handle: view.source.db, game: view.source.game })}
+            >Medals</button
+          >
+        {/if}
         <button onclick={() => (editing = true)}>Edit details</button>
       </div>
     </div>
@@ -69,6 +127,7 @@
       {details || "No event details yet."}
       {#if view.dirty}<span class="dirty">Unsaved changes</span>{/if}
     </p>
+    {#if medals.length}<p class="details"><MedalMarks {medals} names /></p>{/if}
     {#if status}<p class="status">{status}</p>{/if}
   </header>
 {/if}
@@ -76,6 +135,17 @@
 {#if crossTable}
   {@const { handle, game: gameId } = crossTable}
   <CrossTableDialog {handle} {gameId} onClose={() => (crossTable = null)} />
+{/if}
+
+{#if picking && medalButton}
+  <MedalPicker
+    {medals}
+    label="Medals of this game"
+    opener={() => medalButton}
+    place={(box) => placeUnder(medalButton!, box)}
+    onChange={changeMedals}
+    onClose={() => (picking = null)}
+  />
 {/if}
 
 {#if editing && h}

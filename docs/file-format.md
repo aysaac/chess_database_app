@@ -20,6 +20,7 @@ A database is a directory named `<Name>.chessdb/`:
 | `games.origins` | 16-byte header, then the origin of each game copied in from another database |
 | `games.links` | 32-byte header, then the games' links to Lichess study chapters (NET-13; see [below](#gameslinks)); only once a game was linked |
 | `chessbase.json` | Which games are which ChessBase cloud games (NET-15; `chess_net::chessbase::sync`, [`chessbase-cloud.md`](chessbase-cloud.md)); only in a copy of a cloud database. Not part of the format: chess-db neither reads nor writes it |
+| `games.medals` | 32-byte header, then the games' medals (GAME-11; see [below](#gamesmedals)); only once a game was given one |
 | `players.names` | Name table for White/Black |
 | `events.names` | Name table for Event |
 | `sites.names` | Name table for Site |
@@ -227,7 +228,8 @@ came from: a copy of a copy names the copy. Games imported, entered or
 saved there have none. The last entry for an id wins (there is only ever one
 so far). A compaction keeps the entries of the games it keeps.
 
-It was the first table keyed by permanent id; `games.links` is the second.
+It was the first table keyed by permanent id; `games.links` is the second,
+`games.medals` the third.
 
 ### `games.links`
 
@@ -312,6 +314,56 @@ reads or writes the file:
   format version", everything else works, and a compaction leaves the file
   as it is.
 
+### `games.medals`
+
+The medals of each game that has any (GAME-11; code:
+`crates/chess-db/src/medals.rs`). Like `games.links` it needs no format
+version of its own in `db.meta`: it's keyed by permanent id, so an app from
+before it can't make it wrong. Such an app shows no medals and copies games
+without them; its compaction leaves the medals of the games it removed,
+with ids no game has, until the next compaction here.
+
+The file exists once a game was given a medal. It's read when the database
+is opened, and no handle to it is kept.
+
+Header (32 bytes):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | Magic `CHDBMDL1` |
+| 8 | 4 | Version (`1`) |
+| 12 | 4 | Zero |
+| 16 | 8 | **Committed entry count** |
+| 24 | 8 | Zero |
+
+Then 18-byte entries back to back, a log in which the last entry for a game
+wins:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 16 | The game's permanent id |
+| 16 | 2 | Its medals, one bit each; 0: none any more |
+
+The bits, from bit 0, are ChessBase's (`.cbh` has the same bitmask, which
+import keeps): best game, decided tournament, model game, novelty, pawn
+structure, strategy, tactics, with attack, defence, sacrifice, material,
+piece play, endgame, tactical blunder, strategical blunder, user-defined.
+
+- **Kept** through edits, deletion, undeletion and compactions (which write
+  the medals of the games they keep as `games.medals.new`, one entry a
+  game). A copy in another database gets the original's.
+- **In PGN** they're a tag, `[Medals "Best game, Novelty"]`: exporting
+  writes it, and appending a game with it (an import, a pasted game saved)
+  takes the medals from it and leaves the tag out of the blob. A `Medals`
+  tag naming anything else is an ordinary tag. Replacing a game ignores the
+  tag: the game keeps the medals it has here.
+- Once there are over 50,000 entries, more than half of them replaced
+  since, the file is written again with one entry a game (as
+  `games.medals.tmp`, renamed over it).
+- A file that can't be read (damaged, or a newer version's) doesn't keep the
+  database from opening: its games have no medals, giving one fails and
+  says why, and a compaction leaves the file as it is.
+
 ### The upgrade to version 3
 
 Opening a version 1 or 2 database:
@@ -319,15 +371,15 @@ Opening a version 1 or 2 database:
 1. Writes `games.ids.tmp` with a new id for every committed game (deleted
    ones too), fsyncs it and renames it to `games.ids`.
 2. Writes an empty `games.origins` the same way, and deletes a
-   `games.links` (only a version 3 database set back to 2 by hand has one:
-   its links name the ids replaced in step 1).
+   `games.links` and a `games.medals` (only a version 3 database set back to
+   2 by hand has them: they name the ids replaced in step 1).
 3. Writes `db.meta` with version 3 (temp file + rename).
 
 No id is handed out before step 3. After a crash before it, the database is
 still version 2 and the next open does it all again, replacing a
 `games.ids` already there (an older app may have changed the games since).
 Temp files left over (`games.ids.tmp`, `games.origins.tmp`,
-`games.links.tmp`, `db.tmp`) are deleted on open. What it costs is under
+`games.links.tmp`, `games.medals.tmp`, `db.tmp`) are deleted on open. What it costs is under
 [Measured](#measured-prototype-release-build-sep-2026).
 
 ## Position index (SRCH-04)
@@ -398,6 +450,8 @@ Appending a batch of games (an import commits one batch every ~300 ms):
    `games.origins`, then fsync. For games pulled in linked to a chapter
    (NET-13, `PreparedGame::with_link`), write their links after the
    committed end of `games.links`, fsync, write the new committed end in
+   its header, fsync. For games with medals (GAME-11), write them after the
+   committed entries of `games.medals`, fsync, write the new entry count in
    its header, fsync.
 4. Write the index records after the committed ones, then fsync.
 5. Write the new committed count in the `games.idx` header, then fsync.
@@ -406,6 +460,9 @@ Setting or removing links on their own (`Database::set_links`,
 `remove_links`) is the same commit as in step 3, all of a call's links or
 none: entries past the committed end, fsync, the new end, fsync. A
 `games.links` is made empty as `games.links.tmp`, fsynced and renamed.
+Giving and taking medals (`Database::change_medals`) is likewise the commit
+of step 3, all of a call's games or none; the first medals make the file as
+`games.medals.tmp`, fsynced and renamed.
 
 Opening a database:
 
@@ -418,6 +475,9 @@ Opening a database:
   read. A link committed before its game (a crash between steps 3 and 5)
   names an id no game has: it's never given out, its chapter is free, and
   the next compaction drops it.
+- Entries past `games.medals`'s committed count are ignored, and the next
+  ones are written over them. Medals of an id no game has are never looked
+  up.
 - Blob bytes nobody references are harmless.
 - `games.ids` holding fewer ids than there are games, or missing (no crash
   does this: ids are synced before the count), gives the games without one

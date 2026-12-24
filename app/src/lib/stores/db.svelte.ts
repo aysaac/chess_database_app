@@ -11,6 +11,7 @@ import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
 import type { ImportReportDto } from "../bindings/ImportReportDto";
 import type { JobDto } from "../bindings/JobDto";
 import type { ListSelectionDto } from "../bindings/ListSelectionDto";
+import type { MedalDto } from "../bindings/MedalDto";
 import type { NameKindDto } from "../bindings/NameKindDto";
 import type { RecentDbDto } from "../bindings/RecentDbDto";
 import type { ReferenceDbDto } from "../bindings/ReferenceDbDto";
@@ -770,6 +771,34 @@ class DbStore {
       else notices.show(deleted ? `Marked ${what} as deleted` : `Restored ${what}`);
     } catch (e) {
       notices.error(e);
+    }
+  }
+
+  /**
+   * Gives the games of the selected rows medals, or takes them (GAME-11).
+   * Resolves with whether it worked.
+   */
+  async setMedalsRows(ranges: Ranges, medals: MedalDto[], on: boolean): Promise<boolean> {
+    if (!this.info || !ranges.length) return false;
+    try {
+      await this.#onRows(ranges, (h, sel) => api.setMedalsRows(h, sel, medals, on));
+      await this.refresh();
+      return true;
+    } catch (e) {
+      notices.error(e);
+      return false;
+    }
+  }
+
+  /** Gives one game (the open one) medals, or takes them (GAME-11). */
+  async setMedals(handle: number, id: number, medals: MedalDto[], on: boolean): Promise<boolean> {
+    try {
+      await api.setMedals(handle, id, medals, on);
+      if (this.info?.handle === handle) await this.refresh();
+      return true;
+    } catch (e) {
+      notices.error(e);
+      return false;
     }
   }
 

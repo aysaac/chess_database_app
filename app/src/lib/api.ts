@@ -47,6 +47,7 @@ import type { StudyPreviewDto } from "./bindings/StudyPreviewDto";
 import type { StudyTargetDto } from "./bindings/StudyTargetDto";
 import type { StudyVisibilityDto } from "./bindings/StudyVisibilityDto";
 import type { ListSelectionDto } from "./bindings/ListSelectionDto";
+import type { MedalDto } from "./bindings/MedalDto";
 import type { NameKindDto } from "./bindings/NameKindDto";
 import type { NameListDto } from "./bindings/NameListDto";
 import type { OnboardingDto } from "./bindings/OnboardingDto";
@@ -111,6 +112,14 @@ export const api = {
     invoke<void>("set_deleted", { handle, ids, deleted }),
   setDeletedRows: (handle: number, selection: ListSelectionDto, deleted: boolean) =>
     invoke<number>("set_deleted_rows", { handle, selection, deleted }),
+  // Medals on games (GAME-11).
+  gameMedals: (handle: number, game: number) => invoke<MedalDto[]>("game_medals", { handle, game }),
+  /** Gives a game `medals`, or takes them. */
+  setMedals: (handle: number, game: number, medals: MedalDto[], on: boolean) =>
+    invoke<void>("set_medals", { handle, game, medals, on }),
+  /** The same for the selected rows; resolves with how many games changed. */
+  setMedalsRows: (handle: number, selection: ListSelectionDto, medals: MedalDto[], on: boolean) =>
+    invoke<number>("set_medals_rows", { handle, selection, medals, on }),
   copyGames: (handle: number, selection: ListSelectionDto, target: string, create: boolean, mode: CopyModeDto) =>
     invoke<number>("copy_games", { handle, selection, target, create, mode }),
   searchGames: (handle: number, query: Partial<HeaderQueryDto>, within: boolean, quick: boolean) =>

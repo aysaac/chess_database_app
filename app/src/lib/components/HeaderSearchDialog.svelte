@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { EloModeDto } from "../bindings/EloModeDto";
   import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
+  import type { MedalDto } from "../bindings/MedalDto";
   import type { ResultFilterDto } from "../bindings/ResultFilterDto";
   import { formatCount } from "../format";
+  import { MEDALS } from "../medals";
   import { cross } from "../stores/cross.svelte";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
@@ -30,6 +32,7 @@
     movesMax: "",
     annotatedOnly: false,
     skipDeleted: false,
+    medals: [] as MedalDto[],
   };
   const str = (n: number | null | undefined) => (n == null ? "" : String(n));
   const last = db.lastQuery;
@@ -45,6 +48,12 @@
     result: (last.result ?? "") as ResultFilterDto | "",
   });
   let within = $state(false);
+  // Open from the start when the last search was for medals.
+  let medalsOpen = $state(!!last.medals?.length);
+
+  function toggleMedal(id: MedalDto) {
+    q.medals = q.medals.includes(id) ? q.medals.filter((m) => m !== id) : [...q.medals, id];
+  }
   let error = $state("");
 
   // Which open databases to search (SRCH-13): this window's, unless others
@@ -93,6 +102,7 @@
         movesMax: num(q.movesMax, "The most moves", 9999),
         annotatedOnly: q.annotatedOnly,
         skipDeleted: q.skipDeleted,
+        medals: $state.snapshot(q.medals),
       };
     } catch (e) {
       error = (e as Error).message;
@@ -169,6 +179,24 @@
         ><input type="checkbox" bind:checked={q.annotatedOnly} /> Only annotated games</label
       >
       <label class="check"><input type="checkbox" bind:checked={q.skipDeleted} /> Leave out deleted games</label>
+      <details class="wide medals" bind:open={medalsOpen}>
+        <summary>Medals{q.medals.length ? `: any of ${q.medals.length} chosen` : ""}</summary>
+        <div class="medal-grid" role="group" aria-label="Games with any of these medals">
+          {#each MEDALS as m (m.id)}
+            <label class="check">
+              <input type="checkbox" checked={q.medals.includes(m.id)} onchange={() => toggleMedal(m.id)} />
+              {m.name}
+            </label>
+          {/each}
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={q.medals.length === MEDALS.length}
+              onchange={(e) => (q.medals = e.currentTarget.checked ? MEDALS.map((m) => m.id) : [])}
+            /> Any medal
+          </label>
+        </div>
+      </details>
       <label class="check wide" class:disabled={!db.info?.filter || several}>
         <input type="checkbox" bind:checked={within} disabled={!db.info?.filter || several} /> Search within the current
         results
@@ -252,6 +280,19 @@
   .error {
     margin: 12px 0 0;
     color: var(--danger);
+  }
+
+  .medals summary {
+    font-size: 13px;
+    color: var(--ink-soft);
+    cursor: pointer;
+  }
+
+  .medal-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px 12px;
+    margin-top: 6px;
   }
 
   .dbs {

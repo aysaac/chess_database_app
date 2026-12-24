@@ -27,6 +27,8 @@ const MAX_MARKS: usize = 20;
 /// within the results of the ones before (SRCH-14).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
+// A saved filter has a step or two: boxing the query would save nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum FilterStep {
     /// A header search (SRCH-01), or the quick filter box (SRCH-02).
     #[serde(rename_all = "camelCase")]

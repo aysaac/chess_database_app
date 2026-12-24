@@ -405,6 +405,12 @@ pub(crate) fn describe(q: &HeaderQuery) -> String {
     if q.skip_deleted {
         parts.push("not deleted".into());
     }
+    if q.medals == chess_db::Medals::EVERY {
+        parts.push("with a medal".into());
+    } else if !q.medals.is_empty() {
+        let names: Vec<_> = q.medals.iter().map(chess_db::Medal::name).collect();
+        parts.push(format!("Medal: {}", names.join(" or ")));
+    }
     if parts.is_empty() { "All games".into() } else { parts.join(" · ") }
 }
 
@@ -666,6 +672,17 @@ mod tests {
         assert_eq!(super::thousands(1000), "1,000");
         assert_eq!(super::thousands(1_000_000), "1,000,000");
         assert_eq!(super::thousands(12_345_678), "12,345,678");
+    }
+
+    #[test]
+    fn a_medal_search_is_described() {
+        use chess_db::{HeaderQuery, Medal, Medals};
+        let with = |medals: Medals| super::describe(&HeaderQuery { medals, ..HeaderQuery::default() });
+        assert_eq!(with(Medals::EVERY), "with a medal");
+        assert_eq!(
+            with([Medal::Endgame, Medal::BestGame].into_iter().collect()),
+            "Medal: Best game or Endgame"
+        );
     }
 
     /// A search within a filter that isn't saved (a cross-table edition's
