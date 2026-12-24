@@ -4,6 +4,8 @@
   import { api } from "./lib/api";
   import Board from "./lib/components/Board.svelte";
   import BoardNav from "./lib/components/BoardNav.svelte";
+  import CoursePanel from "./lib/components/CoursePanel.svelte";
+  import Divider from "./lib/components/Divider.svelte";
   import Dock from "./lib/components/Dock.svelte";
   import DropShelf from "./lib/components/DropShelf.svelte";
   import EvalBar from "./lib/components/EvalBar.svelte";
@@ -15,6 +17,7 @@
   import StatusBar from "./lib/components/StatusBar.svelte";
   import WelcomeGuide from "./lib/components/WelcomeGuide.svelte";
   import { analysis } from "./lib/stores/analysis.svelte";
+  import { course } from "./lib/stores/course.svelte";
   import { db } from "./lib/stores/db.svelte";
   import { drag } from "./lib/stores/drag.svelte";
   import { game } from "./lib/stores/game.svelte";
@@ -41,6 +44,16 @@
   let boardSize = $state(BOARD_MIN);
   let navCompact = $state(false);
   let appHeight = $state(0);
+
+  // The course beside the dock (TRN-07), while one is open: outside the
+  // panel layout, which every window shares.
+  const COURSE_WIDTH = 340;
+  const COURSE_MIN = 220;
+  let rowWidth = $state(0);
+  const courseMax = $derived(Math.max(COURSE_MIN, Math.round(rowWidth * 0.4)));
+  const clampCourse = (w: number) => Math.round(Math.max(COURSE_MIN, Math.min(courseMax, w)));
+  const courseWidth = $derived(clampCourse(prefs.get("courseWidth", COURSE_WIDTH)));
+  let courseStart = 0;
 
   /**
    * The room the middle keeps (UI-04): a board of BOARD_MIN with its eval
@@ -98,7 +111,7 @@
     void (async () => {
       game.orientation = prefs.get<string>("orientation", "white") === "black" ? "black" : "white";
       const target = await api.takeEditorTarget(getCurrentWindow().label).catch(() => null);
-      if (target) await db.openAt(target);
+      if (target) await course.openTarget(target);
       else await db.loadRecent();
       // The welcome guide on a first run (QOL-08).
       void onboarding.check();
@@ -185,22 +198,43 @@
   <GameTabs />
   <Ribbon />
 
-  <Dock {appHeight} {middleMin}>
-    <section class="board-column" aria-label="Board" bind:this={column}>
-      <div class="board-row">
-        <div class="eval-bar"><EvalBar /></div>
-        <!-- Games dragged from the list open here (QOL-04). -->
-        <div class="board-square" data-drop="board" class:drop-over={drag.target?.kind === "board"}>
-          <Board />
-          {#if game.typing !== null}<MoveEntry />{/if}
+  <div
+    class="main-row"
+    bind:clientWidth={rowWidth}
+    style:grid-template-columns={course.info ? `${courseWidth}px auto minmax(0, 1fr)` : "minmax(0, 1fr)"}
+  >
+    {#if course.info}
+      <CoursePanel />
+      <Divider
+        orientation="vertical"
+        label="Resize the course"
+        controls="course-panel"
+        now={Math.round((courseWidth / Math.max(1, rowWidth)) * 100)}
+        min={Math.round((COURSE_MIN / Math.max(1, rowWidth)) * 100)}
+        max={40}
+        onstart={() => (courseStart = courseWidth)}
+        onmove={(d) => prefs.set("courseWidth", clampCourse(courseStart + d))}
+        onstep={(d) => prefs.set("courseWidth", clampCourse(courseWidth + d))}
+        onreset={() => prefs.set("courseWidth", COURSE_WIDTH)}
+      />
+    {/if}
+    <Dock {appHeight} {middleMin}>
+      <section class="board-column" aria-label="Board" bind:this={column}>
+        <div class="board-row">
+          <div class="eval-bar"><EvalBar /></div>
+          <!-- Games dragged from the list open here (QOL-04). -->
+          <div class="board-square" data-drop="board" class:drop-over={drag.target?.kind === "board"}>
+            <Board />
+            {#if game.typing !== null}<MoveEntry />{/if}
+          </div>
         </div>
-      </div>
-      <div class="nav-box" bind:this={navBox}><BoardNav compact={navCompact} /></div>
-      <!-- The drop shelf for dragged games covers the notation's group, or
-           here when every group shows the game list. -->
-      {#if panels.shelfHost === null}<DropShelf />{/if}
-    </section>
-  </Dock>
+        <div class="nav-box" bind:this={navBox}><BoardNav compact={navCompact} /></div>
+        <!-- The drop shelf for dragged games covers the notation's group, or
+             here when every group shows the game list. -->
+        {#if panels.shelfHost === null}<DropShelf />{/if}
+      </section>
+    </Dock>
+  </div>
 
   <StatusBar />
 </div>
@@ -212,6 +246,14 @@
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     height: 100%;
+  }
+
+  /* The dock, and the course on its left while one is open. */
+  .main-row {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
   }
 
   /* Fills the middle of the dock; the board and nav bar are centred in it.

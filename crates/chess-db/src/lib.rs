@@ -8,6 +8,7 @@ pub mod blob;
 pub mod bytes;
 pub mod cb;
 mod copy;
+pub mod course;
 pub mod cross;
 pub mod crosstable;
 mod database;

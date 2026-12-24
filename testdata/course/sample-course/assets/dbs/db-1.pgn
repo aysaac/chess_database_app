@@ -1,0 +1,31 @@
+[Event "?"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "01 Ideas"]
+[Black "2...d5"]
+[Result "*"]
+[Annotator "Sample Author"]
+
+{The plan in short.} 1. e4 c5 2. c3 d5 {Black hits the centre.} 3. exd5 Qxd5 4. d4 Nc6 (4... cxd4 5. cxd4) *
+
+[Event "Sample Open"]
+[Site "Nowhere"]
+[Date "2020.01.02"]
+[Round "3"]
+[White "Alpha, Anna"]
+[Black "Beta, Ben"]
+[Result "1-0"]
+
+1. e4 c5 2. c3 Nf6 3. e5 Nd5 4. d4 cxd4 {A model game.} 5. Nf3 1-0
+
+[Event "Sample Open"]
+[Site "Nowhere"]
+[Date "2020.01.02"]
+[Round "4"]
+[White "Alpha, Anna"]
+[Black "Beta, Ben"]
+[Result "0-1"]
+
+1. e4 e5 {The same players and day, another round.} 0-1
+

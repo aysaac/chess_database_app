@@ -357,7 +357,7 @@ fn deleting_copies_fills_in_the_kept_game_and_restore_takes_it_out() {
     assert_eq!(indexed_result(&db, 0), 0);
     assert_eq!(search_headers(&db, &eco, None, &NoProgress).unwrap(), [1]);
     assert_eq!(groups_of(&find(&db, true)), groups_of(&found), "found again");
-    assert_eq!(unfill(&mut db.lock().unwrap(), &done.filled).unwrap(), [], "undone already");
+    assert_eq!(unfill(&mut db.lock().unwrap(), &done.filled).unwrap(), [0u32; 0], "undone already");
 }
 
 /// R4-1: a kept game that has every field of its copies is left as it is;
@@ -526,7 +526,7 @@ fn restore_leaves_a_kept_game_edited_since() {
     d.replace(0, &edited).unwrap();
     let record = d.record(0).unwrap();
     assert_eq!(d.set_deleted_many(&done.marked, false).unwrap(), 3);
-    assert_eq!(unfill(&mut d, &done.filled).unwrap(), []);
+    assert_eq!(unfill(&mut d, &done.filled).unwrap(), [0u32; 0]);
     assert_eq!(d.record(0).unwrap(), record);
     let row = d.row(0).unwrap();
     assert_eq!((row.annotator.as_str(), row.white_elo, row.eco.as_str()), ("Me", Some(2830), "C95"));

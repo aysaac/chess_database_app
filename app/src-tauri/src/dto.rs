@@ -3,6 +3,8 @@
 
 /// ChessBase's cloud (NET-15).
 pub mod chessbase;
+/// Courses (TRN-07).
+pub mod course;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
 /// A database kept in step with a Lichess study (NET-13, the Sync button).

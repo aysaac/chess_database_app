@@ -142,13 +142,25 @@ class DbStore {
   }
 
   async refresh() {
-    if (!this.info) return;
+    const handle = this.info?.handle;
+    if (handle === undefined) return;
     try {
-      this.info = await api.dbInfo(this.info.handle);
+      const info = await api.dbInfo(handle);
+      if (this.info?.handle !== handle) return;
+      this.info = info;
       this.listVersion++;
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
     }
+  }
+
+  /**
+   * Shows the error of a load from database `handle`, unless another one was
+   * opened meanwhile: a course's links (TRN-07) switch quickly, and what the
+   * closed one can't answer is no longer needed.
+   */
+  failed(handle: number, e: unknown) {
+    if (this.info?.handle === handle) notices.error(e);
   }
 
   async loadRecent() {
@@ -191,7 +203,8 @@ class DbStore {
         if (!(await after()) || done.state !== "done") break;
       }
     } catch (e) {
-      notices.error(e);
+      if (handle === this.reference?.info?.handle) notices.error(e);
+      else this.failed(handle, e);
     } finally {
       this.#indexing.delete(handle);
     }
@@ -336,7 +349,7 @@ class DbStore {
       const sync = await api.dbSync(handle);
       if (this.info?.handle === handle) this.syncInfo = sync;
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
     }
   }
 
@@ -424,10 +437,8 @@ class DbStore {
   }
 
   async #use(info: DbInfoDto) {
-    if (this.info && this.info.handle !== info.handle) {
-      await this.#saving;
-      await api.closeDb(this.info.handle).catch(() => {});
-    }
+    await this.#saving;
+    const old = this.info;
     this.info = info;
     this.importReport = null;
     this.sort = { key: "id", descending: false };
@@ -439,6 +450,8 @@ class DbStore {
     this.listVersion++;
     this.syncInfo = null;
     this.outgoing = null;
+    // Closed only once nothing shows it, or the list would still ask for its games.
+    if (old && old.handle !== info.handle) await api.closeDb(old.handle).catch(() => {});
     void this.loadRecent();
     void this.ensureIndex();
     await this.#restoreView(info.handle);
@@ -454,7 +467,7 @@ class DbStore {
     try {
       view = await api.dbView(handle);
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
       return;
     }
     if (this.info?.handle !== handle) return;

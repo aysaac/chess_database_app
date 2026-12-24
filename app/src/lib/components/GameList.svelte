@@ -10,7 +10,6 @@
   import { drag, type GamesDrag } from "../stores/drag.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
-  import { notices } from "../stores/notify.svelte";
   import { onboarding } from "../stores/onboarding.svelte";
   import { online } from "../stores/online.svelte";
   import CopyGamesDialog from "./CopyGamesDialog.svelte";
@@ -290,7 +289,7 @@
         // A game edit invalidated the sort order; rebuild it.
         db.setSort(sort, true);
       } else {
-        notices.error(e);
+        db.failed(handle, e);
       }
     } finally {
       loading.delete(p);
