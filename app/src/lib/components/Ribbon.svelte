@@ -352,7 +352,7 @@
     <RibbonButton
       icon="book-up"
       label="Send to study…"
-      title="Send the games of the list (filtered or all) to a Lichess study, each as a chapter"
+      title="Send the games of the list (filtered or all) to a Lichess study, each as a chapter, once or kept in sync"
       {compact}
       disabled={!db.info || db.info.games === 0}
       onclick={() => (lichess.exportDialog = { ranges: null })}
@@ -365,7 +365,7 @@
       {compact}
       primary={studySync.pending > 0}
       disabled={!db.info}
-      onclick={() => (studySync.dialog = true)}
+      onclick={() => studySync.open()}
     />
   </div>
 {/snippet}

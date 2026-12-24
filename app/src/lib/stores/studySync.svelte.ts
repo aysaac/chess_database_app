@@ -1,5 +1,6 @@
 import { api } from "../api";
 import type { StudySyncStatusDto } from "../bindings/StudySyncStatusDto";
+import type { SyncTargetDto } from "../bindings/SyncTargetDto";
 
 /**
  * The Sync button (NET-13): the open database's links to Lichess studies,
@@ -12,12 +13,20 @@ class StudySyncStore {
   status = $state<StudySyncStatusDto | null>(null);
   /** The Sync dialog is open. */
   dialog = $state(false);
+  /** What the dialog looks at as it opens, for a database that isn't linked (Send to study… hands over a study picked there). */
+  first: SyncTargetDto | null = null;
   #handle: number | null = null;
   #seq = 0;
 
   /** The study the database is linked to (the one with the most games), or null. */
   get linked() {
     return this.status?.studies[0] ?? null;
+  }
+
+  /** Opens the Sync dialog; with `target`, on the preview of linking to it. */
+  open(target: SyncTargetDto | null = null) {
+    this.first = target;
+    this.dialog = true;
   }
 
   /** How many games wait for the user, over every linked study. */

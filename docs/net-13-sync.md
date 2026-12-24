@@ -26,8 +26,9 @@ three-way merge on the move tree is `chess_net::study::merge` (below).
 | The three-way merge: `merge`, `changed_here`, `same_on_lichess`, `tag_changes` | `chess_net::study::merge` (`crates/chess-net/src/study/merge.rs`) |
 | The sync: `plan` (the preview), `apply`, `resolve`, `linked_studies`, `waiting`, `set_mode`, `unlink`; a merge waiting for the user (`Pending`) | `chess_net::study::sync` (`crates/chess-net/src/study/sync.rs`) |
 | The Sync button: its commands (`study_sync_*`), the dialog | `app/src-tauri/src/commands/study_sync.rs`, `app/src/lib/components/StudySyncDialog.svelte`, `app/src/lib/stores/studySync.svelte.ts` |
+| Send to study… with the box ticked | `sync::link_to_new_study`, `study_sync_send_new`; `StudyExportDialog.svelte`, `keepProblem` in `app/src/lib/studySync.ts` |
 | From the command line | `cargo run -p chess-net --example study_sync -- plan\|apply DB STUDY_LINK` (or `new "Name"`), `status DB`, `resolve DB UID mine\|theirs\|both` |
-| Tests | `crates/chess-net/tests/sync.rs` (against the stand-in Lichess), the merge's proptests, `scripts/smoke/study-sync.js` (the dialog, against the stand-in) |
+| Tests | `crates/chess-net/tests/sync.rs` (against the stand-in Lichess), the merge's proptests, `scripts/smoke/study-sync.js` and `send-sync.js` (the dialogs, against the stand-in) |
 
 The split is in `chess-net`, not `chess-core`, because it is knowledge of
 Lichess (which NAGs and tags it keeps, the result comment it adds), next to
@@ -173,6 +174,31 @@ database's games (private by default, named after the database) or one of
 the user's (the one a static copy's ChapterURLs name is offered), both ways
 (the default) or follow only; the same preview, then Link and sync. The
 dialog can change the mode or unlink (the games stay, a static copy).
+
+**Send to study… with "Keep this database in sync with the study"**
+(2026-12-23) links as well as sends, both ways (follow only is the Sync
+dialog's). The box is ticked by default when the whole database goes.
+
+- **A new study** (name and visibility as chosen): one job
+  (`sync::link_to_new_study`, the command `study_sync_send_new`) runs `plan`
+  and `apply` with no preview, since an empty study has nothing to show.
+  Stopped or failed after the study was made but before any link, the dialog
+  picks that study to carry on with, rather than making another.
+- **One of the user's studies**: its chapters come here as new games, so
+  the choice is handed to the Sync dialog, which opens on its preview; Link
+  and sync there does it. The send dialog says so beforehand.
+- **Only some of the games** (a filter, a selection): the box is off and
+  disabled, with the reason. A link is the database's, so its next two-way
+  sync would send the games left out too. A selection or filter that takes
+  in every game counts as the whole database.
+- **More than 64 games**: disabled too, as a linked database is one study;
+  the job refuses it as well, before a study is made. (Link to a study…
+  still links such a database, its preview saying which games don't fit.)
+- **A database linked already** isn't linked again: the dialog names its
+  study and offers Open Sync. A one-off send to another study stays possible
+  (a copy, not kept in sync); sending linked games to the study they're
+  linked to is refused, as the second chapters would come back as new games
+  at the next sync.
 
 **Change detection.** Per linked game, three games: ours (the database's
 now), theirs (the chapter in the study's export now) and the base (the

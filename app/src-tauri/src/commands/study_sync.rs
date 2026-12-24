@@ -17,6 +17,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::commands::db::{thousands, to_job_error};
 use crate::commands::lichess::checked;
 use crate::commands::online::claim_download;
+use crate::dto::lichess::StudyVisibilityDto;
 use crate::dto::study_sync::{
     CopiedStudyDto, LinkedStudyDto, PendingGameDto, StudySyncStatusDto, SyncChoiceDto, SyncConflictDto,
     SyncCountDto, SyncItemDto, SyncModeDto, SyncPreviewDto, SyncQuestionDto, SyncReportDto, SyncSideDto,
@@ -334,17 +335,61 @@ pub async fn study_sync_apply(
         let open = || state.open_games(&db);
         let options = Options { delete_chapters };
         let o = sync::apply(state.lichess.client(), token, &db, &plan, options, &open, ctx);
-        let o = checked(&state, login.as_ref(), o).map_err(job_error)?;
-        if let (Some(login), Some(NetError::TokenRejected)) = (&login, &o.stopped) {
-            lichess::forget_rejected(&state, &login.token);
-        }
-        state.lichess.sync_plans.lock().expect("lichess lock").remove(&handle);
-        state.lichess.sync_reports.lock().expect("lichess lock").insert(handle, report_of(&state, &o));
-        if o.cancelled {
-            return Err(JobError::Cancelled);
-        }
-        let msg = describe(&o);
-        if o.stopped.is_some() { Err(JobError::failed(msg)) } else { Ok(msg) }
+        ended(&state, handle, login.as_ref(), o)
+    }))
+}
+
+/// A sync's end: its login forgotten if Lichess turned it down, its report
+/// kept for `study_sync_report`, and its outcome as the job's.
+fn ended(
+    state: &AppState,
+    handle: u32,
+    login: Option<&chess_net::Login>,
+    o: Result<Outcome, NetError>,
+) -> Result<String, JobError> {
+    let o = checked(state, login, o).map_err(job_error)?;
+    if let (Some(login), Some(NetError::TokenRejected)) = (login, &o.stopped) {
+        lichess::forget_rejected(state, &login.token);
+    }
+    state.lichess.sync_plans.lock().expect("lichess lock").remove(&handle);
+    state.lichess.sync_reports.lock().expect("lichess lock").insert(handle, report_of(state, &o));
+    if o.cancelled {
+        return Err(JobError::Cancelled);
+    }
+    let msg = describe(&o);
+    if o.stopped.is_some() { Err(JobError::failed(msg)) } else { Ok(msg) }
+}
+
+/// Sends the open database's games to a new study and links them, both
+/// ways, as one job (Send to study… with "Keep this database in sync");
+/// `study_sync_report` says afterwards what it did. Refused for a database
+/// linked already. A study there already is `study_sync_plan`'s and
+/// `study_sync_apply`'s: its chapters come here, so it's previewed first.
+#[tauri::command]
+pub async fn study_sync_send_new(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    handle: u32,
+    name: String,
+    visibility: StudyVisibilityDto,
+) -> AppResult<u64> {
+    let name = check_study_name(&name)?.to_owned();
+    if lichess::account(&state).username.is_none() {
+        return Err(NetError::SyncNeedsLogin.into());
+    }
+    let db = state.db(handle)?;
+    let label = format!("Sending to {name} and linking it");
+    let slot = claim_download(&app, &label)?;
+    state.lichess.sync_reports.lock().expect("lichess lock").remove(&handle);
+    Ok(state.jobs.spawn("study-sync", label, move |ctx| {
+        let _slot = slot;
+        let state = app.state::<AppState>();
+        let login = login_of(&state)?;
+        let token = login.as_ref().map(|l| &l.token);
+        let open = || state.open_games(&db);
+        let client = state.lichess.client();
+        let o = sync::link_to_new_study(client, token, &db, &name, visibility.into(), &open, ctx);
+        ended(&state, handle, login.as_ref(), o)
     }))
 }
 

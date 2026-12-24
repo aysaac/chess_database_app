@@ -42,6 +42,7 @@ import type { StudyExportReportDto } from "./bindings/StudyExportReportDto";
 import type { StudyInfoDto } from "./bindings/StudyInfoDto";
 import type { StudyPreviewDto } from "./bindings/StudyPreviewDto";
 import type { StudyTargetDto } from "./bindings/StudyTargetDto";
+import type { StudyVisibilityDto } from "./bindings/StudyVisibilityDto";
 import type { ListSelectionDto } from "./bindings/ListSelectionDto";
 import type { NameKindDto } from "./bindings/NameKindDto";
 import type { NameListDto } from "./bindings/NameListDto";
@@ -296,6 +297,9 @@ export const api = {
   /** Does what the preview showed, as a job; `studySyncReport` says what it did. */
   studySyncApply: (handle: number, deleteChapters: boolean) =>
     invoke<number>("study_sync_apply", { handle, deleteChapters }),
+  /** Sends the database's games to a new study and links them both ways, as one job; `studySyncReport` says what it did. */
+  studySyncSendNew: (handle: number, name: string, visibility: StudyVisibilityDto) =>
+    invoke<number>("study_sync_send_new", { handle, name, visibility }),
   /** What the last sync of the database did. */
   studySyncReport: (handle: number) => invoke<SyncReportDto | null>("study_sync_report", { handle }),
   /** How the database follows a study from now on. */

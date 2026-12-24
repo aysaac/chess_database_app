@@ -186,6 +186,14 @@ pub enum NetError {
         "this database has {games} games that aren't in the study, and a study holds 64 chapters. Sync a database of the study's games (Import study… makes one), or send these with Send to study…"
     )]
     TooManyForStudy { games: usize },
+    #[error(
+        "this database has {games} games, and a study holds 64 chapters, so one study can't keep it in sync. Send the games without keeping them in sync"
+    )]
+    TooManyToLink { games: usize },
+    #[error("this database is linked to a study already. Use Sync to keep them in step")]
+    AlreadyLinked,
+    #[error("there are no games to send")]
+    NothingToSend,
     /// NET-03: the self-hosted server.
     #[error(
         "\"{0}\" isn't a server's address. Type one like chess.example.com, or http://192.168.1.20:8080 for one without HTTPS"

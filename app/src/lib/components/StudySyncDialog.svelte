@@ -20,7 +20,7 @@
   import type { SyncTargetDto } from "../bindings/SyncTargetDto";
   import { sentence } from "../online";
   import { AutoListing, MAX_STUDY_NAME, studyNameProblem } from "../studies";
-  import { countOf, pendingText, stepLabel, summary } from "../studySync";
+  import { countOf, pendingText, stepLabel, stoppedText, summary } from "../studySync";
   import { db } from "../stores/db.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { lichess } from "../stores/lichess.svelte";
@@ -73,10 +73,18 @@
   });
 
   async function start() {
+    const first = studySync.first;
+    studySync.first = null;
     await studySync.load(handle);
     const l = studySync.linked;
     if (l) {
       void look({ kind: "study", study: l.study, mode: l.mode });
+    } else if (first?.kind === "study") {
+      // Picked in Send to study…: its preview at once, the form filled in behind it.
+      into = "existing";
+      study = first.study;
+      mode = first.mode;
+      void look(first);
     } else if (studySync.status?.copiedFrom) {
       into = "existing";
       study = studySync.status.copiedFrom.link;
@@ -173,7 +181,9 @@
           done.state === "failed"
             ? (done.error ?? "")
             : done.state === "cancelled"
-              ? "Stopped. What was done before stays done; Sync again does the rest."
+              ? report?.made
+                ? stoppedText(report)
+                : "Stopped. What was done before stays done; Sync again does the rest."
               : done.message,
       };
       if (done.state === "failed") void lichess.load(true);

@@ -239,6 +239,7 @@ pub fn run() {
             commands::study_sync::study_sync_plan,
             commands::study_sync::study_sync_preview,
             commands::study_sync::study_sync_apply,
+            commands::study_sync::study_sync_send_new,
             commands::study_sync::study_sync_report,
             commands::study_sync::study_sync_set_mode,
             commands::study_sync::study_sync_unlink,

@@ -2,6 +2,7 @@
 // checks them.
 import type { PendingKindDto } from "./bindings/PendingKindDto";
 import type { SyncCountDto } from "./bindings/SyncCountDto";
+import type { SyncReportDto } from "./bindings/SyncReportDto";
 import type { SyncStepDto } from "./bindings/SyncStepDto";
 
 type Count = Pick<SyncCountDto, "step" | "count">;
@@ -103,4 +104,35 @@ export function buttonTitle(linked: { name: string | null; study: string; mode: 
   const how = linked.mode === "twoWay" ? "both ways" : "from Lichess only";
   const waiting = pending > 0 ? `. ${games(pending)} ${pending === 1 ? "waits" : "wait"} for you` : "";
   return `Sync this database with ${name} (${how}): see what changed on each side, then confirm${waiting}`;
+}
+
+/** The chapters a study holds. */
+const MAX_CHAPTERS = 64;
+
+/**
+ * Why Send to study… can't keep the database in sync with the study it
+ * sends to, or null when it can. A sync is about the whole database: linked
+ * by a send of some of its games, the next sync would send the others too.
+ * `games`: those sent; `total`: the database's; `deleted`: those of them
+ * marked as deleted, which aren't sent.
+ */
+export function keepProblem(games: number, total: number, deleted: number): string | null {
+  if (games !== total) return "Only available when sending the whole database: a sync would send its other games too.";
+  if (total - deleted > MAX_CHAPTERS) {
+    return "Only available for up to 64 games: a synced database is one study, and a study holds 64 chapters.";
+  }
+  return null;
+}
+
+/**
+ * What to say when linking to a new study (Send to study… with sync, or the
+ * Sync dialog) was stopped by the user.
+ * `report`: what it had done, or null when it was stopped before the study
+ * was made.
+ */
+export function stoppedText(report: Pick<SyncReportDto, "name" | "made" | "counts"> | null): string {
+  if (!report?.made) return "Stopped before anything was sent.";
+  const n = countOf(report.counts, "newHere");
+  if (n > 0) return `Stopped. ${games(n)} went to ${report.name} before, and ${n === 1 ? "is" : "are"} kept in sync; Sync sends the rest.`;
+  return `Stopped before any game was linked. The study ${report.name} was made on Lichess: carry on with it under One of your studies.`;
 }

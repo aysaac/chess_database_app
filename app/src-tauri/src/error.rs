@@ -113,7 +113,10 @@ impl From<chess_net::NetError> for AppError {
             | NetError::BadStudyName
             | NetError::TooManyStudies { .. }
             | NetError::StudyFull { .. }
-            | NetError::TooManyForStudy { .. } => ErrorCode::InvalidInput,
+            | NetError::TooManyForStudy { .. }
+            | NetError::TooManyToLink { .. }
+            | NetError::AlreadyLinked
+            | NetError::NothingToSend => ErrorCode::InvalidInput,
             // NET-03: the self-hosted server.
             NetError::NotAServerAddress(_) | NetError::NotAChessServer(_) | NetError::ServerCompacted => {
                 ErrorCode::InvalidInput

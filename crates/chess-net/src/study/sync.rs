@@ -740,6 +740,42 @@ pub fn plan(
     })
 }
 
+/// Links a database that isn't to a new study of its games, both ways, and
+/// sends them: [`plan`] and [`apply`] in one go, for Send to study… with
+/// "Keep this database in sync" (a new study has nothing to preview).
+/// Refused before anything is made for a database linked already, one with
+/// no games to send, and one with more than the study would hold: the user
+/// asked to send them all.
+pub fn link_to_new_study(
+    client: &Client,
+    token: Option<&Token>,
+    db: &Mutex<Database>,
+    name: &str,
+    visibility: Visibility,
+    open: &dyn Fn() -> Vec<GameId>,
+    progress: &dyn Progress,
+) -> Result<Outcome, NetError> {
+    if !db.lock().expect("db lock").links()?.is_empty() {
+        return Err(NetError::AlreadyLinked);
+    }
+    let target = Target::New { name: name.to_owned(), visibility, mode: SyncMode::TwoWay };
+    let plan = plan(client, token, db, &target, open, progress).map_err(|e| match e {
+        NetError::TooManyForStudy { games } => NetError::TooManyToLink { games },
+        e => e,
+    })?;
+    let (sent, left) = (plan.count(Step::NewHere), plan.count(Step::NoRoom));
+    if left > 0 {
+        return Err(NetError::TooManyToLink { games: sent + left });
+    }
+    if sent == 0 {
+        return Err(NetError::NothingToSend);
+    }
+    if progress.is_cancelled() {
+        return Err(NetError::Cancelled);
+    }
+    apply(client, token, db, &plan, Options::default(), open, progress)
+}
+
 // ---- Writes -------------------------------------------------------------------------
 
 /// A write's answer as an error, if it's one.
@@ -941,6 +977,10 @@ pub fn apply(
     let export = match fetch_export(client, &study, token, progress) {
         Ok(e) => e,
         // The study was made: say so, rather than fail as if nothing happened.
+        Err(NetError::Cancelled) if made => {
+            outcome.cancelled = true;
+            return Ok(outcome);
+        }
         Err(e) if made => {
             outcome.stopped = Some(e);
             return Ok(outcome);

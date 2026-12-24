@@ -189,6 +189,67 @@ fn a_database_linked_to_a_new_study_then_its_new_games() {
 }
 
 #[test]
+fn send_and_keep_in_sync_links_the_new_study_in_one_go() {
+    let server = server();
+    let (_dir, db) = new_db();
+    let send = |db: &Mutex<Database>| {
+        let (c, t) = (client(&server), token());
+        sync::link_to_new_study(&c, Some(&t), db, "Sent", Visibility::Unlisted, &no_open, &NoProgress)
+    };
+    let e = send(&db).unwrap_err();
+    assert!(matches!(e, NetError::NothingToSend), "{e}");
+    add_games(&db, &GAMES);
+    let o = send(&db).unwrap();
+    assert!(o.made && o.stopped.is_none());
+    assert_eq!(o.count(Step::NewHere), 3);
+    let study = server.study(&o.study).unwrap();
+    assert_eq!(
+        (study.name.as_str(), study.visibility.as_str(), study.chapters.len()),
+        ("Sent", "unlisted", 3)
+    );
+    // Linked both ways, nothing left to do; a second link is refused.
+    assert!(steps(&plan(&server, &db, &two_way(&o.study))).is_empty());
+    let linked = sync::linked_studies(&mut db.lock().unwrap()).unwrap();
+    assert_eq!((linked.len(), linked[0].games, linked[0].mode), (1, 3, SyncMode::TwoWay));
+    let e = send(&db).unwrap_err();
+    assert!(matches!(e, NetError::AlreadyLinked), "{e}");
+
+    // More games than a study holds: refused before a study is made.
+    let (_dir, big) = new_db();
+    add_games(&big, &["1. a3 *"; 65]);
+    let e = send(&big).unwrap_err();
+    assert!(matches!(e, NetError::TooManyToLink { games: 65 }), "{e}");
+    assert_eq!(server.studies_of("Owner").len(), 1);
+    assert!(big.lock().unwrap().links().unwrap().is_empty());
+}
+
+/// Stop pressed once `server` has the new study.
+struct StopOnceMade<'a>(&'a Lichess);
+
+impl chess_db::Progress for StopOnceMade<'_> {
+    fn report(&self, _: u64, _: u64) {}
+    fn is_cancelled(&self) -> bool {
+        !self.0.studies_of("Owner").is_empty()
+    }
+}
+
+#[test]
+fn a_send_stopped_once_the_study_is_made_says_which() {
+    let server = server();
+    let (_dir, db) = new_db();
+    add_games(&db, &GAMES);
+    let (c, t, stop) = (client(&server), token(), StopOnceMade(&server));
+    let o = sync::link_to_new_study(&c, Some(&t), &db, "Sent", Visibility::Private, &no_open, &stop).unwrap();
+    assert!(o.cancelled && o.made && o.stopped.is_none(), "{:?}", o.stopped);
+    assert_eq!((o.name.as_str(), o.count(Step::NewHere)), ("Sent", 0));
+    // Not linked; carrying on with that study sends them all.
+    assert!(db.lock().unwrap().links().unwrap().is_empty());
+    let o = apply(&server, &db, &plan(&server, &db, &two_way(&o.study)));
+    assert_eq!(o.count(Step::NewHere), 3);
+    assert_eq!(server.studies_of("Owner").len(), 1);
+}
+
+#[test]
 fn an_edit_here_goes_to_lichess_and_one_there_comes_here() {
     let server = server();
     let (_dir, db) = new_db();
