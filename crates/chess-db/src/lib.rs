@@ -3,6 +3,7 @@
 //! databases and sorted game lists.
 
 pub mod blob;
+mod book;
 /// The little-endian, varint and string encoding of the stored files, for
 /// other crates' blobs kept in a database (NET-13's local-only layer).
 pub mod bytes;
@@ -27,6 +28,7 @@ mod uid;
 
 use std::path::PathBuf;
 
+pub use book::{BookOptions, BookSummary, BookWeights, build_book};
 pub use cb::import::{import_cb, import_cb_resumable};
 pub use copy::{CopySummary, copy_games};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};

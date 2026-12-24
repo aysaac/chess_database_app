@@ -7,6 +7,7 @@ pub mod game;
 pub mod notation;
 pub mod openings;
 pub mod pgn;
+pub mod polyglot;
 pub mod position;
 
 pub use shakmaty;
