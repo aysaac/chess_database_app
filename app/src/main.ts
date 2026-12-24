@@ -86,6 +86,9 @@ async function exposeStores() {
       LogicalSize,
     },
   });
+  // The opening book (IO-06).
+  const { book } = await import("./lib/stores/book.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { book });
   // The search across databases (SRCH-13).
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { cross });
 }

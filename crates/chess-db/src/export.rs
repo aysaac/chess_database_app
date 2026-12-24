@@ -12,7 +12,7 @@ use crate::{Database, DbError, GameId, Progress};
 
 const CHUNK: usize = 500;
 
-fn temp_path(path: &Path) -> PathBuf {
+pub(crate) fn temp_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".part");
     PathBuf::from(name)
