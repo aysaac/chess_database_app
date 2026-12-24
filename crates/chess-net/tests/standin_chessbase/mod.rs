@@ -1,6 +1,6 @@
 //! A stand-in for ChessBase's cloud (NET-15): its login and its WebSocket,
 //! as much as the app uses, over plain HTTP. It holds games as text (a name
-//! and moves) and refuses any message that isn't one of the reading ones.
+//! and moves), or as the bytes that were sent to it.
 //! `examples/chessbase_standin.rs` serves it to smoke runs.
 #![allow(dead_code, clippy::result_large_err)]
 
@@ -23,10 +23,19 @@ pub struct Entry {
     pub moves: String,
     pub stamp: u64,
     pub deleted: bool,
+    /// A game sent here: what a load answers, instead of the above.
+    pub raw: Option<Vec<u8>>,
 }
 
 pub fn game(white: &str, moves: &str, stamp: u64) -> Entry {
-    Entry { white: white.into(), black: "Black, B".into(), moves: moves.into(), stamp, deleted: false }
+    Entry {
+        white: white.into(),
+        black: "Black, B".into(),
+        moves: moves.into(),
+        stamp,
+        deleted: false,
+        raw: None,
+    }
 }
 
 #[derive(Default)]
@@ -36,7 +45,7 @@ pub struct State {
     pub expired: bool,
     /// Games loaded: (database, number).
     pub loads: Vec<(u64, u32)>,
-    /// Messages that would change something (there must be none).
+    /// Messages that change something, or that it doesn't know.
     pub writes: Vec<i16>,
     /// The connection breaks after this many loads.
     pub break_after: Option<usize>,
@@ -49,6 +58,16 @@ pub struct State {
     pub bad_entries: Vec<(u64, u32)>,
     /// The list of databases comes a byte at a time, this far apart.
     pub trickle_ms: u64,
+    /// Databases that may only be read.
+    pub read_only: Vec<u64>,
+    /// It takes games without keeping them.
+    pub loses_games: bool,
+    /// It writes other plies in the headers it's sent.
+    pub rewrites: bool,
+    /// What a new database is answered (0: made).
+    pub create_result: i32,
+    /// Once this many games were saved, it takes one more and breaks.
+    pub break_after_saves: Option<usize>,
 }
 
 pub struct Standin {
@@ -203,7 +222,10 @@ fn serve(s: TcpStream, state: &Mutex<State>) -> Result<(), Box<dyn std::error::E
                     e.extend((games.len() as u32).to_le_bytes());
                     e.extend([0; 8]);
                     e.extend(id.to_le_bytes());
-                    e.extend([0; 16]);
+                    e.extend([0; 12]);
+                    let rights: i32 = if s.read_only.contains(id) { 0x6_0000 } else { 0x20_0000 };
+                    e.extend(rights.to_le_bytes());
+                    e.extend([0; 4]);
                     sized(&mut out, &e);
                 }
                 out.extend([0; 20]);
@@ -275,6 +297,51 @@ fn serve(s: TcpStream, state: &Mutex<State>) -> Result<(), Box<dyn std::error::E
                 }
                 answer(&mut ws, 7400, 1605, &out)?;
             }
+            (7400, 1616) => {
+                let mut s = state.lock().unwrap();
+                s.writes.push(sub);
+                let n = u32_at(d, 0) as usize;
+                assert_eq!(d.len(), 4 + n + 4 + 16);
+                let name = String::from_utf8(d[4..4 + n].to_vec())?;
+                let id = 900 + s.databases.len() as u64;
+                let mut out = s.create_result.to_le_bytes().to_vec();
+                if s.create_result == 0 {
+                    s.databases.push((id, name.clone(), Vec::new()));
+                }
+                drop(s);
+                out.extend(id.to_le_bytes());
+                string(&mut out, &name);
+                answer(&mut ws, 7400, 1617, &out)?;
+            }
+            (7400, 1606) => {
+                let mut s = state.lock().unwrap();
+                s.writes.push(sub);
+                let (id, number) = (u64_at(d, 0), u32_at(d, 8) as usize);
+                assert_eq!(u64_at(d, 28), 0);
+                assert!(!s.read_only.contains(&id));
+                let mut raw = d[36..].to_vec();
+                let (loses, rewrites) = (s.loses_games, s.rewrites);
+                let saves = s.writes.iter().filter(|w| **w == 1606).count();
+                let breaks = s.break_after_saves.is_some_and(|n| saves > n);
+                let games = &mut s.databases.iter_mut().find(|d| d.0 == id).unwrap().2;
+                assert!(number <= games.len(), "a game over none");
+                if rewrites {
+                    let end = 4 + u32_at(&raw, 0) as usize;
+                    raw[end - 16..end - 14].fill(9);
+                }
+                let at = if number == 0 { games.len() + 1 } else { number };
+                raw[6..10].copy_from_slice(&(at as u32).to_le_bytes());
+                let stamp = 5000 + saves as u64;
+                let entry = Entry { raw: Some(raw), ..self::game("", "", stamp) };
+                match number {
+                    _ if loses => {}
+                    0 => games.push(entry),
+                    n => games[n - 1] = entry,
+                }
+                if breaks {
+                    return Ok(());
+                }
+            }
             _ => state.lock().unwrap().writes.push(sub),
         }
     }
@@ -287,6 +354,9 @@ fn short(out: &mut Vec<u8>, s: &str) {
 }
 
 pub fn header(g: &Entry, number: u32) -> Vec<u8> {
+    if let Some(raw) = &g.raw {
+        return raw[4..4 + u32_at(raw, 0) as usize].to_vec();
+    }
     let mut h = 1u16.to_le_bytes().to_vec();
     h.extend(number.to_le_bytes());
     for name in [&g.white, &g.black] {
@@ -311,6 +381,9 @@ pub fn header(g: &Entry, number: u32) -> Vec<u8> {
 
 /// What a load answers after the database's id and the number.
 pub fn body(g: &Entry, number: u32) -> Vec<u8> {
+    if let Some(raw) = &g.raw {
+        return raw.clone();
+    }
     let mut out = Vec::new();
     sized(&mut out, &header(g, number));
     out.extend([0; 4]);

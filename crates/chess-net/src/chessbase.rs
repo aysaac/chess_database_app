@@ -1,16 +1,20 @@
-//! ChessBase's cloud databases (NET-15), read only: logging in, listing the
-//! account's databases and their games, loading games ([`game`]), and local
-//! copies kept up to date ([`sync`]). The protocol is ChessBase's own and
-//! undocumented; `docs/chessbase-cloud.md` has what is known of it.
+//! ChessBase's cloud databases (NET-15): logging in, listing the account's
+//! databases and their games, loading games ([`game`]), local copies kept
+//! up to date ([`sync`]), and sending games ([`write`], [`send`]). The
+//! protocol is ChessBase's own and undocumented; `docs/chessbase-cloud.md`
+//! has what is known of it.
 //!
-//! **Nothing here changes anything in ChessBase:** [`Request`] lists every
-//! message that can be sent, and none saves, deletes or creates.
+//! **[`Request`] lists every message that can be sent.** Two change
+//! something in ChessBase: a new database, and a game saved. Only [`send`]
+//! saves games. None deletes anything.
 //!
 //! The name and password are sent once, over HTTPS, for a token; the
 //! WebSocket takes the token from then on.
 
 pub mod game;
+pub mod send;
 pub mod sync;
+pub mod write;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -55,8 +59,11 @@ const REFUSALS: [i16; 7] = [7005, 7009, 7010, 7011, 7012, 7014, 7350];
 const DATABASES: i16 = 1601;
 const HEADERS: i16 = 1603;
 const GAME: i16 = 1605;
+const CREATED: i16 = 1617;
+/// Rights in the list of databases: may save, owns it.
+const MAY_WRITE: i32 = 0x8_0000 | 0x20_0000;
 
-/// Every message this client can send: all of them only read.
+/// Every message this client can send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Request {
     Logon,
@@ -67,6 +74,10 @@ enum Request {
     LoadGame,
     /// That a bunch of headers arrived.
     GotHeaders,
+    /// Makes a new database.
+    CreateDatabase,
+    /// Saves a game, new or over the one with its number.
+    SaveGame,
 }
 
 impl Request {
@@ -79,6 +90,8 @@ impl Request {
             Request::Headers => (CLOUD, 1602),
             Request::LoadGame => (CLOUD, 1604),
             Request::GotHeaders => (CLOUD, 1615),
+            Request::CreateDatabase => (CLOUD, 1616),
+            Request::SaveGame => (CLOUD, 1606),
         }
     }
 }
@@ -113,6 +126,8 @@ pub struct CloudDb {
     pub name: String,
     pub owner: String,
     pub games: u32,
+    /// Whether the account may save games in it.
+    pub may_write: bool,
 }
 
 /// A game in a cloud database's list.
@@ -336,10 +351,26 @@ impl ChessBase {
                 }
             })?;
         let user = login.user.clone();
-        let mut session = Session { socket, me: 0, sent: 0, user, stop, until, patience: self.patience };
+        let mut session = Session {
+            socket,
+            me: 0,
+            sent: 0,
+            user,
+            guid: random_id()?,
+            stop,
+            until,
+            patience: self.patience,
+        };
         session.log_on(login)?;
         Ok(session)
     }
+}
+
+/// What tells this client from the account's others.
+fn random_id() -> Result<[u8; 16], NetError> {
+    let mut id = [0u8; 16];
+    getrandom::fill(&mut id).map_err(|e| NetError::Db(std::io::Error::other(e.to_string()).into()))?;
+    Ok(id)
 }
 
 /// The token comes percent-encoded; a `+` in it is a `+`.
@@ -484,6 +515,9 @@ impl Out {
         self.0.extend(bytes);
         self
     }
+    fn sized(self, bytes: &[u8]) -> Out {
+        self.u32(bytes.len() as u32).raw(bytes)
+    }
     fn string(self, s: &str) -> Out {
         self.u32(s.len() as u32).raw(s.as_bytes())
     }
@@ -504,6 +538,7 @@ pub struct Session<'a> {
     /// Messages sent since the logon.
     sent: i32,
     user: String,
+    guid: [u8; 16],
     stop: &'a dyn Fn() -> bool,
     /// When the connection's reads give up.
     until: Rc<Cell<Instant>>,
@@ -512,8 +547,6 @@ pub struct Session<'a> {
 
 impl Session<'_> {
     fn log_on(&mut self, login: &CloudLogin) -> Result<(), NetError> {
-        let mut guid = [0u8; 16];
-        getrandom::fill(&mut guid).map_err(|e| NetError::Db(std::io::Error::other(e.to_string()).into()))?;
         // The web app's version numbers, which the server expects.
         let mut out = Out::default().i32(1);
         for n in [1108, 7, 0, 0, 93, 0] {
@@ -525,7 +558,7 @@ impl Session<'_> {
             .i16(0)
             .string(&login.user)
             .string("") // no password: the token stands for it
-            .raw(&guid)
+            .raw(&self.guid)
             .string("en")
             .string(std::env::consts::OS)
             .i32(1252)
@@ -650,9 +683,51 @@ impl Session<'_> {
             let games = d.i32()?.max(0) as u32;
             d.u32()?;
             d.i32()?;
-            list.push(CloudDb { id: d.u64()?, name, owner, games });
+            let id = d.u64()?;
+            d.u64()?;
+            d.u32()?;
+            let may_write = d.i32()? & MAY_WRITE != 0;
+            list.push(CloudDb { id, name, owner, games, may_write });
         }
         Ok(list)
+    }
+
+    /// Makes a new, empty database in the account.
+    pub fn create_database(&mut self, name: &str) -> Result<CloudDb, NetError> {
+        let refused = |why: &str| NetError::ChessBaseRefused(why.to_owned());
+        let name = name.trim();
+        if name.is_empty() || name.len() > 100 {
+            return Err(refused("the name must have 1 to 100 letters"));
+        }
+        let had = self.databases()?;
+        if had.iter().any(|d| d.name.eq_ignore_ascii_case(name)) {
+            return Err(refused("there is a cloud database with that name already"));
+        }
+        let guid = self.guid;
+        self.send(Request::CreateDatabase, &Out::default().string(name).i32(1252).raw(&guid).0)?;
+        let answer = self.receive(|a| (a.kind, a.sub) == (CLOUD, CREATED))?;
+        match Bytes::new(&answer.data).i32()? {
+            0 => {}
+            -1 => return Err(refused("there is a cloud database with that name already")),
+            -2 => return Err(refused("the account has no space left")),
+            -3 => return Err(refused("the account has as many databases as it may")),
+            n => return Err(refused(&format!("it says {n}"))),
+        }
+        // The list says which one it is, and that it's there.
+        let new = |d: &CloudDb| d.name == name && !had.iter().any(|h| h.id == d.id);
+        self.databases()?.into_iter().find(new).ok_or_else(|| changed("the new database isn't in the list"))
+    }
+
+    /// Saves a game ([`write::body`]) in database `id`: over game `number`,
+    /// or as a new one. The server says nothing back; a list read after it
+    /// shows whether it's there.
+    fn save(&mut self, id: u64, number: Option<u32>, body: &[u8]) -> Result<(), NetError> {
+        let number = number.unwrap_or(0);
+        let mut body = body.to_vec();
+        // Its header has the number too.
+        body[6..10].copy_from_slice(&number.to_le_bytes());
+        let out = Out::default().u64(id).u32(number).raw(&self.guid).u64(0).raw(&body);
+        self.send(Request::SaveGame, &out.0)
     }
 
     /// The list entries of games 1 to `games` of database `id`, by number;
