@@ -244,6 +244,10 @@ pub struct Options {
     /// Remove on Lichess the chapters of linked games marked as deleted here
     /// (two-way). Off, they stay there.
     pub delete_chapters: bool,
+    /// Only bring Lichess's changes here (Update): nothing goes to Lichess,
+    /// and a game changed on both sides is left for Sync. Needs no write
+    /// access, whatever the links' mode.
+    pub pull_only: bool,
 }
 
 /// What a sync would do: the preview.
@@ -776,6 +780,32 @@ pub fn link_to_new_study(
     apply(client, token, db, &plan, Options::default(), open, progress)
 }
 
+/// What Update does for a linked database: brings in what changed on Lichess
+/// (changed and new chapters, removed ones) and sends nothing. Games changed
+/// here, new games and games changed on both sides stay for Sync; the second
+/// number is how many of those wait.
+pub fn update_from_study(
+    client: &Client,
+    token: Option<&Token>,
+    db: &Mutex<Database>,
+    open: &dyn Fn() -> Vec<GameId>,
+    progress: &dyn Progress,
+) -> Result<(Outcome, usize), NetError> {
+    let linked = linked_studies(&mut db.lock().expect("db lock"))?;
+    let Some(study) = linked.into_iter().next() else { return Err(NetError::NotLinked) };
+    let target = Target::Study { study: study.study, mode: study.mode };
+    let plan = plan(client, token, db, &target, open, progress)?;
+    let waiting = [Step::Push, Step::NewHere, Step::KeptHere, Step::Merge, Step::Conflict]
+        .into_iter()
+        .map(|s| plan.count(s))
+        .sum();
+    if progress.is_cancelled() {
+        return Err(NetError::Cancelled);
+    }
+    let options = Options { pull_only: true, ..Options::default() };
+    Ok((apply(client, token, db, &plan, options, open, progress)?, waiting))
+}
+
 // ---- Writes -------------------------------------------------------------------------
 
 /// A write's answer as an error, if it's one.
@@ -960,7 +990,7 @@ pub fn apply(
     progress: &dyn Progress,
 ) -> Result<Outcome, NetError> {
     let target = &plan.target;
-    let two_way = target.mode() == SyncMode::TwoWay;
+    let two_way = target.mode() == SyncMode::TwoWay && !options.pull_only;
     if two_way {
         check_can_write(client, token)?;
     }

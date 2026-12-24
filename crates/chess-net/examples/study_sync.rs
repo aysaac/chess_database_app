@@ -95,7 +95,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 plan.room
             );
             if *cmd == "apply" {
-                let options = Options { delete_chapters: flag("--delete-chapters") };
+                let options = Options { delete_chapters: flag("--delete-chapters"), ..Options::default() };
                 let o = sync::apply(&client, token.as_ref(), &db, &plan, options, &no_open, &NoProgress)?;
                 println!("Applied to {} ({}){}:", o.name, o.study, if o.made { ", made now" } else { "" });
                 let mut done: Vec<_> = o.done.iter().collect();

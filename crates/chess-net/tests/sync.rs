@@ -487,7 +487,7 @@ fn chapters_removed_on_each_side() {
         Some(&token()),
         &db,
         &plan(&server, &db, &two_way(&study)),
-        Options { delete_chapters: true },
+        Options { delete_chapters: true, ..Options::default() },
         &no_open,
         &NoProgress,
     )
@@ -696,4 +696,44 @@ fn a_pending_merge_is_kept_with_the_link() {
     let prepared = PreparedGame::new(&game(&db, 0));
     other.lock().unwrap().append_prepared(&[prepared]).unwrap();
     assert!(other.lock().unwrap().links().unwrap().is_empty());
+}
+
+#[test]
+fn update_brings_in_what_changed_on_lichess_and_sends_nothing() {
+    let server = server();
+    let (_dir, db) = new_db();
+    let study = linked(&server, &db);
+    let ch = chapter_of(&db, 0);
+    let update = |db: &Mutex<Database>| {
+        sync::update_from_study(&client(&server), Some(&token()), db, &no_open, &NoProgress).unwrap()
+    };
+
+    // Nothing changed: it says so, and does nothing.
+    let before = posts(&server).len();
+    let (o, waiting) = update(&db);
+    assert!(o.done.is_empty() && waiting == 0, "{:?}", o.done);
+    assert_eq!(posts(&server).len(), before);
+
+    // A change there comes in, and a game changed here, a new game here
+    // stay: they wait for Sync, and nothing goes to Lichess.
+    server.edit_chapter(&study, &ch, |pgn| pgn.replace("2. Nf3", "2. Nf3 { Develops }"));
+    let mut g = game(&db, 1);
+    let first = g.root().children[0];
+    g.node_mut(first).comment_after = "Only here".into();
+    db.lock().unwrap().replace(1, &g).unwrap();
+    add_games(&db, &[GAMES[0]]);
+    let (o, waiting) = update(&db);
+    assert_eq!(o.count(Step::Pull), 1);
+    assert_eq!(waiting, 2, "the game changed here and the new one");
+    assert!(write_game(&game(&db, 0)).contains("Develops"));
+    assert_eq!(posts(&server).len(), before, "an update sends nothing");
+    // Sync still finds what waits.
+    let left = steps(&plan(&server, &db, &two_way(&study)));
+    assert!(left.contains(&Step::Push) && left.contains(&Step::NewHere), "{left:?}");
+
+    // A database that isn't linked says so.
+    let (_d2, other) = new_db();
+    add_games(&other, &[GAMES[0]]);
+    let r = sync::update_from_study(&client(&server), Some(&token()), &other, &no_open, &NoProgress);
+    assert!(matches!(r, Err(chess_net::NetError::NotLinked)));
 }

@@ -313,10 +313,12 @@
       icon="refresh-cw"
       label="Update"
       title={db.syncInfo?.sources.length
-        ? `Bring the new games in from this database's sources. ${lastUpdate(db.syncInfo, Date.now())}`
-        : "This database has no sources to update from: set them with Keep up to date…"}
+        ? `Bring the new games in from this database's sources${studySync.linked ? " and what changed in its study" : ""}. ${lastUpdate(db.syncInfo, Date.now())}`
+        : studySync.linked
+          ? "Bring in what changed in the Lichess study this database is linked to. Nothing is sent: Sync does that"
+          : "This database has no sources to update from: set them with Keep up to date… or link it to a study"}
       {compact}
-      disabled={!db.info || !db.syncInfo?.sources.length}
+      disabled={!db.info || (!db.syncInfo?.sources.length && !studySync.linked)}
       onclick={() => db.update()}
     />
   </div>

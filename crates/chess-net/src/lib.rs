@@ -192,6 +192,8 @@ pub enum NetError {
     TooManyToLink { games: usize },
     #[error("this database is linked to a study already. Use Sync to keep them in step")]
     AlreadyLinked,
+    #[error("this database isn't linked to a study. Use Link to a study… to link it")]
+    NotLinked,
     #[error("there are no games to send")]
     NothingToSend,
     /// NET-03: the self-hosted server.

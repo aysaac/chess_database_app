@@ -333,7 +333,7 @@ pub async fn study_sync_apply(
         let login = login_of(&state)?;
         let token: Option<&Token> = login.as_ref().map(|l| &l.token);
         let open = || state.open_games(&db);
-        let options = Options { delete_chapters };
+        let options = Options { delete_chapters, ..Options::default() };
         let o = sync::apply(state.lichess.client(), token, &db, &plan, options, &open, ctx);
         ended(&state, handle, login.as_ref(), o)
     }))
@@ -391,6 +391,41 @@ pub async fn study_sync_send_new(
         let o = sync::link_to_new_study(client, token, &db, &name, visibility.into(), &open, ctx);
         ended(&state, handle, login.as_ref(), o)
     }))
+}
+
+/// Update for a linked database: brings in what changed on Lichess, as one
+/// job, and sends nothing. Games changed here wait for Sync, and the notice
+/// says how many.
+#[tauri::command]
+pub async fn study_sync_update(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
+    let db = state.db(handle)?;
+    let label = "Bringing in what changed on Lichess".to_owned();
+    let slot = claim_download(&app, &label)?;
+    state.lichess.sync_plans.lock().expect("lichess lock").remove(&handle);
+    state.lichess.sync_reports.lock().expect("lichess lock").remove(&handle);
+    Ok(state.jobs.spawn("study-sync", label, move |ctx| {
+        let _slot = slot;
+        let state = app.state::<AppState>();
+        let login = login_of(&state)?;
+        let token = login.as_ref().map(|l| &l.token);
+        let open = || state.open_games(&db);
+        let r = sync::update_from_study(state.lichess.client(), token, &db, &open, ctx);
+        let (o, waiting) = match r {
+            Ok((o, w)) => (Ok(o), w),
+            Err(e) => (Err(e), 0),
+        };
+        let msg = ended(&state, handle, login.as_ref(), o)?;
+        Ok(update_notice(&msg, waiting))
+    }))
+}
+
+/// The notice of an Update: what came in, and what is left for Sync.
+fn update_notice(msg: &str, waiting: usize) -> String {
+    let msg = msg.replace("and this database were in step already", "has nothing new for this database");
+    match waiting {
+        0 => msg,
+        n => format!("{msg}. {} here with changes to send: use Sync", games(n)),
+    }
 }
 
 /// What the database's last sync did, once its job ended.

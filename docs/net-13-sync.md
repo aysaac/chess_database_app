@@ -378,3 +378,12 @@ were removed and the study is left to delete on the site.
     /api/study/{id}` is a 404): a study made by Link to a study… stays on
     the account until deleted on the site.
 11. **Cloud and server databases** (NET-03) can't be linked to a study yet.
+
+## Update on a linked database
+
+The ribbon's **Update** is enabled for a database linked to a study (and for one with sources, as
+before). On a linked database it brings in what changed on Lichess: changed chapters, new
+chapters, chapters removed there. It sends nothing and needs no write access (`Options.pull_only`,
+`sync::update_from_study`). Games changed here, new games here and games changed on both sides
+are left for **Sync**; the notice says how many wait. With nothing new it says so, so pressing
+Update is always a safe way to check.

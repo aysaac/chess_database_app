@@ -300,6 +300,8 @@ export const api = {
   /** Sends the database's games to a new study and links them both ways, as one job; `studySyncReport` says what it did. */
   studySyncSendNew: (handle: number, name: string, visibility: StudyVisibilityDto) =>
     invoke<number>("study_sync_send_new", { handle, name, visibility }),
+  /** Update for a linked database: brings in what changed on Lichess, as one job; sends nothing. */
+  studySyncUpdate: (handle: number) => invoke<number>("study_sync_update", { handle }),
   /** What the last sync of the database did. */
   studySyncReport: (handle: number) => invoke<SyncReportDto | null>("study_sync_report", { handle }),
   /** How the database follows a study from now on. */
