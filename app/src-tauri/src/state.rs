@@ -272,6 +272,9 @@ pub struct AppState {
     /// window spawned it for this path), by the new window's label; taken
     /// (removed) once that window reads it.
     pub editor_targets: Mutex<HashMap<String, Option<PathBuf>>>,
+    /// Files dropped on another window (IO-09) that a new editor window
+    /// imports into its database once it's open; by label, taken once.
+    pub editor_imports: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl AppState {
