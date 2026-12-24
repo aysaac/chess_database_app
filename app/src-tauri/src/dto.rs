@@ -266,6 +266,38 @@ pub struct ListSelectionDto {
     pub ranges: Vec<(u32, u32)>,
 }
 
+/// The games a batch analysis (ANL-03) goes through.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum BatchGamesDto {
+    /// The selected rows of the list.
+    Selection { selection: ListSelectionDto },
+    /// Those the list's filter shows.
+    Filter,
+    /// The whole database.
+    All,
+}
+
+/// How a batch analysis (ANL-03) goes about it.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BatchOptionsDto {
+    /// The engine's id; the default engine if `None`.
+    pub engine: Option<String>,
+    /// Time per position; one of this and `depth` is set.
+    #[ts(type = "number | null")]
+    pub movetime_ms: Option<u64>,
+    pub depth: Option<u32>,
+    pub threads: u32,
+    /// Leave out games with an evaluation on every move.
+    pub skip_evaluated: bool,
+    /// Mark inaccuracies, mistakes and blunders too, with the better line,
+    /// as the blunder check does (ANL-01).
+    pub mark_mistakes: bool,
+}
+
 /// Copy games to another database, or move them (the originals are marked
 /// as deleted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]

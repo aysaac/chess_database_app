@@ -6,6 +6,7 @@
   import type { CopyModeDto } from "../bindings/CopyModeDto";
   import { formatCount, resultLabel } from "../format";
   import { contains, count, normalize, span, toggle, type Ranges } from "../selection";
+  import { batch } from "../stores/batch.svelte";
   import { db } from "../stores/db.svelte";
   import { drag, type GamesDrag } from "../stores/drag.svelte";
   import { game } from "../stores/game.svelte";
@@ -633,7 +634,7 @@
     role="menu"
     tabindex="-1"
     style:left="{menu.x}px"
-    style:top="{Math.min(menu.y, window.innerHeight - 180)}px"
+    style:top="{Math.min(menu.y, window.innerHeight - 210)}px"
     onmousedown={(e) => e.stopPropagation()}
     onkeydown={(e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -655,6 +656,9 @@
     </button>
     <button role="menuitem" onclick={() => { menu = null; lichess.exportDialog = { ranges: $state.snapshot(picked) }; }}>
       Send {pickedCount > 1 ? what : "game"} to a Lichess study…
+    </button>
+    <button role="menuitem" onclick={() => { menu = null; batch.dialog = { ranges: $state.snapshot(picked) }; }}>
+      Analyse {pickedCount > 1 ? what : "game"}…
     </button>
     <hr />
     <button role="menuitem" onclick={() => { menu = null; db.setDeletedRows($state.snapshot(picked), !row.deleted); }}>

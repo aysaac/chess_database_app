@@ -214,6 +214,7 @@ pub fn run() {
             commands::engine::set_analysis_threat,
             commands::engine::add_engine_line,
             commands::engine::blunder_check,
+            commands::batch::analyse_games,
             commands::settings::recent_databases,
             commands::settings::forget_recent_database,
             commands::settings::ui_prefs,

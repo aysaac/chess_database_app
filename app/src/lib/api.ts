@@ -18,6 +18,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AnalysisDto } from "./bindings/AnalysisDto";
 import type { AnalysisStatusDto } from "./bindings/AnalysisStatusDto";
+import type { BatchGamesDto } from "./bindings/BatchGamesDto";
+import type { BatchOptionsDto } from "./bindings/BatchOptionsDto";
 import type { AppError } from "./bindings/AppError";
 import type { BoardImageDto } from "./bindings/BoardImageDto";
 import type { CommentSlotDto } from "./bindings/CommentSlotDto";
@@ -241,6 +243,9 @@ export const api = {
     invoke<GameViewDto>("add_engine_line", { session, moves, comment, goto }),
   blunderCheck: (session: number, engine: string | null, movetimeMs: number) =>
     invoke<number>("blunder_check", { session, engine, movetimeMs }),
+  /** Analyses many games as a job (ANL-03); the evaluations are stored in them. Stops the running analysis. */
+  analyseGames: (handle: number, games: BatchGamesDto, options: BatchOptionsDto) =>
+    invoke<number>("analyse_games", { handle, games, options }),
 
   recentDatabases: () => invoke<RecentDbDto[]>("recent_databases"),
   forgetRecentDatabase: (path: string) => invoke<void>("forget_recent_database", { path }),
