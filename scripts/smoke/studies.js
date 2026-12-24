@@ -158,6 +158,11 @@
     expect(text(exportDialog()).includes("All 6 games of Fixture study"), "the list's games: " + text(exportDialog()));
     const visibility = [...exportDialog().querySelectorAll('input[name="study-visibility"]')];
     expect(visibility[0].checked && text(visibility[0].parentElement).startsWith("Private"), "private by default");
+    // Once, not kept in sync (NET-13's send-sync.js does that).
+    const keep = exportDialog().querySelector('input[name="study-keep"]');
+    expect(keep.checked && !keep.disabled, "keeping it in sync offered, on by default");
+    keep.click();
+    await wait(100);
     type(exportDialog().querySelector(".details input"), "Smoke export");
     await shot("05-export-dialog");
     button(exportDialog, "Send 6 games").click();

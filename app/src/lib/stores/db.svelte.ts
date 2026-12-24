@@ -21,6 +21,7 @@ import { count, type Ranges } from "../selection";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
 import { notices } from "./notify.svelte";
+import { studySync } from "./studySync.svelte";
 
 export const PGN_FILTER = [{ name: "PGN games", extensions: ["pgn"] }];
 /** What Import opens: a PGN file, or a ChessBase database by its `.cbh` file (IO-03). */
@@ -338,9 +339,17 @@ class DbStore {
 
   /** Brings the new games from the database's sources in, as a job. */
   async update(): Promise<JobDto | null> {
-    const done = await this.#addGames((handle) => api.syncDatabase(handle));
-    // The job noted how it went when it ended.
-    await this.loadSync();
+    let done: JobDto | null = null;
+    if (this.syncInfo?.sources.length) {
+      done = await this.#addGames((handle) => api.syncDatabase(handle));
+      // The job noted how it went when it ended.
+      await this.loadSync();
+    }
+    // A database linked to a study (NET-13) brings in what changed there too.
+    if (studySync.linked) {
+      done = (await this.#addGames((handle) => api.studySyncUpdate(handle))) ?? done;
+      await studySync.reload();
+    }
     return done;
   }
 

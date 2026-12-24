@@ -5,6 +5,8 @@
 //! site, expired) is forgotten when it says so, also partway through an
 //! export or a download of the user's own games (NET-01).
 
+use std::collections::HashSet;
+
 use chess_db::GameId;
 use chess_jobs::JobError;
 use chess_net::study::{self, ExportSummary, ExportTarget, StudyImport};
@@ -30,7 +32,11 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> AppResult<T> + Send 
 }
 
 /// `result`, forgetting the login when Lichess says it no longer takes it.
-fn checked<T>(state: &AppState, login: Option<&Login>, result: Result<T, NetError>) -> Result<T, NetError> {
+pub(crate) fn checked<T>(
+    state: &AppState,
+    login: Option<&Login>,
+    result: Result<T, NetError>,
+) -> Result<T, NetError> {
     if let (Some(login), Err(NetError::TokenRejected)) = (login, &result) {
         lichess::forget_rejected(state, &login.token);
     }
@@ -491,6 +497,16 @@ pub async fn send_to_study(
         ));
     }
     let db = state.db(handle)?;
+    if let ExportTarget::Existing(study) = &target {
+        // NET-13: a second copy of a linked game would come back as a new
+        // game at the next sync.
+        let links = db.lock().expect("db lock").links()?;
+        let sent: HashSet<GameId> = ids.iter().copied().collect();
+        let there = links.iter().filter(|l| l.study == *study && sent.contains(&l.game)).count();
+        if there > 0 {
+            return Err(AppError::invalid(already_there(there, ids.len())));
+        }
+    }
     let label = format!("Sending {} to Lichess", games(ids.len()));
     let slot = claim_download(&app, &label)?;
     *state.lichess.export_report.lock().expect("lichess lock") = None;
@@ -531,6 +547,19 @@ pub async fn send_to_study(
         let msg = describe_export(&s, visibility);
         if s.stopped.is_some() { Err(JobError::failed(msg)) } else { Ok(msg) }
     }))
+}
+
+/// Why games linked to a study aren't sent to it again.
+fn already_there(there: usize, of: usize) -> String {
+    let which = match (there, of) {
+        (1, 1) => "this game is".to_owned(),
+        (n, of) if n == of => "these games are".to_owned(),
+        (1, _) => "1 of these games is".to_owned(),
+        (n, _) => format!("{} of these games are", thousands(n as u64)),
+    };
+    format!(
+        "{which} in that study already, kept in step by Sync. Sending would add a second copy: use Sync instead"
+    )
 }
 
 /// What the last export to studies did, once its job ended.
@@ -586,6 +615,14 @@ mod tests {
 
     fn summary(studies: Vec<SentStudy>, games: usize) -> ExportSummary {
         ExportSummary { studies, games, too_long: 0, stopped: None, cancelled: false }
+    }
+
+    #[test]
+    fn says_which_games_the_study_has() {
+        assert!(already_there(1, 1).starts_with("this game is in that study already"));
+        assert!(already_there(3, 3).starts_with("these games are in"));
+        assert!(already_there(1, 3).starts_with("1 of these games is in"));
+        assert!(already_there(2, 3).starts_with("2 of these games are in"));
     }
 
     #[test]

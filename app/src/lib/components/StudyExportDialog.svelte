@@ -7,19 +7,28 @@
   // export stops and says which games went where. The games in the
   // database don't change. The export is a job: closing the dialog leaves
   // it running.
+  //
+  // "Keep this database in sync with the study" (NET-13, on by default when
+  // the whole database goes) links it too: a new study is made, filled and
+  // linked as one job by the sync itself; one of the user's is handed to the
+  // Sync dialog, whose preview shows what comes from it before anything is
+  // sent. A database linked already isn't linked again: Sync is offered.
   import { onMount, untrack } from "svelte";
   import { api, errorMessage } from "../api";
   import type { StudyExportReportDto } from "../bindings/StudyExportReportDto";
   import type { StudyInfoDto } from "../bindings/StudyInfoDto";
+  import type { SyncReportDto } from "../bindings/SyncReportDto";
   import type { StudyVisibilityDto } from "../bindings/StudyVisibilityDto";
   import { formatCount } from "../format";
   import { sentence } from "../online";
   import type { Ranges } from "../selection";
   import { count } from "../selection";
   import { AutoListing, MAX_STUDY_NAME, studyNameProblem } from "../studies";
+  import { keepProblem, stoppedText } from "../studySync";
   import { db } from "../stores/db.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { lichess } from "../stores/lichess.svelte";
+  import { studySync } from "../stores/studySync.svelte";
   import LichessAccount from "./LichessAccount.svelte";
   import Modal from "./Modal.svelte";
 
@@ -36,6 +45,9 @@
     : db.info?.filter
       ? `The ${formatCount(listed)} ${listed === 1 ? "game" : "games"} of the list's filter`
       : `All ${formatCount(listed)} ${listed === 1 ? "game" : "games"} of ${db.info?.name ?? "the database"}`;
+
+  /** Why this send can't keep the database in sync; null: it can. */
+  const cantKeep = keepProblem(games, db.info?.games ?? 0, db.info?.deleted ?? 0);
 
   const VISIBILITIES: { value: StudyVisibilityDto; label: string; hint: string }[] = [
     { value: "private", label: "Private", hint: "only you, and members you invite" },
@@ -58,11 +70,23 @@
   let outcome = $state<{ ok: boolean; message: string } | null>(null);
   let error = $state("");
 
+  let keep = $state(cantKeep === null);
+  /** What a send with sync did. */
+  let synced = $state<SyncReportDto | null>(null);
+  /** This dialog linked the database: there's nothing more to send. */
+  let justLinked = $state(false);
+
+  const linked = $derived(studySync.linked);
+  const syncing = $derived(keep && cantKeep === null && (!linked || justLinked));
+  /** The games that go: a sync leaves out those marked as deleted. */
+  const going = $derived(syncing ? games - (db.info?.deleted ?? 0) : games);
+
   onMount(() => {
     void lichess.load();
+    void studySync.load(db.info?.handle ?? null);
   });
 
-  const studies = $derived(Math.max(1, Math.ceil(games / 64)));
+  const studies = $derived(Math.max(1, Math.ceil(going / 64)));
   const progress = $derived(job === null ? undefined : jobs.running.find((j) => j.id === job));
   const percent = $derived(
     progress && progress.total > 0
@@ -115,10 +139,21 @@
       error = "Pick one of your studies, or paste its link.";
       return;
     }
+    if (syncing && into === "existing") {
+      // What's in the study comes here: the Sync dialog shows it first.
+      studySync.open({ kind: "study", study: study.trim(), mode: "twoWay" });
+      onClose();
+      return;
+    }
     busy = true;
     error = "";
     report = null;
+    synced = null;
     outcome = null;
+    if (syncing) {
+      await sendAndLink(info.handle, n);
+      return;
+    }
     try {
       const target =
         into === "new"
@@ -151,6 +186,43 @@
       job = null;
     }
   }
+
+  /** Sends the games to a new study and links the database to it, as one job. */
+  async function sendAndLink(handle: number, n: string) {
+    try {
+      job = await api.studySyncSendNew(handle, n, visibility);
+      const done = await jobs.waitFor(job);
+      synced = await api.studySyncReport(handle);
+      outcome = {
+        ok: done.state !== "failed",
+        message:
+          done.state === "failed"
+            ? (done.error ?? "")
+            : done.state === "cancelled"
+              ? stoppedText(synced)
+              : done.message,
+      };
+      if (done.state === "failed") void lichess.load(true);
+    } catch (e) {
+      error = errorMessage(e);
+      void lichess.checkError(e);
+    } finally {
+      await studySync.reload();
+      justLinked = synced !== null && studySync.linked?.study === synced.study;
+      if (synced?.made && !justLinked) {
+        // Made, but nothing linked: carry on with it, not with another.
+        into = "existing";
+        study = `https://lichess.org/study/${synced.study}`;
+      }
+      busy = false;
+      job = null;
+    }
+  }
+
+  function openSync() {
+    studySync.open();
+    onClose();
+  }
 </script>
 
 <Modal title="Send games to a Lichess study" {onClose} width="600px">
@@ -159,10 +231,12 @@
   />
 
   <p class="games">
-    <strong>{what}</strong>, each as a chapter. The games in the database don't change.
+    <strong>{what}</strong>, each as a chapter. {syncing && into === "existing"
+      ? ""
+      : "The games in the database don't change."}
   </p>
 
-  <fieldset disabled={busy || !lichess.username}>
+  <fieldset disabled={busy || justLinked || !lichess.username}>
     <legend>To</legend>
     <label class="choice" class:on={into === "new"}>
       <input
@@ -194,7 +268,7 @@
         </div>
         {#if studies > 1}
           <p class="soft">
-            A study holds 64 chapters, so {formatCount(games)} games make {formatCount(studies)} studies:
+            A study holds 64 chapters, so {formatCount(going)} games make {formatCount(studies)} studies:
             “{name.trim()}
             (1/{studies})” and on. Lichess makes 30 new studies a day per account{studies > 30
               ? ": send at most 1,920 games at a time"
@@ -250,17 +324,73 @@
     {/if}
   </fieldset>
 
+  {#if linked && !justLinked}
+    <p class="keep-note">
+      <span>
+        This database is in sync with <strong>{linked.name ?? linked.study}</strong> already: Sync sends its
+        new games and changes there. Sending here makes a separate copy, which isn't kept in sync.
+      </span>
+      <button type="button" disabled={busy} onclick={openSync}>Open Sync</button>
+    </p>
+  {:else}
+    <div class="keep">
+      <label class="check">
+        <input
+          type="checkbox"
+          name="study-keep"
+          checked={keep}
+          disabled={cantKeep !== null || busy || justLinked || !lichess.username}
+          aria-describedby="study-keep-hint"
+          onchange={(e) => (keep = e.currentTarget.checked)}
+        />
+        Keep this database in sync with the study
+      </label>
+      <p id="study-keep-hint" class="soft">
+        {#if cantKeep}
+          {cantKeep}
+        {:else}
+          New games here are added to the study, and changes on either side come across when you press
+          Sync. Evals and other things Lichess can't hold stay here.
+          {#if syncing && into === "existing"}
+            The chapters the study has now come here as new games: you see what would change before
+            anything is sent.
+          {/if}
+        {/if}
+      </p>
+    </div>
+  {/if}
+
   <div class="status" class:empty={!busy && !outcome && !error} aria-live="polite">
     {#if busy}
       <div class="progress">
         <progress max="100" value={percent}></progress><span>{percent}%</span>
       </div>
-      <p class="soft">The games go one study at a time; closing this window leaves it going.</p>
+      <p class="soft">
+        {syncing
+          ? "Making the study, sending the games and linking them"
+          : "The games go one study at a time"}; closing this window leaves it going.
+      </p>
     {/if}
     {#if outcome}
       <p class={outcome.ok ? "done" : "error"} role={outcome.ok ? "status" : "alert"}>
         {sentence(outcome.message)}
       </p>
+    {/if}
+    {#if synced}
+      {@const s = synced}
+      {#if s.skipped.length}
+        <ul class="sent" aria-label="Games left as they were">
+          {#each s.skipped as i, n (n)}
+            <li><span>{i.name}</span><span class="soft">{i.note}</span></li>
+          {/each}
+        </ul>
+      {/if}
+      <ul class="sent" aria-label="The study the games went to">
+        <li>
+          <span>{s.name}</span>
+          <button onclick={() => lichess.open(s.url)}>Open on Lichess</button>
+        </li>
+      </ul>
     {/if}
     {#if report?.studies.length}
       <ul class="sent" aria-label="Studies the games went to">
@@ -284,10 +414,18 @@
       <button onclick={onClose}>Close</button>
     {:else}
       <button onclick={onClose}>Close</button>
-      <button class="primary" disabled={busy || !lichess.username || games === 0} onclick={send}>
-        Send {formatCount(games)}
-        {games === 1 ? "game" : "games"}
-      </button>
+      {#if justLinked}
+        <button onclick={openSync}>Open Sync</button>
+      {:else}
+        <button class="primary" disabled={busy || !lichess.username || going === 0} onclick={send}>
+          {#if syncing && into === "existing"}
+            Preview sync…
+          {:else}
+            Send {formatCount(going)}
+            {going === 1 ? "game" : "games"}{syncing ? " and sync" : ""}
+          {/if}
+        </button>
+      {/if}
     {/if}
   {/snippet}
 </Modal>
@@ -365,6 +503,29 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .keep {
+    margin-bottom: 12px;
+  }
+
+  .keep p {
+    margin: 2px 0 0 22px;
+  }
+
+  .keep-note {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--felt-soft);
+  }
+
+  .keep-note button {
+    flex: none;
   }
 
   .studies {
