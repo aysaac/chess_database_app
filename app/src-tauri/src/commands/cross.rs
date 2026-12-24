@@ -12,15 +12,17 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use chess_core::material::MaterialQuery;
 use chess_core::position;
 use chess_db::{
     CrossSource, Database, DbError, GameId, GameSet, HeaderQuery, Progress, SortSpec, SortedIds, ensure_sort,
-    find_position, merge_page, merged_total, scan_position, search_headers, subset_in,
+    find_position, merge_page, merged_total, scan_position, subset_in,
 };
 use tauri::{AppHandle, Manager, State};
 
-use crate::commands::db::{describe, thousands, to_job_error};
+use crate::commands::db::{describe_search, find_games, thousands, to_job_error};
 use crate::commands::tree::position_of;
+use crate::dto::material::MaterialQueryDto;
 use crate::dto::{
     GameRowDto, HeaderQueryDto, OpenDbDto, SearchDbDto, SearchInfoDto, SearchPageDto, SearchRowDto,
     SearchStartDto, SortSpecDto,
@@ -121,6 +123,8 @@ impl Progress for Part<'_> {
 /// Searches the open databases `handles` for `query`, within the games
 /// reaching the position on screen in `session` when given (through each
 /// database's position index; reading every game where it's far behind).
+/// With `material`, only the games with that material (SRCH-06), which reads
+/// the games the rest of the search leaves.
 /// The results are `search` once the job is done.
 #[tauri::command]
 pub async fn search_databases(
@@ -129,6 +133,7 @@ pub async fn search_databases(
     handles: Vec<u32>,
     query: HeaderQueryDto,
     session: Option<u32>,
+    material: Option<MaterialQueryDto>,
 ) -> AppResult<SearchStartDto> {
     if handles.is_empty() {
         return Err(AppError::invalid("choose the databases to search"));
@@ -143,10 +148,11 @@ pub async fn search_databases(
     }
     let pos = session.map(|s| position_of(&state, s)).transpose()?;
     let query: HeaderQuery = query.into();
-    let mut description = describe(&query);
+    let material: Option<MaterialQuery> = material.map(Into::into);
+    let mut description = describe_search(&query, material.as_ref());
     if let Some(pos) = &pos {
         let fen = position::to_fen(pos);
-        description = if query == HeaderQuery::default() {
+        description = if query == HeaderQuery::default() && material.is_none() {
             format!("Position {fen}")
         } else {
             format!("{description} · position {fen}")
@@ -177,7 +183,8 @@ pub async fn search_databases(
                 }
                 None => None,
             };
-            let found = search_headers(&db, &query, within.as_ref(), &part).map_err(to_job_error)?;
+            let found =
+                find_games(&db, &query, material.as_ref(), within.as_ref(), &part).map_err(to_job_error)?;
             sources.push(Source {
                 handle,
                 name,

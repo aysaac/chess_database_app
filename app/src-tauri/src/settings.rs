@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::dto::material::MaterialQueryDto;
 use crate::dto::sync::{DbSyncDto, LimitPolicyDto, SyncSourceDto};
 use crate::dto::{HeaderQueryDto, NameKindDto, OnlineSiteDto, SortSpecDto, SpeedDto};
 
@@ -46,6 +47,9 @@ pub enum FilterStep {
         #[serde(default)]
         full: bool,
     },
+    /// The games with some material (SRCH-06).
+    #[serde(rename_all = "camelCase")]
+    Material { query: MaterialQueryDto },
     /// A step this version doesn't know (a newer one saved it). The filter
     /// is dropped when the settings are read, and the rest of them kept:
     /// failing to read the whole file would lose them at the next save.
@@ -628,6 +632,9 @@ mod tests {
                     quick: false,
                 },
                 FilterStep::Position { fen: "8/8/8/8/8/8/8/K6k w - - 0 1".into(), full: true },
+                FilterStep::Material {
+                    query: MaterialQueryDto { from_move: Some(40), ..Default::default() },
+                },
             ],
             description: "Player: Kasparov, Garry, then from 1999".into(),
         });

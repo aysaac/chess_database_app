@@ -3,9 +3,11 @@
   import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
   import type { ResultFilterDto } from "../bindings/ResultFilterDto";
   import { formatCount } from "../format";
+  import { blankMaterial, materialForm, materialQuery, needsPieces } from "../material";
   import { cross } from "../stores/cross.svelte";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
+  import MaterialFields from "./MaterialFields.svelte";
   import Modal from "./Modal.svelte";
 
   let { onClose }: { onClose: () => void } = $props();
@@ -44,6 +46,7 @@
     movesMax: str(last.movesMax),
     result: (last.result ?? "") as ResultFilterDto | "",
   });
+  let material = $state(materialForm(db.lastMaterial));
   let within = $state(false);
   let error = $state("");
 
@@ -98,20 +101,26 @@
       error = (e as Error).message;
       return;
     }
+    if (needsPieces(material)) {
+      error = "Say which pieces the material has, or clear when it should come up.";
+      return;
+    }
     if (chosen.length === 0) {
       error = "Choose at least one database to search.";
       return;
     }
     const handles = $state.snapshot(chosen);
     const session = atPosition ? game.session : null;
+    const pieces = materialQuery($state.snapshot(material));
     onClose();
     if (several) {
       db.lastQuery = query;
-      void cross.run(handles, query, session);
+      db.lastMaterial = pieces;
+      void cross.run(handles, query, session, pieces);
       return;
     }
     db.quickText = "";
-    db.search(query, within);
+    db.search(query, within, false, pieces);
   }
 </script>
 
@@ -165,6 +174,7 @@
         <label>Moves from <input bind:value={q.movesMin} inputmode="numeric" /></label>
         <label>to <input bind:value={q.movesMax} inputmode="numeric" /></label>
       </div>
+      <MaterialFields bind:form={material} />
       <label class="check"
         ><input type="checkbox" bind:checked={q.annotatedOnly} /> Only annotated games</label
       >
@@ -197,7 +207,7 @@
     <button type="submit" hidden aria-hidden="true"></button>
   </form>
   {#snippet actions()}
-    <button onclick={() => (q = { ...blank })}>Clear fields</button>
+    <button onclick={() => ((q = { ...blank }), (material = blankMaterial()))}>Clear fields</button>
     <button onclick={onClose}>Cancel</button>
     <button class="primary" onclick={search}>Search</button>
   {/snippet}
