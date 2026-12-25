@@ -243,17 +243,23 @@ pub async fn list_games(
     Ok(GamePage { total, offset, rows })
 }
 
-/// Starts building a sort order. Returns `None` when no job is needed.
+/// Starts building a sort order. Returns `None` when no job is needed. With
+/// `fresh` (the user asked for the order), one by marks (DB-11) that's out of
+/// date since some changed is built again; the list keeps it otherwise.
 #[tauri::command]
 pub async fn sort_games(
     state: State<'_, AppState>,
     handle: u32,
     sort: SortSpecDto,
+    fresh: bool,
 ) -> AppResult<Option<u64>> {
     let spec: SortSpec = sort.into();
     let db = state.db(handle)?;
-    if spec.is_natural_order() || db.lock().expect("db lock").has_sort(spec) {
-        return Ok(None);
+    {
+        let db = db.lock().expect("db lock");
+        if db.has_sort(spec) && !(fresh && !db.sort_is_current(spec)) {
+            return Ok(None);
+        }
     }
     let id = state.jobs.spawn("sort", "Sorting game list", move |ctx| {
         let perm = build_sort(&db, spec, ctx).map_err(to_job_error)?;
@@ -426,6 +432,12 @@ pub(crate) fn describe(q: &HeaderQuery) -> String {
     } else if !q.medals.is_empty() {
         let names: Vec<_> = q.medals.iter().map(chess_db::Medal::name).collect();
         parts.push(format!("Medal: {}", names.join(" or ")));
+    }
+    if q.marks == chess_db::Marks::EVERY {
+        parts.push("marked".into());
+    } else if !q.marks.is_empty() {
+        let names: Vec<_> = q.marks.iter().map(chess_db::Mark::name).collect();
+        parts.push(format!("Mark: {}", names.join(" or ")));
     }
     if parts.is_empty() { "All games".into() } else { parts.join(" · ") }
 }
@@ -759,6 +771,14 @@ mod tests {
             with([Medal::Endgame, Medal::BestGame].into_iter().collect()),
             "Medal: Best game or Endgame"
         );
+    }
+
+    #[test]
+    fn a_mark_search_is_described() {
+        use chess_db::{HeaderQuery, Mark, Marks};
+        let with = |marks: Marks| super::describe(&HeaderQuery { marks, ..HeaderQuery::default() });
+        assert_eq!(with(Marks::EVERY), "marked");
+        assert_eq!(with([Mark::ToDo, Mark::Red].into_iter().collect()), "Mark: Red or To do");
     }
 
     /// A search within a filter that isn't saved (a cross-table edition's

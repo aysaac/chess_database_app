@@ -1,15 +1,19 @@
 <script lang="ts">
   import { api } from "../api";
   import type { HeadersDto } from "../bindings/HeadersDto";
+  import type { MarkDto } from "../bindings/MarkDto";
   import type { MedalDto } from "../bindings/MedalDto";
   import { playerLabel, resultLabel } from "../format";
+  import { MARKS, changeMarks } from "../marks";
+  import { MEDALS } from "../medals";
   import { placeUnder } from "../popover";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import CrossTableDialog from "./CrossTableDialog.svelte";
   import HeaderEditor from "./HeaderEditor.svelte";
+  import MarkBadges from "./MarkBadges.svelte";
   import MedalMarks from "./MedalMarks.svelte";
-  import MedalPicker from "./MedalPicker.svelte";
+  import TagPicker from "./TagPicker.svelte";
 
   let editing = $state(false);
   /** The cross-table of the game's event (DB-16): its database and game, while open. */
@@ -18,13 +22,17 @@
   const view = $derived(game.view);
   const h = $derived(view?.headers);
 
-  // The saved game's medals (GAME-11). They're its database's, not the
+  // The saved game's medals (GAME-11) and marks (DB-11). They're its database's, not the
   // editing session's: given at once, with no Save.
   const sourceDb = $derived(view?.source?.db);
   const sourceGame = $derived(view?.source?.game);
   let medals = $state<MedalDto[]>([]);
+  let marks = $state<MarkDto[]>([]);
   let medalsFor = "";
   let picking = $state<{ handle: number; game: number } | null>(null);
+  /** The game being marked, likewise. */
+  let marking = $state<{ handle: number; game: number } | null>(null);
+  let markButton = $state<HTMLButtonElement>();
   let medalButton = $state<HTMLButtonElement>();
 
   $effect(() => {
@@ -35,7 +43,9 @@
     if (key !== medalsFor) {
       medalsFor = key;
       medals = [];
+      marks = [];
       picking = null;
+      marking = null;
     }
     if (handle === undefined || id === undefined) return;
     let stale = false;
@@ -46,8 +56,22 @@
       // Its database was closed: it can't be given any either.
       () => {},
     );
+    api.gameMarks(handle, id).then(
+      (m) => {
+        if (!stale) marks = m;
+      },
+      () => {},
+    );
     return () => (stale = true);
   });
+
+  async function setMarks(change: MarkDto[], on: boolean): Promise<boolean> {
+    const at = marking;
+    if (!at) return false;
+    const ok = await db.setMarks(at.handle, at.game, change, on);
+    if (ok && at.handle === sourceDb && at.game === sourceGame) marks = changeMarks(marks, change, on);
+    return ok;
+  }
 
   async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {
     const at = picking;
@@ -116,6 +140,14 @@
             onclick={() => (picking = picking || !view.source ? null : { handle: view.source.db, game: view.source.game })}
             >Medals</button
           >
+          <button
+            bind:this={markButton}
+            aria-haspopup="menu"
+            aria-expanded={marking !== null}
+            title="Mark this game with a colour or a flag of your own"
+            onclick={() => (marking = marking || !view.source ? null : { handle: view.source.db, game: view.source.game })}
+            >Marks</button
+          >
         {/if}
         <button onclick={() => (editing = true)}>Edit details</button>
       </div>
@@ -128,6 +160,7 @@
       {#if view.dirty}<span class="dirty">Unsaved changes</span>{/if}
     </p>
     {#if medals.length}<p class="details"><MedalMarks {medals} names /></p>{/if}
+    {#if marks.length}<p class="details"><MarkBadges {marks} names /></p>{/if}
     {#if status}<p class="status">{status}</p>{/if}
   </header>
 {/if}
@@ -138,13 +171,30 @@
 {/if}
 
 {#if picking && medalButton}
-  <MedalPicker
-    {medals}
+  <TagPicker
+    items={MEDALS}
+    given={medals}
+    rows={8}
+    removeAll="Remove all medals"
     label="Medals of this game"
     opener={() => medalButton}
     place={(box) => placeUnder(medalButton!, box)}
     onChange={changeMedals}
     onClose={() => (picking = null)}
+  />
+{/if}
+
+{#if marking && markButton}
+  <TagPicker
+    items={MARKS}
+    given={marks}
+    rows={6}
+    removeAll="Remove all marks"
+    label="Marks of this game"
+    opener={() => markButton}
+    place={(box) => placeUnder(markButton!, box)}
+    onChange={setMarks}
+    onClose={() => (marking = null)}
   />
 {/if}
 

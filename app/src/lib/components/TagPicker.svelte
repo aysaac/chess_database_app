@@ -1,27 +1,33 @@
-<script lang="ts">
-  // The menu that gives games medals and takes them (GAME-11), for the
-  // rows selected in the game list and for the open game. It stays open, so
-  // several can be given; each click is saved at once.
+<script lang="ts" generics="T extends string">
+  // The menu that gives games medals (GAME-11) or marks (DB-11) and takes
+  // them, for the rows selected in the game list and for the open game. It
+  // stays open, so several can be given; each click is saved at once.
   import { onMount, tick } from "svelte";
-  import type { MedalDto } from "../bindings/MedalDto";
-  import { MEDALS } from "../medals";
 
   let {
-    medals,
+    items,
+    given,
+    rows,
+    removeAll,
     label,
     opener,
     place,
     onChange,
     onClose,
   }: {
+    items: { id: T; name: string; color?: boolean }[];
     /** The ones shown as given. */
-    medals: MedalDto[];
+    given: T[];
+    /** Items in a column; they fill two, downwards. */
+    rows: number;
+    /** What the last item says: takes them all. */
+    removeAll: string;
     label: string;
     /** Gets the focus back; a press on it is its own to handle. */
     opener: () => HTMLElement | undefined;
     place: (box: HTMLElement) => { left: number; top: number };
-    /** Gives (`on`) or takes medals; resolves with whether it worked. */
-    onChange: (medals: MedalDto[], on: boolean) => Promise<boolean>;
+    /** Gives (`on`) or takes some; resolves with whether it worked. */
+    onChange: (which: T[], on: boolean) => Promise<boolean>;
     onClose: () => void;
   } = $props();
 
@@ -29,7 +35,7 @@
   let pos = $state<{ left: number; top: number } | null>(null);
   let busy = $state(false);
 
-  async function change(which: MedalDto[], on: boolean) {
+  async function change(which: T[], on: boolean) {
     // One at a time: the next one acts on what this one left.
     if (busy) return;
     busy = true;
@@ -52,7 +58,6 @@
     return () => window.removeEventListener("mousedown", outside, true);
   });
 
-  // Two columns, filled downwards.
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" || e.key === "Tab") {
       e.preventDefault();
@@ -62,14 +67,14 @@
       back?.focus();
       return;
     }
-    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 8, ArrowLeft: -8 };
+    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rows, ArrowLeft: -rows };
     const step = steps[e.key];
     if (!step) return;
     e.preventDefault();
     e.stopPropagation();
-    const items = [...box.querySelectorAll<HTMLElement>("button")];
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    items[(i + step + items.length) % items.length]?.focus();
+    const buttons = [...box.querySelectorAll<HTMLElement>("button")];
+    const i = buttons.indexOf(document.activeElement as HTMLElement);
+    buttons[(i + step + buttons.length) % buttons.length]?.focus();
   }
 </script>
 
@@ -85,17 +90,21 @@
   bind:this={box}
 >
   <p>{label}</p>
-  <div class="grid" role="none">
-    {#each MEDALS as m (m.id)}
-      {@const on = medals.includes(m.id)}
+  <div class="grid" role="none" style:grid-template-rows="repeat({rows}, auto)">
+    {#each items as m (m.id)}
+      {@const on = given.includes(m.id)}
       <button role="menuitemcheckbox" aria-checked={on} onclick={() => change([m.id], !on)}>
-        <span class="tick" aria-hidden="true">{on ? "✓" : ""}</span>{m.name}
+        <span class="tick" aria-hidden="true">{on ? "✓" : ""}</span>{#if m.color}<span
+            class="swatch"
+            style:background="var(--mark-{m.id})"
+            aria-hidden="true"
+          ></span>{/if}{m.name}
       </button>
     {/each}
   </div>
   <hr />
-  <button role="menuitem" onclick={() => change(MEDALS.map((m) => m.id), false)}>
-    <span class="tick"></span>Remove all medals
+  <button role="menuitem" onclick={() => change(items.map((m) => m.id), false)}>
+    <span class="tick"></span>{removeAll}
   </button>
 </div>
 
@@ -124,7 +133,6 @@
 
   .grid {
     display: grid;
-    grid-template-rows: repeat(8, auto);
     grid-auto-flow: column;
   }
 
@@ -141,6 +149,14 @@
     width: 18px;
     color: var(--felt);
     font-weight: 700;
+  }
+
+  .swatch {
+    align-self: center;
+    width: 12px;
+    height: 12px;
+    margin-right: 7px;
+    border-radius: 3px;
   }
 
   hr {

@@ -514,13 +514,15 @@ pub(crate) fn save(
                 .ok_or_else(|| AppError::invalid("choose a database to save into"))?;
             let mut prepared = PreparedGame::new(&game);
             // The new game is a copy of the one it was opened from: it gets
-            // the medals that one has now (GAME-11). Read before the target
-            // is locked: it may be the same database.
+            // the medals (GAME-11) and marks (DB-11) that one has now. Read
+            // before the target is locked: it may be the same database.
             if let Some((h, id)) = source
                 && let Ok(src) = state.db(h)
-                && let Ok(medals) = src.lock().expect("db lock").medals(id)
             {
-                prepared = prepared.with_medals(medals);
+                let src = src.lock().expect("db lock");
+                if let (Ok(medals), Ok(marks)) = (src.medals(id), src.marks(id)) {
+                    prepared = prepared.with_medals(medals).with_marks(marks);
+                }
             }
             let db = state.db(db_handle)?;
             let mut db = db.lock().expect("db lock");
@@ -587,11 +589,11 @@ mod tests {
         assert_eq!(main_line(&state, id), ["e4", "e5", "Nf3"]);
     }
 
-    /// Save as new makes a copy with the medals the original has (GAME-11),
-    /// in another database too; Save leaves them as they are.
+    /// Save as new makes a copy with the medals (GAME-11) and marks (DB-11)
+    /// the original has, in another database too; Save leaves them as they are.
     #[test]
-    fn a_game_saved_as_new_keeps_its_medals() {
-        use chess_db::{Database, Medal, Medals};
+    fn a_game_saved_as_new_keeps_its_medals_and_marks() {
+        use chess_db::{Database, Mark, Marks, Medal, Medals};
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::default();
         let add =
@@ -604,10 +606,14 @@ mod tests {
         assert_eq!(medals(here, 0), Medal::Sacrifice.into());
         let novelty = Medals::from(Medal::Novelty);
         state.db(here).unwrap().lock().unwrap().change_medals(&[0], novelty, Medals::EVERY).unwrap();
+        let blue = Marks::from(Mark::Blue);
+        state.db(here).unwrap().lock().unwrap().change_marks(&[0], blue, Marks::NONE).unwrap();
         save(&state, id, SaveModeDto::Replace, None).unwrap();
         assert_eq!(medals(here, 0), novelty);
         save(&state, id, SaveModeDto::New, Some(there)).unwrap();
         assert_eq!((medals(there, 0), medals(here, 0)), (novelty, novelty));
+        let marks = |handle| state.db(handle).unwrap().lock().unwrap().marks(0).unwrap();
+        assert_eq!((marks(there), marks(here)), (blue, blue));
     }
 
     /// Following a course's links (TRN-07) leaves an edited game's database:

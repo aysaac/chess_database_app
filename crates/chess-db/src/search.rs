@@ -9,6 +9,7 @@
 use std::sync::Mutex;
 
 use crate::database::NameKind;
+use crate::marks::Marks;
 use crate::medals::Medals;
 use crate::names::NameTable;
 use crate::record::{IndexRecord, pack_eco};
@@ -108,6 +109,8 @@ pub struct HeaderQuery {
     pub skip_deleted: bool,
     /// Only games with at least one of these medals (GAME-11).
     pub medals: Medals,
+    /// Only games with at least one of these marks (DB-11).
+    pub marks: Marks,
 }
 
 /// Lower-cases and strips accents from Latin letters.
@@ -302,6 +305,10 @@ pub fn search_headers(
     if !any_medal.is_empty() {
         guard.check_medals()?;
     }
+    let any_mark = query.marks;
+    if !any_mark.is_empty() {
+        guard.check_marks()?;
+    }
     drop(guard);
     // A few games to look at (the games reaching a position, SRCH-03): read
     // only their records rather than every one.
@@ -315,6 +322,7 @@ pub fn search_headers(
             for &id in part {
                 if compiled.matches(&db.record(id)?)
                     && (any_medal.is_empty() || db.medals(id)?.intersects(any_medal))
+                    && (any_mark.is_empty() || db.marks(id)?.intersects(any_mark))
                 {
                     out.push(id);
                 }
@@ -332,10 +340,15 @@ pub fn search_headers(
             true => Vec::new(),
             false => db.medals_of(start, records.len() as u32)?,
         };
+        let marks = match any_mark.is_empty() {
+            true => Vec::new(),
+            false => db.marks_of(start, records.len() as u32)?,
+        };
         drop(db);
         for (i, (r, id)) in records.iter().zip(start..).enumerate() {
             if within.is_none_or(|w| w.contains(id))
                 && medals.get(i).is_none_or(|m| m.intersects(any_medal))
+                && marks.get(i).is_none_or(|m| m.intersects(any_mark))
                 && compiled.matches(r)
             {
                 out.push(id);
@@ -499,6 +512,28 @@ mod tests {
     }
 
     #[test]
+    fn games_with_any_of_some_marks() {
+        use crate::Mark;
+        let (_dir, db) = db();
+        let with =
+            |marks: &[Mark]| HeaderQuery { marks: marks.iter().copied().collect(), ..HeaderQuery::default() };
+        assert!(find(&db, with(&Mark::ALL)).is_empty());
+        {
+            let mut db = db.lock().unwrap();
+            db.change_marks(&[0, 3], Mark::Red.into(), Marks::NONE).unwrap();
+            db.change_marks(&[2], Mark::ToDo.into(), Marks::NONE).unwrap();
+            db.change_medals(&[3], crate::Medal::Novelty.into(), Medals::NONE).unwrap();
+        }
+        assert_eq!(find(&db, with(&[Mark::Red])), [0, 3]);
+        assert_eq!(find(&db, with(&[Mark::Red, Mark::ToDo, Mark::Blue])), [0, 2, 3]);
+        assert!(find(&db, with(&[Mark::Blue])).is_empty());
+        let both = HeaderQuery { medals: crate::Medal::Novelty.into(), ..with(&[Mark::Red]) };
+        assert_eq!(find(&db, both), [3], "a medal and a mark");
+        let within = GameSet::from_ids(&[2, 3]);
+        assert_eq!(search_headers(&db, &with(&Mark::ALL), Some(&within), &NoProgress).unwrap(), [2, 3]);
+    }
+
+    #[test]
     fn games_with_any_of_some_medals() {
         use crate::Medal;
         let (_d, db) = db();
@@ -543,7 +578,8 @@ mod tests {
         // By medal too.
         let medal = Medals::from(crate::Medal::Tactics);
         db.lock().unwrap().change_medals(&[3, 4, 150], medal, Medals::NONE).unwrap();
-        let q = HeaderQuery { medals: medal, ..HeaderQuery::default() };
+        db.lock().unwrap().change_marks(&[3, 4, 150], crate::Mark::Blue.into(), Marks::NONE).unwrap();
+        let q = HeaderQuery { medals: medal, marks: crate::Mark::Blue.into(), ..HeaderQuery::default() };
         assert_eq!(search_headers(&db, &q, Some(&within), &NoProgress).unwrap(), [3, 150]);
     }
 }

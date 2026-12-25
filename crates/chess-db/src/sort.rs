@@ -1,12 +1,14 @@
 //! Sorted views of the game list. A sort builds a permutation of game ids
 //! once (in a background job); pages are then served from it. Games added
 //! after the sort was built are listed after the sorted ones, in id order,
-//! until the next sort.
+//! until the next sort. Likewise a list sorted by marks (DB-11) keeps its
+//! order when marks change, until the next sort.
 
 use std::cmp::Reverse;
 use std::sync::{Arc, Mutex};
 
 use crate::database::NameKind;
+use crate::marks::Marks;
 use crate::record::IndexRecord;
 use crate::{Database, DbError, GameId, GameSet, Progress};
 
@@ -24,6 +26,8 @@ pub enum SortKey {
     Result,
     Eco,
     Plies,
+    /// The user's marks (DB-11): colours in their order, then flags.
+    Marks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,7 +50,8 @@ impl SortSpec {
 }
 
 /// `(unknown, value)`: unknown values sort last in both directions.
-pub(crate) fn sort_value(key: SortKey, r: &IndexRecord, ranks: &[u32]) -> (bool, u64) {
+/// `marks` are the game's, needed only to sort by them.
+pub(crate) fn sort_value(key: SortKey, r: &IndexRecord, marks: Marks, ranks: &[u32]) -> (bool, u64) {
     let rank = |id: u32| u64::from(ranks.get(id as usize).copied().unwrap_or(u32::MAX));
     match key {
         SortKey::Id => (false, 0),
@@ -61,6 +66,7 @@ pub(crate) fn sort_value(key: SortKey, r: &IndexRecord, ranks: &[u32]) -> (bool,
         SortKey::Result => (r.result == 0, u64::from(r.result)),
         SortKey::Eco => (r.eco == 0, u64::from(r.eco)),
         SortKey::Plies => (false, u64::from(r.plies)),
+        SortKey::Marks => marks.sort_value(),
     }
 }
 
@@ -103,24 +109,34 @@ fn sort_games(
     progress: &dyn Progress,
 ) -> Result<Arc<Vec<GameId>>, DbError> {
     const CHUNK: u32 = 64 * 1024;
-    let (count, ranks, epoch) = {
+    let (count, ranks, epoch, marks_version) = {
         let db = db.lock().expect("db lock");
         if let Some(perm) = db.cached_sort(spec)
+            && db.sort_is_current(spec)
             && (!complete || perm.len() == db.count() as usize)
         {
             return Ok(perm);
         }
         let ranks = name_kind(spec.key).map(|k| db.names(k).ranks()).unwrap_or_default();
-        (db.count(), ranks, db.sort_epoch())
+        (db.count(), ranks, db.sort_epoch(), db.marks_version())
     };
 
     let mut keyed: Vec<((bool, u64), GameId)> = Vec::with_capacity(count as usize);
     let mut start = 0;
     while start < count {
         progress.check_cancelled()?;
-        let records = db.lock().expect("db lock").records(start, CHUNK)?;
-        for (r, id) in records.iter().zip(start..) {
-            keyed.push((sort_value(spec.key, r, &ranks), id));
+        let (records, marks) = {
+            let db = db.lock().expect("db lock");
+            let records = db.records(start, CHUNK)?;
+            let marks = match spec.key {
+                SortKey::Marks => db.marks_of(start, records.len() as u32)?,
+                _ => Vec::new(),
+            };
+            (records, marks)
+        };
+        for (i, (r, id)) in records.iter().zip(start..).enumerate() {
+            let marks = marks.get(i).copied().unwrap_or_default();
+            keyed.push((sort_value(spec.key, r, marks, &ranks), id));
         }
         start += CHUNK;
         progress.report(u64::from(start.min(count)), u64::from(count) * 2);
@@ -135,9 +151,9 @@ fn sort_games(
 
     let mut db = db.lock().expect("db lock");
     // One covering more games, built meanwhile by another call, stays.
-    let longer = db.cached_sort(spec).is_some_and(|p| p.len() > perm.len());
+    let longer = db.sort_is_current(spec) && db.cached_sort(spec).is_some_and(|p| p.len() > perm.len());
     if db.sort_epoch() == epoch && !longer {
-        db.store_sort(spec, perm.clone());
+        db.store_sort(spec, perm.clone(), marks_version);
     }
     Ok(perm)
 }
@@ -273,5 +289,52 @@ mod tests {
         db.lock().unwrap().replace(0, &g).unwrap();
         assert!(matches!(page_ids(&db.lock().unwrap(), spec, 0, 1), Err(DbError::NotSorted)));
         assert_eq!(sorted(&db, SortKey::White, false), [4, 1, 2, 0, 3]);
+    }
+
+    /// By marks (DB-11): the order stays when they change, until it's asked
+    /// for again.
+    #[test]
+    fn marks_sort_until_the_next_sort() {
+        use crate::{Mark, Marks};
+        let (_dir, db) = db_with(PGN);
+        let mark = |ids: &[GameId], mark: Mark| {
+            db.lock().unwrap().change_marks(ids, mark.into(), Marks::NONE).unwrap();
+        };
+        let spec = SortSpec::new(SortKey::Marks, false);
+        let page = || page_ids(&db.lock().unwrap(), spec, 0, 100).unwrap();
+        mark(&[1, 3], Mark::Blue);
+        mark(&[3], Mark::Favourite);
+        mark(&[2], Mark::Red);
+        assert_eq!(sorted(&db, SortKey::Marks, false), [2, 3, 1, 0]);
+        assert_eq!(sorted(&db, SortKey::Marks, true), [1, 3, 2, 0], "unmarked last either way");
+
+        let epoch = db.lock().unwrap().sort_epoch();
+        mark(&[0], Mark::Red);
+        assert_eq!(page(), [2, 3, 1, 0], "no row moves");
+        {
+            let db = db.lock().unwrap();
+            assert!(db.has_sort(spec) && !db.sort_is_current(spec));
+            assert!(db.sort_is_current(SortSpec::new(SortKey::White, false)));
+            assert_eq!(db.sort_epoch(), epoch);
+        }
+        assert_eq!(*build_sort(&db, spec, &NoProgress).unwrap(), [0, 2, 3, 1]);
+        assert_eq!(page(), [0, 2, 3, 1]);
+        assert!(db.lock().unwrap().sort_epoch() > epoch, "what was made from the old order goes");
+        assert!(db.lock().unwrap().sort_is_current(spec));
+
+        // Changed while it was being sorted: shown, but not current.
+        struct MarkMeanwhile<'a>(&'a Mutex<Database>);
+        impl Progress for MarkMeanwhile<'_> {
+            fn report(&self, _done: u64, _total: u64) {
+                self.0.lock().unwrap().change_marks(&[1], Mark::Red.into(), Marks::NONE).unwrap();
+            }
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        mark(&[1], Mark::Green);
+        assert_eq!(*build_sort(&db, spec, &MarkMeanwhile(&db)).unwrap(), [0, 2, 1, 3]);
+        assert!(!db.lock().unwrap().sort_is_current(spec));
+        assert_eq!(sorted(&db, SortKey::Marks, false), [0, 1, 2, 3]);
     }
 }

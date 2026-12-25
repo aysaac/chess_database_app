@@ -19,6 +19,7 @@ mod export;
 mod import;
 mod io;
 mod links;
+mod marks;
 mod material;
 mod medals;
 mod names;
@@ -29,6 +30,7 @@ mod search;
 mod sort;
 mod tags;
 mod uid;
+mod uid_table;
 
 use std::path::PathBuf;
 
@@ -53,6 +55,7 @@ pub use import::{
     import_reader,
 };
 pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
+pub use marks::{Mark, Marks};
 pub use material::search_material;
 pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use names::NameTable;

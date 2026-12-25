@@ -1,0 +1,257 @@
+// Smoke-test driver for DB-11, marks on games: a colour and flags given from
+// the list's menu, the row's colour and the Marks column (there only while a
+// game has a mark), sorting by it with the rows staying put while they're
+// marked, the open game's Marks button, the search dialog's Marks criterion
+// and that filter back after reopening, and the marks after an edit, a
+// compaction and a copy, but not in a PGN file.
+//
+// The main window is the library (DB-07): there the driver only opens an
+// editor window, which runs the same script and does the checks.
+(async () => {
+  const ROOT = "__ROOT__";
+  const OUT = "__OUT__";
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  while (!window.__chessdb?.cross) await wait(100);
+  const { db, game, jobs, api, invoke, appearance } = window.__chessdb;
+  game.confirmDiscard = async () => true;
+  const log = (m) => invoke("dev_log", { message: String(m) });
+  const shot = async (name) => {
+    await wait(800);
+    await log("shot:" + name);
+    await wait(1500);
+  };
+  const expect = (ok, what) => {
+    if (!ok) throw new Error("expected " + what);
+  };
+  const until = async (cond, what, tries = 100) => {
+    for (let i = 0; i < tries && !cond(); i++) await wait(50);
+    expect(cond(), what);
+  };
+  window.addEventListener("error", (e) => log("window error: " + e.message));
+  window.addEventListener("unhandledrejection", (e) =>
+    log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
+  );
+
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
+
+  const list = () => document.querySelector('section[aria-label="Games"]');
+  const rows = () => [...list().querySelectorAll(".viewport .row")];
+  const marks = (row) => [...(row?.querySelectorAll(".mark") ?? [])].map((m) => m.dataset.mark).join(" ");
+  const number = (row) => Number(row.querySelector(".cell").textContent);
+  const column = () => list().querySelector('[data-column="marks"]');
+  const button = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(text));
+  const picker = () => document.querySelector(".picker");
+  const item = (name) => [...picker().querySelectorAll("button")].find((b) => b.textContent.includes(name));
+  const ticked = (name) => item(name).getAttribute("aria-checked") === "true";
+  const press = (row, extra = {}) => {
+    const r = row.getBoundingClientRect();
+    const at = { bubbles: true, button: 0, pointerId: 1, clientX: r.left + 90, clientY: r.top + 8, ...extra };
+    row.dispatchEvent(new PointerEvent("pointerdown", { ...at, buttons: 1 }));
+    window.dispatchEvent(new PointerEvent("pointerup", at));
+  };
+  const menu = () => document.querySelector(".menu[role='menu']");
+  const inside = (el, what) => {
+    const r = el.getBoundingClientRect();
+    expect(r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, what + " on screen");
+  };
+  /** Opens the list's menu on a row and clicks one of its items. */
+  const choose = async (row, text) => {
+    const r = row.getBoundingClientRect();
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 120, clientY: r.top + 10 }),
+    );
+    await until(menu, "the list's menu");
+    inside(menu(), "the list's menu");
+    button(menu(), text).click();
+    await until(() => !menu(), "the menu closed");
+  };
+  const openPicker = async (row) => {
+    await choose(row, "Marks");
+    await until(picker, "the mark picker");
+  };
+  const closePicker = async () => {
+    picker().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => !picker(), "the picker closed");
+  };
+  const marksOf = async (handle = db.info.handle) =>
+    (await api.listGames(handle, { key: "id", descending: false }, 0, 100)).rows.map((r) => r.marks.join("+"));
+  const same = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}, got ${JSON.stringify(a)}`);
+  const settled = async () => {
+    // The index job refreshes the list: its rows are blank for a moment.
+    await until(() => db.info.index.upToDate && !jobs.running.length, "the position index");
+    await wait(500);
+    await until(() => rows().every((r) => r.querySelectorAll(".cell").length > 3), "the rows filled in");
+  };
+  const sortByMarks = async () => {
+    const was = db.sort.descending;
+    const again = db.sort.key === "marks";
+    column().querySelector("button").click();
+    await until(() => db.sort.key === "marks" && (!again || db.sort.descending !== was), "sorted by marks");
+    await wait(400);
+    return rows().map(number);
+  };
+
+  try {
+    await log("start");
+    await db.createAt(OUT + "/Marks.chessdb");
+    for (const f of ["variations.pgn", "setup.pgn", "lichess.pgn"]) await db.importFrom(ROOT + "/testdata/pgn/" + f);
+    await until(() => rows().length === 6, "six rows");
+    await settled();
+    expect(!column() && db.info.marks === 0, "no Marks column while no game has one");
+
+    // Two games at once, from the list's menu.
+    press(rows()[1]);
+    press(rows()[3], { ctrlKey: true });
+    await openPicker(rows()[3]);
+    expect(picker().textContent.includes("Marks of 2 games"), "the picker says what it acts on");
+    expect(picker().querySelectorAll("[role='menuitemcheckbox']").length === 9, "nine marks");
+    item("Red").click();
+    await until(() => ticked("Red") && marks(rows()[1]) === "red" && marks(rows()[3]) === "red", "both rows red");
+    expect(!!column(), "the Marks column");
+    item("Favourite").click();
+    await until(() => marks(rows()[3]) === "red favourite", "a flag next to the colour");
+    item("Blue").click();
+    await until(() => marks(rows()[3]) === "blue favourite" && ticked("Blue") && !ticked("Red"), "blue in place of red");
+    inside(picker(), "the picker");
+    await shot("01-picker");
+    await closePicker();
+    same(await marksOf(), ["", "blue+favourite", "", "blue+favourite", "", ""], "the two games' marks");
+    press(rows()[0]);
+    const tint = (row) => getComputedStyle(row).backgroundColor;
+    expect(rows()[1].classList.contains("marked") && tint(rows()[1]) !== tint(rows()[2]), "the row's colour");
+
+    // Sorted by marks: the rows stay put while they're marked, until the
+    // order is asked for again.
+    await openPicker(rows()[4]);
+    item("Red").click();
+    await until(() => marks(rows()[4]) === "red", "a red game");
+    await closePicker();
+    same(await sortByMarks(), [5, 2, 4, 1, 3, 6], "red, blue, then the unmarked");
+    press(rows()[3]);
+    await openPicker(rows()[3]);
+    item("Red").click();
+    await until(() => ticked("Red") && marks(rows()[3]) === "red", "game 1 red, in its place");
+    same(rows().map(number), [5, 2, 4, 1, 3, 6], "no row moved");
+    item("To do").click();
+    await until(() => marks(rows()[3]) === "red toDo", "a second mark on the same game");
+    await closePicker();
+    same(await sortByMarks(), [2, 4, 5, 1, 3, 6], "descending, made anew");
+    same(await sortByMarks(), [1, 5, 2, 4, 3, 6], "ascending, made anew");
+    await shot("02-sorted");
+    // In a filtered list too.
+    await db.search({ marks: ["red", "blue"] });
+    same(rows().map(number), [1, 5, 2, 4], "the filtered list by marks");
+    await openPicker(rows()[2]);
+    item("Red").click();
+    await until(() => marks(rows()[2]) === "red favourite", "game 2 red");
+    same(rows().map(number), [1, 5, 2, 4], "no row moved in the filtered list");
+    await closePicker();
+    await sortByMarks();
+    same(await sortByMarks(), [2, 1, 5, 4], "the filtered list made anew");
+    await db.clearFilter();
+    await db.setSort({ key: "id", descending: false });
+    await wait(400);
+
+    // The open game: its marks, its button, both ways.
+    press(rows()[1]);
+    await choose(rows()[1], "Open game");
+    await until(() => game.view?.source?.game === 1, "the game opened from the menu");
+    const header = () => document.querySelector("header:has(h1)");
+    await until(() => header()?.querySelector(".mark")?.textContent.trim() === "Red", "the marks by name");
+    button(header(), "Marks").click();
+    await until(picker, "the open game's picker");
+    item("Green").click();
+    await until(() => ticked("Green") && marks(rows()[1]) === "green favourite", "the list follows the header");
+    item("Checked").click();
+    await until(() => header().querySelectorAll(".mark").length === 3, "three marks in the header");
+    inside(picker(), "the open game's picker");
+    await shot("03-open-game");
+    button(header(), "Marks").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    button(header(), "Marks").click();
+    await until(() => !picker(), "its button closes it");
+    expect(!game.view.dirty, "no unsaved change");
+    const h = header().getBoundingClientRect();
+    for (const b of header().querySelectorAll(".buttons button")) {
+      expect(b.getBoundingClientRect().right <= h.right + 1, `the header's ${b.textContent.trim()} button inside it`);
+    }
+    await openPicker(rows()[1]);
+    item("Favourite").click();
+    await until(() => header().querySelectorAll(".mark").length === 2, "the header follows the list");
+    await closePicker();
+
+    // The search dialog, and its filter after reopening.
+    button(list().querySelector(".bar"), "Search…").click();
+    await until(() => document.querySelector("details.marks"), "the Marks criterion");
+    const criterion = document.querySelector("details.marks");
+    expect(!criterion.open || db.lastQuery.marks?.length, "folded unless the last search was for marks");
+    if (!criterion.open) criterion.querySelector("summary").click();
+    const box = (name) =>
+      [...criterion.querySelectorAll("label")].find((l) => l.textContent.trim() === name).querySelector("input");
+    for (const name of ["Red", "Blue"]) if (box(name).checked) box(name).click();
+    box("Green").click();
+    box("To do").click();
+    await wait(100);
+    expect(criterion.querySelector("summary").textContent.includes("any of 2"), "the choice in its title");
+    criterion.scrollIntoView({ block: "center" });
+    await shot("04-search");
+    button(document.querySelector('[role="dialog"]'), "Search").click();
+    await until(() => db.info.filter?.count === 2, "two games, green or to do");
+    expect(db.info.filter.description === "Mark: Green or To do", "its description, got " + db.info.filter.description);
+    await db.setSort({ key: "marks", descending: false });
+    await wait(500);
+    await db.close();
+    await db.openAt(OUT + "/Marks.chessdb");
+    await until(() => db.info?.filter?.count === 2 && !db.restoring && db.sort.key === "marks", "both back after reopening");
+    await until(() => rows().length === 2 && marks(rows()[0]) === "red toDo", "the filtered games in that order");
+    await db.clearFilter();
+    await db.setSort({ key: "id", descending: false });
+    await settled();
+
+    // An edit saved, a compaction that renumbers, a copy; a PGN file has none.
+    await choose(rows()[1], "Open game");
+    await until(() => game.view?.source?.game === 1, "the game open again");
+    await game.setHeaders({ ...game.view.headers, event: "Edited" });
+    await game.save();
+    press(rows()[0]);
+    await choose(rows()[0], "Mark game as deleted");
+    await until(() => db.info.deleted === 1, "the game deleted from the menu");
+    await db.compact();
+    const now = ["green+checked", "", "blue+favourite", "red", ""];
+    same(await marksOf(), now, "the marks after an edit and a compaction");
+    await until(() => header().querySelectorAll(".mark").length === 2, "the open game's still");
+    await db.copyRows([[0, 5]], OUT + "/Copy.chessdb", "copy", true);
+    const pgn = OUT + "/marks.pgn";
+    await jobs.waitFor(await api.exportPgn(db.info.handle, pgn));
+    await db.openAt(OUT + "/Copy.chessdb");
+    same(await marksOf(), now, "the copies' marks");
+    await db.createAt(OUT + "/Back.chessdb");
+    await db.importFrom(pgn);
+    same(await marksOf(), ["", "", "", "", ""], "no marks in a PGN file");
+    expect(!column(), "no column for them");
+    await db.openAt(OUT + "/Copy.chessdb");
+    await settled();
+    appearance.theme = "light";
+    await wait(300);
+    await shot("05-light");
+    appearance.theme = "dark";
+    await wait(300);
+    await shot("06-dark");
+    appearance.theme = "system";
+
+    // The last marks removed: the column goes.
+    press(rows()[0]);
+    press(rows()[4], { shiftKey: true });
+    await openPicker(rows()[0]);
+    item("Remove all marks").click();
+    await until(() => db.info.marks === 0 && !column(), "no mark and no column left");
+    await closePicker();
+    await log("done");
+  } catch (e) {
+    await log("FAILED: " + (e?.message ?? JSON.stringify(e)));
+  }
+})();

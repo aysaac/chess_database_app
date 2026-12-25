@@ -14,6 +14,7 @@ import type { JobDto } from "../bindings/JobDto";
 import type { OutgoingDto } from "../bindings/OutgoingDto";
 import type { SyncWayDto } from "../bindings/SyncWayDto";
 import type { ListSelectionDto } from "../bindings/ListSelectionDto";
+import type { MarkDto } from "../bindings/MarkDto";
 import type { MedalDto } from "../bindings/MedalDto";
 import type { NameKindDto } from "../bindings/NameKindDto";
 import type { RecentDbDto } from "../bindings/RecentDbDto";
@@ -772,6 +773,9 @@ class DbStore {
   /**
    * Builds the sort order if needed, then switches the list to it and
    * (with `save`) remembers it for the database. Only the latest call wins.
+   * `force` puts back the order the list is in, once it's gone: one by marks
+   * (DB-11) then stays as it was made, so the rows someone is marking don't
+   * move; asked for, it's made with the marks as they are.
    */
   async setSort(spec: SortSpecDto, force = false, save = true) {
     if (!this.info) return;
@@ -781,7 +785,7 @@ class DbStore {
     const seq = ++this.#sortSeq;
     try {
       this.sortingKey = spec.key;
-      const job = await api.sortGames(handle, spec);
+      const job = await api.sortGames(handle, spec, !force);
       if (job !== null) {
         const done = await jobs.waitFor(job);
         if (done.state !== "done") return;
@@ -928,6 +932,34 @@ class DbStore {
   async setMedals(handle: number, id: number, medals: MedalDto[], on: boolean): Promise<boolean> {
     try {
       await api.setMedals(handle, id, medals, on);
+      if (this.info?.handle === handle) await this.refresh();
+      return true;
+    } catch (e) {
+      notices.error(e);
+      return false;
+    }
+  }
+
+  /**
+   * Marks the games of the selected rows (DB-11), a colour replacing the one
+   * they have, or takes marks. Resolves with whether it worked.
+   */
+  async setMarksRows(ranges: Ranges, marks: MarkDto[], on: boolean): Promise<boolean> {
+    if (!this.info || !ranges.length) return false;
+    try {
+      await this.#onRows(ranges, (h, sel) => api.setMarksRows(h, sel, marks, on));
+      await this.refresh();
+      return true;
+    } catch (e) {
+      notices.error(e);
+      return false;
+    }
+  }
+
+  /** Marks one game (the open one), or takes marks (DB-11). */
+  async setMarks(handle: number, id: number, marks: MarkDto[], on: boolean): Promise<boolean> {
+    try {
+      await api.setMarks(handle, id, marks, on);
       if (this.info?.handle === handle) await this.refresh();
       return true;
     } catch (e) {
