@@ -1,6 +1,7 @@
-//! ChessBase's cloud (NET-15), read only: the login, the account's
-//! databases, and copies of them here, kept up to date with the other
-//! online sources (`sync.rs`). The work is `chess_net::chessbase`'s.
+//! ChessBase's cloud (NET-15): the login, the account's databases, copies
+//! of them here, kept up to date with the other online sources
+//! (`sync.rs`), and sending a copy's changes, only when asked to. The work
+//! is `chess_net::chessbase`'s.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -8,13 +9,15 @@ use std::sync::Mutex;
 use chess_db::Database;
 use chess_jobs::{JobContext, JobError};
 use chess_net::NetError;
+use chess_net::chessbase::Session;
+use chess_net::chessbase::send::{self, Sent};
 use chess_net::chessbase::sync::{self, Update};
 use tauri::{AppHandle, Manager, State};
 
 use crate::chessbase_login as login;
 use crate::commands::db::thousands;
 use crate::commands::online::claim_download;
-use crate::dto::chessbase::{ChessBaseAccountDto, CloudDbDto, CloudPickDto};
+use crate::dto::chessbase::{ChessBaseAccountDto, ChessBaseUnsentDto, CloudDbDto, CloudPickDto};
 use crate::dto::sync::{DbSyncDto, LimitPolicyDto, SyncSourceDto};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::state::AppState;
@@ -131,6 +134,59 @@ fn describe(u: &Update) -> String {
     parts.join(", ")
 }
 
+/// What a sending did, for the notice.
+fn describe_sent(s: &Sent) -> String {
+    let mut parts = Vec::new();
+    if s.added > 0 {
+        parts.push(format!(
+            "sent {} new {}",
+            thousands(s.added),
+            if s.added == 1 { "game" } else { "games" }
+        ));
+    }
+    if s.changed > 0 {
+        parts.push(format!("sent {} edited here", thousands(s.changed)));
+    }
+    if s.added + s.changed == 0 {
+        parts.push("nothing sent".to_owned());
+    }
+    let came = describe(&s.update);
+    if came != "nothing new" {
+        parts.push(format!("from ChessBase: {came}"));
+    }
+    if !s.problems.is_empty() {
+        let n = s.problems.len();
+        let more = if n > 2 { format!(" (and {} more)", n - 2) } else { String::new() };
+        parts.push(format!("not sent: {}{more}", s.problems[..n.min(2)].join(" | ")));
+    }
+    parts.join(", ")
+}
+
+/// Does `work` in a session of the login, which must be `user`'s if given.
+fn in_session<T>(
+    state: &AppState,
+    user: Option<&str>,
+    progress: &dyn chess_db::Progress,
+    work: impl FnOnce(&mut Session) -> Result<T, NetError>,
+) -> Result<T, NetError> {
+    let l = login::login(state)
+        .map_err(|e| NetError::ChessBaseLogin(e.message))?
+        .ok_or(NetError::ChessBaseLoginExpired)?;
+    if let Some(user) = user.filter(|u| !l.user.eq_ignore_ascii_case(u)) {
+        // Another account's list wouldn't have it, which reads like "deleted".
+        return Err(NetError::ChessBaseLogin(format!(
+            "it's {user}'s database, and you're logged in as {}",
+            l.user
+        )));
+    }
+    let stop = || progress.is_cancelled();
+    let done = state.cloud.chessbase().connect(&l, &stop).and_then(|mut s| work(&mut s));
+    if matches!(done, Err(NetError::ChessBaseLoginExpired)) {
+        login::forget_rejected(state, &l.token);
+    }
+    done
+}
+
 /// Brings one cloud database's changes into `db`; what it did, in words.
 pub(crate) fn update_source(
     state: &AppState,
@@ -141,28 +197,9 @@ pub(crate) fn update_source(
     let SyncSourceDto::ChessBase { user, database, name } = source else {
         unreachable!("a ChessBase source")
     };
-    let l = login::login(state)
-        .map_err(|e| NetError::ChessBaseLogin(e.message))?
-        .ok_or(NetError::ChessBaseLoginExpired)?;
-    if !l.user.eq_ignore_ascii_case(user) {
-        // Another account's list wouldn't have it, which reads like "deleted".
-        return Err(NetError::ChessBaseLogin(format!(
-            "it's {user}'s database, and you're logged in as {}",
-            l.user
-        )));
-    }
     let id = database.parse().map_err(|_| NetError::NoSuchCloudDb)?;
-    let stop = || progress.is_cancelled();
     let open = || state.open_games(db);
-    let done = state
-        .cloud
-        .chessbase()
-        .connect(&l, &stop)
-        .and_then(|mut s| sync::update(&mut s, id, db, &open, progress));
-    if matches!(done, Err(NetError::ChessBaseLoginExpired)) {
-        login::forget_rejected(state, &l.token);
-    }
-    let u = done?;
+    let u = in_session(state, Some(user), progress, |s| sync::update(s, id, db, &open, progress))?;
     if u.cancelled {
         return Err(NetError::Cancelled);
     }
@@ -170,6 +207,142 @@ pub(crate) fn update_source(
         log::warn!("ChessBase cloud, {name}: {p}");
     }
     Ok(format!("{name}: {}", describe(&u)))
+}
+
+/// Sends one cloud database what is edited and new here; in words what it
+/// did, and whether all went.
+fn send_source(
+    state: &AppState,
+    db: &Mutex<Database>,
+    source: &SyncSourceDto,
+    add_new: bool,
+    progress: &dyn chess_db::Progress,
+) -> Result<(String, bool), NetError> {
+    let SyncSourceDto::ChessBase { user, database, name } = source else {
+        unreachable!("a ChessBase source")
+    };
+    let id = database.parse().map_err(|_| NetError::NoSuchCloudDb)?;
+    let open = || state.open_games(db);
+    let sent = in_session(state, Some(user), progress, |s| send::send(s, id, db, add_new, &open, progress))?;
+    for p in &sent.problems {
+        log::warn!("Sending to ChessBase cloud, {name}: {p}");
+    }
+    if sent.cancelled {
+        return Err(NetError::Cancelled);
+    }
+    Ok((format!("{name}: {}", describe_sent(&sent)), sent.problems.is_empty()))
+}
+
+/// The cloud databases the open database is a copy of, and its path.
+fn cloud_sources(state: &AppState, handle: u32) -> AppResult<(PathBuf, Vec<SyncSourceDto>)> {
+    let path = state.list_path(handle).ok_or_else(|| AppError::not_found(format!("database {handle}")))?;
+    let settings = state.settings.lock().expect("settings lock");
+    let mut sources = settings.synced(&path).map(|s| s.sources.clone()).unwrap_or_default();
+    sources.retain(|s| matches!(s, SyncSourceDto::ChessBase { .. }));
+    drop(settings);
+    Ok((path, sources))
+}
+
+/// How many games here aren't in ChessBase as they are, by the last update.
+#[tauri::command]
+pub async fn chessbase_unsent(app: AppHandle, handle: u32) -> AppResult<ChessBaseUnsentDto> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let db = state.db(handle)?;
+        let (_, sources) = cloud_sources(&state, handle)?;
+        let one = sources.len() == 1;
+        let mut unsent = ChessBaseUnsentDto { new: one.then_some(0), edited: 0 };
+        for source in &sources {
+            let SyncSourceDto::ChessBase { database, .. } = source else { continue };
+            let id = database.parse().map_err(|_| NetError::NoSuchCloudDb)?;
+            let (new, edited) = send::count(id, &db, one)?;
+            unsent.new = unsent.new.map(|n| n + new as u32);
+            unsent.edited += edited as u32;
+        }
+        Ok(unsent)
+    })
+    .await
+}
+
+/// Sends the open database's changes to its cloud databases, as a job: the
+/// games edited here, and the new ones if it's a copy of just one.
+#[tauri::command]
+pub async fn chessbase_send(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
+    let db = state.db(handle)?;
+    let (path, sources) = cloud_sources(&state, handle)?;
+    if sources.is_empty() {
+        return Err(AppError::invalid("This database isn't a copy of a ChessBase cloud database"));
+    }
+    let label = "Sending to ChessBase".to_owned();
+    let slot = claim_download(&app, &label)?;
+    Ok(state.jobs.spawn("chessbase", label, move |ctx| {
+        let _slot = slot;
+        send_all(&app.state::<AppState>(), &db, &path, &sources, ctx)
+    }))
+}
+
+/// Makes a new cloud database of the open one, which is its copy from then
+/// on, as a job.
+#[tauri::command]
+pub async fn chessbase_upload(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    handle: u32,
+    name: String,
+    auto: bool,
+) -> AppResult<u64> {
+    let db = state.db(handle)?;
+    let path = state.list_path(handle).ok_or_else(|| AppError::not_found(format!("database {handle}")))?;
+    if state.settings.lock().expect("settings lock").synced(&path).is_some_and(|s| !s.sources.is_empty()) {
+        return Err(AppError::invalid("This database gets its games from somewhere else already"));
+    }
+    let label = "Sending to ChessBase".to_owned();
+    let slot = claim_download(&app, &label)?;
+    Ok(state.jobs.spawn("chessbase", label, move |ctx| {
+        let _slot = slot;
+        let state = app.state::<AppState>();
+        let made = in_session(&state, None, ctx, |s| Ok((s.user().to_owned(), s.create_database(&name)?)));
+        let (user, d) = made.map_err(|e| match e {
+            NetError::Cancelled => JobError::Cancelled,
+            e => JobError::failed(e.to_string()),
+        })?;
+        let source = SyncSourceDto::ChessBase { user, database: d.id.to_string(), name: d.name };
+        // Whatever happens next, it's known which one it is: Send goes on.
+        state.update_settings(|s| {
+            s.set_sources(&path, vec![source.clone()], auto, None, LimitPolicyDto::default());
+        });
+        send_all(&state, &db, &path, &[source], ctx)
+    }))
+}
+
+fn send_all(
+    state: &AppState,
+    db: &Mutex<Database>,
+    path: &Path,
+    sources: &[SyncSourceDto],
+    ctx: &JobContext,
+) -> Result<String, JobError> {
+    let (mut said, mut all_went) = (Vec::new(), true);
+    for (n, source) in sources.iter().enumerate() {
+        let share = Share { ctx, before: n as u64, of: sources.len() as u64 };
+        match send_source(state, db, source, sources.len() == 1, &share) {
+            Ok((words, went)) => {
+                all_went &= went;
+                said.push(words);
+            }
+            Err(NetError::Cancelled) => {
+                note(state, path, "Cancelled while sending: Send goes on from there".into(), true);
+                return Err(JobError::Cancelled);
+            }
+            Err(e) => {
+                all_went = false;
+                said.push(format!("{}: {e}", source.describe()));
+            }
+        }
+    }
+    let message = said.join("; ");
+    note(state, path, message.clone(), !all_went);
+    if all_went { Ok(message) } else { Err(JobError::failed(message)) }
 }
 
 /// `name` as a file name on any system.
@@ -377,5 +550,10 @@ mod tests {
         let u = Update { added: 1, updated: 2, gone: 1, ..Update::default() };
         assert_eq!(describe(&u), "1 new game, 2 updated, 1 deleted in ChessBase (kept here)");
         assert_eq!(describe(&Update::default()), "nothing new");
+        let mut s = Sent { added: 2, changed: 1, ..Sent::default() };
+        assert_eq!(describe_sent(&s), "sent 2 new games, sent 1 edited here");
+        (s.added, s.changed) = (0, 0);
+        s.problems = vec!["A – B: why".into(), "C – D: why".into(), "E – F: why".into()];
+        assert_eq!(describe_sent(&s), "nothing sent, not sent: A – B: why | C – D: why (and 1 more)");
     }
 }

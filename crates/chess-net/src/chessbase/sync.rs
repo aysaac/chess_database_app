@@ -1,6 +1,6 @@
 //! A database's copy of ChessBase cloud databases (NET-15): the first
-//! download, and the updates that bring in what changed there. Nothing is
-//! sent.
+//! download, and the updates that bring in what changed there. An update
+//! sends nothing: that's [`super::send`].
 //!
 //! The database keeps, in `chessbase.json` in its folder, which of its
 //! games is which cloud game: the permanent id ([`GameUid`]), the number
@@ -22,6 +22,10 @@
 //! the place of the one here only if it's recognisably the same
 //! ([`Updater::same_game`]); in doubt it comes in as new, and the one here
 //! stays: a game twice is better than a game lost.
+//!
+//! A game being sent is noted first ([`Sending`]), by the content it will
+//! have there. ChessBase confirms nothing; the update that finds that
+//! content links it to the game here, also after a crash.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -37,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::game::{self, CloudGame};
+use super::write::keep_untold;
 use super::{CloudHeader, Session};
 use crate::NetError;
 
@@ -54,26 +59,59 @@ const BATCH_AGE: Duration = Duration::from_secs(2);
 const MAX_PROBLEMS: usize = 200;
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Links {
+pub(super) struct Links {
     version: u32,
     /// By the cloud database's id.
-    databases: HashMap<u64, Vec<Link>>,
+    pub databases: HashMap<u64, Vec<Link>>,
+    /// Games sent and not seen there yet, the same way.
+    #[serde(default)]
+    pub sending: HashMap<u64, Vec<Sending>>,
+}
+
+/// A game sent to the cloud, as its link will be once it's there.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Sending {
+    pub uid: String,
+    /// What it will be there, as [`digest`] tells it.
+    pub cloud: String,
+    /// The game it will be, whatever ChessBase makes of its other bytes.
+    there: String,
+    here: String,
+    exact: String,
+    who: String,
+    line: Line,
+}
+
+impl Sending {
+    /// `here` as it is here, `body` as it's sent.
+    pub fn new(uid: String, here: &Game, body: &[u8]) -> Result<Sending, NetError> {
+        let there = game::read(body)?.game;
+        Ok(Sending {
+            uid,
+            cloud: digest(body),
+            there: exact_digest(&there),
+            here: local_digest(here),
+            exact: exact_digest(here),
+            who: who(&there.headers),
+            line: Line::of(&there),
+        })
+    }
 }
 
 impl Default for Links {
     fn default() -> Links {
-        Links { version: VERSION, databases: HashMap::new() }
+        Links { version: VERSION, databases: HashMap::new(), sending: HashMap::new() }
     }
 }
 
 /// A cloud game and the game here that is it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Link {
-    uid: String,
-    number: u32,
+pub(super) struct Link {
+    pub uid: String,
+    pub number: u32,
     stamp: u64,
     /// The cloud's content, as [`digest`] tells it.
-    cloud: String,
+    pub cloud: String,
     /// The game here as the last update left it ([`local_digest`]): another
     /// now means it was edited here.
     here: String,
@@ -82,10 +120,10 @@ struct Link {
     exact: Option<String>,
     /// It's no longer in the cloud.
     #[serde(default)]
-    gone: bool,
+    pub gone: bool,
     /// It changed there while the game here was deleted.
     #[serde(default)]
-    behind: bool,
+    pub behind: bool,
     // What the cloud last sent, to know the game by. Notes from before
     // these get them at their next update.
     /// Its entry in the cloud's list, a digest.
@@ -171,6 +209,8 @@ pub struct Update {
     pub updated: u64,
     /// Changed on both sides: ChessBase's version is in as a game of its own.
     pub both: u64,
+    /// Sent from here, and now seen there.
+    pub arrived: u64,
     /// No longer in ChessBase since the last update; kept here.
     pub gone: u64,
     /// Changed in ChessBase but open in a tab: left for the next update.
@@ -185,6 +225,19 @@ pub struct Update {
 }
 
 impl Link {
+    /// Whether the game here is as the last update left it.
+    pub fn unedited(&self, here: &Game) -> bool {
+        match &self.exact {
+            Some(e) => *e == exact_digest(here),
+            None => self.here == local_digest(here),
+        }
+    }
+
+    /// The game here is as it should be: what differs has no place there.
+    pub fn settled(&mut self, here: &Game) {
+        (self.here, self.exact) = (local_digest(here), Some(exact_digest(here)));
+    }
+
     /// The cloud has the same content as `g`.
     fn is_now(&mut self, g: &Loaded) {
         (self.number, self.stamp, self.gone) = (g.number, g.stamp, false);
@@ -205,7 +258,7 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn digest(body: &[u8]) -> String {
+pub(super) fn digest(body: &[u8]) -> String {
     hex(&Sha256::digest(game::content(body)))
 }
 
@@ -230,7 +283,7 @@ fn exact_digest(game: &Game) -> String {
     hex(&all.finalize())
 }
 
-fn file_of(db: &Database) -> PathBuf {
+pub(super) fn file_of(db: &Database) -> PathBuf {
     db.path().join(FILE)
 }
 
@@ -238,7 +291,7 @@ fn io(e: std::io::Error) -> NetError {
     NetError::Db(e.into())
 }
 
-fn read_links(path: &Path) -> Result<Links, NetError> {
+pub(super) fn read_links(path: &Path) -> Result<Links, NetError> {
     let bad = |why: String| {
         NetError::Db(chess_db::DbError::Corrupt(format!("{} can't be read ({why})", path.display())))
     };
@@ -254,7 +307,7 @@ fn read_links(path: &Path) -> Result<Links, NetError> {
     Ok(links)
 }
 
-fn write_links(path: &Path, links: &Links) -> Result<(), NetError> {
+pub(super) fn write_links(path: &Path, links: &Links) -> Result<(), NetError> {
     let bytes = serde_json::to_vec(links).map_err(|e| io(e.into()))?;
     let temp = path.with_extension("json.tmp");
     let mut f = std::fs::File::create(&temp).map_err(io)?;
@@ -353,12 +406,37 @@ impl Updater<'_> {
         Ok(Some((id, db.row(id)?.deleted)))
     }
 
-    /// Whether the game here is as the last update left it.
-    fn unedited(link: &Link, here: &Game) -> bool {
-        match &link.exact {
-            Some(e) => *e == exact_digest(here),
-            None => link.here == local_digest(here),
+    /// Links a game that was sent from here; which link it is, if it's one.
+    fn arrived(&mut self, g: &Loaded) -> Option<usize> {
+        let sent = self.links.sending.get_mut(&self.id)?;
+        if sent.is_empty() {
+            return None;
         }
+        let its = exact_digest(&g.game);
+        let at = sent.iter().position(|s| s.cloud == g.cloud);
+        let s = sent.remove(at.or_else(|| sent.iter().position(|s| s.there == its))?);
+        let link = Link {
+            uid: s.uid,
+            number: g.number,
+            stamp: g.stamp,
+            cloud: g.cloud.clone(),
+            here: s.here,
+            exact: Some(s.exact),
+            gone: false,
+            behind: false,
+            entry: Some(g.entry.clone()),
+            who: Some(s.who),
+            line: Some(s.line),
+        };
+        self.done.arrived += 1;
+        let links = self.mine();
+        let at = links.iter().position(|l| l.uid == link.uid).unwrap_or(links.len());
+        if at < links.len() {
+            links[at] = link
+        } else {
+            links.push(link)
+        }
+        Some(at)
     }
 
     /// Fills in what links from an earlier version lack, from the game
@@ -373,7 +451,7 @@ impl Updater<'_> {
             }
             if let Some((id, _)) = Self::local(&mut db, link)? {
                 let here = db.read_game(id)?;
-                if Self::unedited(link, &here) {
+                if link.unedited(&here) {
                     link.exact = Some(exact_digest(&here));
                     link.who = Some(who(&here.headers));
                     link.line = Some(Line::of(&here));
@@ -452,8 +530,11 @@ impl Updater<'_> {
         now.behind = here.is_some_and(|(_, deleted)| deleted);
         if let Some((id, false)) = here {
             let local = db.read_game(id)?;
+            // What ChessBase has no place for stays.
+            let mut game = new.game.clone();
+            keep_untold(&local.headers, &mut game.headers);
             // Edited here, and not the same way there.
-            if !Self::unedited(&old, &local) && exact_digest(&local) != exact_digest(&new.game) {
+            if !old.unedited(&local) && exact_digest(&local) != exact_digest(&game) {
                 drop(db);
                 self.done.both += 1;
                 self.mine().remove(link);
@@ -465,7 +546,7 @@ impl Updater<'_> {
                 self.done.open += 1;
                 return Ok(());
             }
-            db.replace(id, &new.game)?;
+            db.replace(id, &game)?;
             let local = db.read_game(id)?;
             (now.here, now.exact) = (local_digest(&local), Some(exact_digest(&local)));
             self.done.updated += 1;
@@ -541,9 +622,11 @@ pub fn update(
     let mut since = Instant::now();
     let mut came = 0;
     let mut unread = HashSet::new();
+    let mut settled = Vec::new();
     let loaded = session.load(id, &wanted, |number, body| {
         came += 1;
         match up.read(by_header[&number], body.as_deref()) {
+            Some(g) if let Some(i) = up.arrived(&g) => settled.push(i),
             Some(g) => match back.get_mut(&g.cloud).and_then(|same| take(same, up.mine(), g.number)) {
                 Some(i) => up.mine()[i].is_now(&g),
                 None => batch.push(g),
@@ -577,6 +660,7 @@ pub fn update(
         return Ok(up.done);
     }
 
+    left.retain(|i| !settled.contains(i));
     if !straight_in {
         // Whatever ends it, the games replaced so far are noted.
         let settled = settle(&mut up, batch, &unread, left, open, progress);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SyncSourceDto } from "./bindings/SyncSourceDto";
-import { day, describeSource, endOfDay, hostOf, lastUpdate, nameFor } from "./sync.ts";
+import { day, describeSource, describeUnsent, endOfDay, hostOf, lastUpdate, nameFor } from "./sync.ts";
 
 const player: SyncSourceDto = {
   kind: "player",
@@ -38,6 +38,9 @@ test("sources are described in a few words", () => {
   };
   assert.equal(describeSource(server), "My games on chess.example.com");
   assert.equal(nameFor(server), "My games");
+  assert.equal(describeUnsent({ new: 1, edited: 0 }), "Not in ChessBase yet: 1 new game.");
+  assert.equal(describeUnsent({ new: 1200, edited: 3 }), "Not in ChessBase yet: 1,200 new games and 3 edited here.");
+  assert.equal(describeUnsent({ new: null, edited: 0 }), "ChessBase has the games as they are here.");
   const cloud: SyncSourceDto = { kind: "chessBase", user: "me", database: "7", name: "Openings" };
   assert.equal(describeSource(cloud), "Openings in ChessBase's cloud");
   assert.equal(nameFor(cloud), "Openings");

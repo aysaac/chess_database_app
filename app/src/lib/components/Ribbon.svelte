@@ -328,7 +328,7 @@
     <RibbonButton
       icon="cloud-download"
       label="Keep up to date…"
-      title="Choose where this database gets its games (a player on Lichess or Chess.com, a Lichess study, your server) and whether it updates when opened"
+      title="Choose where this database gets its games (a player on Lichess or Chess.com, a Lichess study, your server, ChessBase's cloud) and whether it updates when opened, or send its changes to ChessBase's cloud"
       {compact}
       disabled={!db.info}
       onclick={() => (syncDialog = true)}

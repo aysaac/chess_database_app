@@ -4,7 +4,9 @@
 // wrong password refused, the login, the picker, the download of two
 // databases, their cards in the library; then the editor window of one,
 // which updates on opening: the game that changed and the new one come in,
-// a game edited here stays, and Keep up to date… shows the login.
+// and Keep up to date… shows the login. Then a game edited and one made here
+// are sent with its Send button, and a database with no sources is put in
+// the cloud as a new one, in a window of its own.
 //
 // The script runs in every window (see library.js): the library's part
 // first, then the editor's.
@@ -84,6 +86,8 @@
   };
 
   const editor = async () => {
+    await until(() => db.info, "a database", 400);
+    if (db.info.name === "Mine") return upload();
     await until(() => db.info?.name === "Repertoire", "the database in its window", 400);
     // It updates on opening; the stand-in changed game 1 and added one.
     await until(() => db.info.games === 41 && db.syncInfo?.lastResult?.includes("updated"), () =>
@@ -98,7 +102,59 @@
     keep.click();
     await until(() => text().includes("Logged in to ChessBase as Tester"), () => "the login there: " + text());
     expect(text().includes("Repertoire in ChessBase's cloud"), text());
+    await until(() => text().includes("ChessBase has the games as they are here."), () => "nothing to send: " + text());
+    expect(button("Send to ChessBase", dialog()).disabled, "no sending of nothing");
     await shot("keep-up-to-date");
+    button("Cancel", dialog()).click();
+
+    // One edited, one new: sent from the same dialog.
+    const handle = db.info.handle;
+    const opened = await api.openGame(handle, 1, 1);
+    await api.setComment(opened.session, opened.cursorPath.at(-1), "after", "edited here");
+    await api.saveGame(opened.session, "replace");
+    const made = await api.newGame();
+    await api.playMove(made.session, "b2", "b3");
+    await api.saveGame(made.session, "new", handle);
+    await db.refresh();
+    keep.click();
+    await until(() => text().includes("Not in ChessBase yet: 1 new game and 1 edited here."), () => "the counts: " + text());
+    await until(() => !button("Send to ChessBase", dialog()).disabled, "the login, for Send");
+    await shot("to-send");
+    button("Send to ChessBase", dialog()).click();
+    const sent = "Repertoire: sent 1 new game, sent 1 edited here";
+    await until(() => db.syncInfo?.lastResult === sent, () => "sent: " + db.syncInfo?.lastResult, 400);
+    expect(db.info.games === 42, "no game twice: " + db.info.games);
+    await shot("sent");
+    keep.click();
+    await until(() => text().includes("ChessBase has the games as they are here."), () => "all sent: " + text());
+    button("Cancel", dialog()).click();
+
+    const mine = await api.createDb("__OUT__/Mine.chessdb");
+    await api.saveGame(made.session, "new", mine.handle);
+    await log("sending part passed");
+    await api.openEditorWindow("__OUT__/Mine.chessdb");
+  };
+
+  const upload = async () => {
+    // Three windows side by side: the ribbon's Database group is a menu.
+    const keep = () =>
+      [...document.querySelectorAll("button")].find(
+        (b) => b.checkVisibility() && (b.getAttribute("aria-label") ?? b.textContent).trim().startsWith("Keep up to date"),
+      );
+    if (!keep()) button("Database", document.querySelector(".ribbon > .groups")).click();
+    await until(() => keep() && !keep().disabled, "the ribbon's Keep up to date…");
+    keep().click();
+    await until(() => text().includes("Add a source"), "the sources");
+    [...dialog().querySelectorAll(".kinds label")].find((l) => l.textContent.includes("ChessBase cloud")).click();
+    await until(() => button("Make it in ChessBase and send", dialog()), () => "the upload: " + text());
+    await shot("upload");
+    button("Make it in ChessBase and send", dialog()).click();
+    await until(() => db.syncInfo?.lastResult === "Mine: sent 1 new game", () => "uploaded: " + db.syncInfo?.lastResult, 400);
+    await shot("uploaded");
+    await db.update();
+    expect(db.syncInfo.lastResult === "Mine: nothing new" && db.info.games === 1, db.syncInfo.lastResult);
+    const again = await api.chessbaseDatabases();
+    expect(again.filter((d) => d.name === "Mine").length === 1, "one Mine in the cloud");
     await log("done");
   };
 

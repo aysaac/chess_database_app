@@ -17,7 +17,7 @@
 //! And the self-hosted server (NET-03, [`server`]): signing in, its
 //! databases, and a local copy of one kept up to date.
 //! And ChessBase's cloud (NET-15, [`chessbase`]): logging in, the account's
-//! databases, and local copies of them kept up to date.
+//! databases, local copies of them kept up to date, and sending games.
 
 pub mod chessbase;
 mod chesscom;
@@ -254,6 +254,9 @@ pub enum NetError {
         "the ChessBase account has no such cloud database any more: it was deleted, or isn't shared with you"
     )]
     NoSuchCloudDb,
+    /// It didn't take a change, in words.
+    #[error("ChessBase didn't take it: {0}")]
+    ChessBaseRefused(String),
 }
 
 /// A server's message after its error, if it sent one.

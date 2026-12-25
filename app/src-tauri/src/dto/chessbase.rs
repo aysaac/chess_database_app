@@ -30,6 +30,17 @@ pub struct CloudDbDto {
     pub here: Option<String>,
 }
 
+/// Games of a copy that aren't in ChessBase as they are here.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChessBaseUnsentDto {
+    /// `None` for a copy of several cloud databases: a new game could be
+    /// for any of them, so none is sent.
+    pub new: Option<u32>,
+    pub edited: u32,
+}
+
 /// A cloud database to download.
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

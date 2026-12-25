@@ -2,6 +2,7 @@
 import type { DbSyncDto } from "./bindings/DbSyncDto";
 import type { LimitPolicyDto } from "./bindings/LimitPolicyDto";
 import type { ChessBaseAccountDto } from "./bindings/ChessBaseAccountDto";
+import type { ChessBaseUnsentDto } from "./bindings/ChessBaseUnsentDto";
 import type { CloudDbDto } from "./bindings/CloudDbDto";
 import type { CloudPickDto } from "./bindings/CloudPickDto";
 import type { ServerAccountDto } from "./bindings/ServerAccountDto";
@@ -320,7 +321,7 @@ export const api = {
   studySyncResolve: (handle: number, uid: string, choice: SyncChoiceDto) =>
     invoke<number>("study_sync_resolve", { handle, uid, choice }),
 
-  // ChessBase's cloud (NET-15): read only.
+  // ChessBase's cloud (NET-15).
   /** Who is logged in to ChessBase (doesn't read the credential store). */
   chessbaseAccount: () => invoke<ChessBaseAccountDto>("chessbase_account"),
   /** Logs in with a name and password, used once: the app keeps ChessBase's token. */
@@ -332,6 +333,13 @@ export const api = {
   /** Copies cloud databases into new ones in `folder` (all into one named `together`), as a job. */
   chessbaseDownload: (picks: CloudPickDto[], folder: string, together: string | null, auto: boolean) =>
     invoke<number>("chessbase_download", { picks, folder, together, auto }),
+  /** How many games of a cloud copy aren't in ChessBase as they are here (asks nobody: by the last update). */
+  chessbaseUnsent: (handle: number) => invoke<ChessBaseUnsentDto>("chessbase_unsent", { handle }),
+  /** Updates a cloud copy, then sends what is edited and new here, as a job. */
+  chessbaseSend: (handle: number) => invoke<number>("chessbase_send", { handle }),
+  /** Makes a new cloud database of an open one, which is its copy from then on, as a job. */
+  chessbaseUpload: (handle: number, name: string, auto: boolean) =>
+    invoke<number>("chessbase_upload", { handle, name, auto }),
   // Databases kept up to date, and the sign-in to the self-hosted server (NET-01, IO-10, NET-03).
   /** Who is signed in to the server, or the address to offer (doesn't read the credential store). */
   serverAccount: () => invoke<ServerAccountDto>("server_account"),

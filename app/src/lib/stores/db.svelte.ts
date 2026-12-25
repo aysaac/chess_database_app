@@ -353,6 +353,20 @@ class DbStore {
     return done;
   }
 
+  /** Sends a ChessBase cloud copy's changes there (NET-15): only ever on request. */
+  async sendToChessBase(): Promise<JobDto | null> {
+    const done = await this.#addGames((handle) => api.chessbaseSend(handle));
+    await this.loadSync();
+    return done;
+  }
+
+  /** Makes a new cloud database of this one, which is its copy from then on. */
+  async uploadToChessBase(name: string, auto: boolean): Promise<JobDto | null> {
+    const done = await this.#addGames((handle) => api.chessbaseUpload(handle, name, auto));
+    await this.loadSync();
+    return done;
+  }
+
   /**
    * A database that keeps up to date on its own updates when it's opened,
    * and one made from a source that never was starts its first update now.

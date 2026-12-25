@@ -29,6 +29,17 @@ export function hostOf(url: string): string {
   return url.replace(/^[a-z]+:\/\//i, "");
 }
 
+/** What a ChessBase cloud copy has that ChessBase hasn't (NET-15), in words. */
+export function describeUnsent(unsent: { new: number | null; edited: number }): string {
+  const fresh = unsent.new ?? 0;
+  const parts = [
+    ...(fresh ? [`${fresh.toLocaleString("en-US")} new ${fresh === 1 ? "game" : "games"}`] : []),
+    ...(unsent.edited ? [`${unsent.edited.toLocaleString("en-US")} edited here`] : []),
+  ];
+  if (!parts.length) return "ChessBase has the games as they are here.";
+  return `Not in ChessBase yet: ${parts.join(" and ")}.`;
+}
+
 /** What a source is, in a few words. */
 export function describeSource(source: SyncSourceDto): string {
   switch (source.kind) {
