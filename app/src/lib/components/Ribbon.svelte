@@ -425,9 +425,17 @@
   </div>
   <div class="col">
     <RibbonButton
+      icon="graduation-cap"
+      label="Replay training"
+      title="Show the Replay training tab: guess the moves of the game on the board"
+      {compact}
+      aria-pressed={panels.isShowing("training")}
+      onclick={() => panels.show("training")}
+    />
+    <RibbonButton
       icon="layout-dashboard"
       label="Reset layout"
-      title="Put the panels back where they start: Notation, Opening tree and Reference on the right, the game list at the bottom"
+      title="Put the panels back where they start: Notation, Opening tree, Reference and Replay training on the right, the game list at the bottom"
       {compact}
       onclick={() => panels.reset()}
     />

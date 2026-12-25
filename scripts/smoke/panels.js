@@ -51,11 +51,17 @@
     tab(id)?.getAttribute("aria-selected") === "true" &&
     tab(id)?.tabIndex === 0 &&
     shown(panel(id)) &&
-    ["notation", "tree", "reference"].filter((o) => o !== id).every((o) => !shown(panel(o)) && tab(o).tabIndex === -1);
+    ["notation", "tree", "reference", "training"].filter((o) => o !== id).every((o) => !shown(panel(o)) && tab(o).tabIndex === -1);
   window.addEventListener("error", (e) => log("window error: " + e.message));
   window.addEventListener("unhandledrejection", (e) =>
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
+
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
 
   // Every tree query the app makes.
   let queries = 0;
@@ -76,13 +82,13 @@
   try {
     if (phase === "tabs") {
       await log("start");
-      // Fresh settings: Notation shows, the Opening tree and Reference (OPEN-14) tabs are next to it.
+      // Fresh settings: Notation shows, the Opening tree, Reference (OPEN-14) and Replay training (TRN-03) tabs are next to it.
       const strip = $("#panel-tab-notation")?.closest("[role='tablist']");
       expect(strip?.getAttribute("aria-label") === "Panels" && strip.closest("#dock-right"),
         "a panel tab strip on the right side");
       const tabs = [...strip.querySelectorAll("[role='tab']")];
       const labels = tabs.map((t) => t.querySelector(".label:not([aria-hidden])")?.textContent.trim()).join(" | ");
-      expect(labels === "Notation | Opening tree | Reference", "Notation, Opening tree and Reference tabs, got " + labels);
+      expect(labels === "Notation | Opening tree | Reference | Replay training", "Notation, Opening tree, Reference and Replay training tabs, got " + labels);
       for (const t of tabs) {
         const p = document.getElementById(t.getAttribute("aria-controls"));
         expect(p?.getAttribute("role") === "tabpanel" && p.getAttribute("aria-labelledby") === t.id,
@@ -163,9 +169,9 @@
         ["ArrowLeft", "notation", "← shows Notation"],
         ["ArrowRight", "tree", "→ shows Opening tree"],
         ["Home", "notation", "Home shows Notation"],
-        ["End", "reference", "End shows Reference, the last tab"],
-        ["ArrowLeft", "tree", "← back to Opening tree"],
-        ["ArrowRight", "reference", "→ shows Reference"],
+        ["End", "training", "End shows Replay training, the last tab"],
+        ["ArrowLeft", "reference", "← back to Reference"],
+        ["ArrowRight", "training", "→ shows Replay training"],
         ["ArrowRight", "notation", "→ wraps to Notation"],
       ]) {
         key(document.activeElement, k);
@@ -206,6 +212,8 @@
       // and queries for the reopened database.
       await log("after the reload: the saved layout");
       await until(() => showing("tree"), "the Opening tree tab restored");
+      // An editor window (DB-07) doesn't reopen its database by itself.
+      if (!db.info) await db.openAt(OUT + "/panels.chessdb");
       await until(() => db.info && tree.current && tree.data.fen === game.view?.fen && tree.data.total.games === 4,
         "the tree of the reopened database", 10000);
       await shot("p05-restored");

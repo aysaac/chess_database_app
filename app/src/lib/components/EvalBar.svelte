@@ -2,10 +2,13 @@
   import { formatEval, parseEval } from "../format";
   import { analysis, whiteChance } from "../stores/analysis.svelte";
   import { game } from "../stores/game.svelte";
+  import { training } from "../stores/training.svelte";
 
   // The engine's current evaluation, else the one stored with the move
   // (`[%eval]`, e.g. from Lichess or a blunder check).
   const shown = $derived.by(() => {
+    // Replay training (TRN-03) has its own engine.
+    if (training.active) return training.state?.eval ?? null;
     const line = analysis.current?.lines[0];
     if (line) return line.eval;
     const view = game.view;

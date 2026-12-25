@@ -12,6 +12,7 @@ use crate::dto::{ImportReportDto, LinesDto};
 use crate::engines::Analysis;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::settings::{DbView, FilterStep, SavedFilter, Settings};
+use crate::training::Training;
 
 pub type SharedDb = Arc<Mutex<Database>>;
 
@@ -184,11 +185,13 @@ pub struct Session {
     /// loads its page again (`drop_window_sessions`), as its tabs do. None
     /// outside a window (tests).
     pub page: Option<Page>,
+    /// The replay training of this game (TRN-03), once started.
+    pub training: Option<Training>,
 }
 
 impl Session {
     pub fn new(editor: GameEditor, source: Option<(u32, GameId)>) -> Session {
-        Session { editor, source, home: None, sent_revision: None, page: None }
+        Session { editor, source, home: None, sent_revision: None, page: None, training: None }
     }
 
     /// This session, as a tab of `page`.

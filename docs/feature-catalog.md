@@ -267,13 +267,41 @@ Two sides of one program:
 |---|---|---|---|---|---|
 | TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M) |
 | TRN-02 | Puzzles from your own mistakes (auto-extracted) | — | P3 | ANL-03 | Strong differentiator |
-| TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | |
+| TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | The Replay training tab, see [TRN-03 replay training](#trn-03-replay-training) |
 | TRN-04 | Training-annotation quiz mode (plays GAME-10 content) | CB | P3 | GAME-10 | |
 | TRN-05 | Endgame trainer: play out positions vs tablebase | FR | P3 | ENG-08 | |
 | TRN-06 | Opening drills (= OPEN-08) | CB | P2 | OPEN-08 | |
 | TRN-07 | Video courses synced to board (ChessBase media format) | CB+FR | P5 | GAME-13 | Content ecosystem. A course's texts, games, databases and positions are read (`docs/courses.md`); its videos and exercises are left to ChessBase |
 | TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | |
 | TRN-09 | Unified spaced-repetition scheduler for all training types | — | P3 | TRN-01, OPEN-08 | |
+
+#### TRN-03 replay training
+
+The Replay training tab, after ChessBase's: guess the moves of the game on
+the main board, for White, Black or both. The rules are in
+`crates/chess-engine/src/training.rs`.
+
+- **Points:** 10 a move. ChessBase doesn't publish its formula, so this one
+  is ours, on winning chances (the scale of the blunder check): the game's
+  move, or one that loses hardly more than it, gets 10; a worse one 1–9; a
+  mistake or blunder 0, with the refutation and another try. The first try
+  decides.
+- **Tactical moves** are positions where one move is far better than any
+  other. **Losing mistakes** turn a playable position into a lost one.
+- **Hints** cost nothing and get clearer: the idea, whether it's forcing,
+  the piece, the square. With Hints on they come by themselves, except in
+  the opening and at a tactical moment (which it says).
+- **Radar board:** the position three moves later, shown by itself in the
+  opening.
+- **Analyse** tries moves on the board; **Calculate** does with the pieces
+  standing still (part of TRN-08). **Read** steps through the comments.
+- **Repertoire** counts the game's variations as right too and goes through
+  every line (a start on OPEN-08; nothing is remembered between sessions).
+- **Saving** adds other guesses and lines as variations. Unlike ChessBase
+  it keeps the game's own comments, and Undo takes it out.
+- **Not built:** Talk (spoken comments; the user doesn't want it) and
+  Assisted analysis (coloured squares, a feature of its own in ChessBase).
+  A training lasts until its game is closed; it isn't saved.
 
 ### UI — Board & windows
 

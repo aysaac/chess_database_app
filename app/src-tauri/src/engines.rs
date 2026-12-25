@@ -580,7 +580,7 @@ fn bound_name(bound: Bound) -> &'static str {
     }
 }
 
-fn eval_dto(score: chess_engine::Score) -> EvalDto {
+pub fn eval_dto(score: chess_engine::Score) -> EvalDto {
     match score {
         chess_engine::Score::Cp(cp) => EvalDto { cp: Some(cp), mate: None },
         chess_engine::Score::Mate(n) => EvalDto { cp: None, mate: Some(n) },

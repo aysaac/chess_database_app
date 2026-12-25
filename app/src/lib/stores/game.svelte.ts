@@ -129,7 +129,16 @@ export type GameTab = {
 /** How to show a newly loaded game. */
 type OpenMode = "auto" | "tab" | "replace";
 
+/** What takes the board's moves and the arrow keys while it's active: replay training (TRN-03). */
+export interface Trainer {
+  readonly active: boolean;
+  play(orig: string, dest: string, promotion: string | null): Promise<void>;
+  step(dir: StepDto): Promise<unknown>;
+}
+
 class GameStore {
+  /** Set by the training store, which knows this one. */
+  trainer: Trainer | null = null;
   /** Open games, in tab order. The store's `view`, `notation` and `listIndex` are the active tab's. */
   tabs = $state<GameTab[]>([]);
   activeSession = $state<number | null>(null);
@@ -430,8 +439,18 @@ class GameStore {
     if (row) await this.open(db.info.handle, row.id, index + delta, "replace");
   }
 
-  step(dir: StepDto) {
+  step(dir: StepDto): Promise<unknown> {
+    return this.trainer?.active ? this.trainer.step(dir) : this.stepGame(dir);
+  }
+
+  /** Steps through the game, also while it's trained. */
+  stepGame(dir: StepDto) {
     return this.#run((s) => api.step(s, dir));
+  }
+
+  /** Shows a view that a training command answered with. */
+  show(view: GameViewDto) {
+    this.#apply(view);
   }
 
   goto(node: number) {
@@ -440,6 +459,8 @@ class GameStore {
 
   /** Steps forward, or offers the next moves when the game splits here. */
   forward() {
+    // The picker would show the moves to guess.
+    if (this.trainer?.active) return this.step("forward");
     const view = this.view;
     const moves = this.notation?.moves ?? [];
     const next = view?.cursorPath.length ? moveAfter(moves, view.cursor) : moves[0];
@@ -464,6 +485,7 @@ class GameStore {
     promotion: string | null = null,
     policy: VariationPolicyDto | null = null,
   ) {
+    if (this.trainer?.active) return this.trainer.play(orig, dest, promotion);
     const session = this.session;
     if (session === null) return;
     try {
@@ -593,6 +615,8 @@ class GameStore {
   }
 
   setShapes(shapes: ShapeDto[]) {
+    // Drawings made while guessing aren't the game's.
+    if (this.trainer?.active) return;
     return this.#run((s) => api.setShapes(s, shapes));
   }
 

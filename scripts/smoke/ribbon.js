@@ -97,7 +97,7 @@
     for (const label of ["Paste game", "Paste position", "Copy game", "Copy position", "Board image", "New game",
       "More ways to start a game", "Save", "Save as new…", "Undo", "Redo", "Find games", "Go to position…", "Analyze",
       "Blunder check…", "Engines…", "New database", "Open database", "Recent", "Import games", "Export PGN",
-      "Notation", "Opening tree", "Reference", "Reset layout"]) {
+      "Notation", "Opening tree", "Reference", "Replay training", "Reset layout"]) {
       const b = rb(label);
       expect(b, "a ribbon button " + label);
       expect(b.title, label + " has a tooltip");

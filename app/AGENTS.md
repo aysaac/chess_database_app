@@ -96,6 +96,16 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   no notice when done or cancelled (`jobs.svelte.ts`): the tab cancels it
   whenever the board leaves the position, and shows its own progress.
 
+### Replay training (TRN-03)
+- **While `training.active`, the board and the arrow keys aren't the
+  game's.** `game.play`, `step` and `forward` go to `game.trainer` (the
+  training store); use `game.stepGame` to move in the game itself.
+- **A new panel that shows moves gives the guess away.** Add it to
+  `training.covers`. The same goes for anything drawn on the board: it
+  belongs in `Board.svelte`'s training branch, or not at all.
+- **Answers can overtake each other** (the engine thinks for seconds):
+  every `TrainingDto` has a `seq`, and the store drops an older one.
+
 ### Searching several databases (SRCH-13)
 - **Its results are a list of their own**, `SearchResults.svelte` (the
   list pane's Search results tab), not `GameList`, whose selection, drags

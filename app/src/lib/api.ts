@@ -75,6 +75,11 @@ import type { StepDto } from "./bindings/StepDto";
 import type { ThreatDto } from "./bindings/ThreatDto";
 import type { TreeDto } from "./bindings/TreeDto";
 import type { UiPrefChangeDto } from "./bindings/UiPrefChangeDto";
+import type { TrainingDto } from "./bindings/TrainingDto";
+import type { TrainingModeDto } from "./bindings/TrainingModeDto";
+import type { TrainingMoveDto } from "./bindings/TrainingMoveDto";
+import type { TrainingOptionsDto } from "./bindings/TrainingOptionsDto";
+import type { TrainingStepDto } from "./bindings/TrainingStepDto";
 import type { UiPrefsDto } from "./bindings/UiPrefsDto";
 import type { VariationPolicyDto } from "./bindings/VariationPolicyDto";
 
@@ -247,6 +252,30 @@ export const api = {
     invoke<GameViewDto>("add_engine_line", { session, moves, comment, goto }),
   blunderCheck: (session: number, engine: string | null, movetimeMs: number) =>
     invoke<number>("blunder_check", { session, engine, movetimeMs }),
+
+  // Replay training (TRN-03).
+  trainingStart: (session: number, options: TrainingOptionsDto | null) =>
+    invoke<TrainingStepDto>("training_start", { session, options }),
+  trainingStop: (session: number) => invoke<TrainingStepDto>("training_stop", { session }),
+  trainingState: (session: number) => invoke<TrainingDto | null>("training_state", { session }),
+  trainingOptions: (session: number, options: TrainingOptionsDto) =>
+    invoke<TrainingStepDto>("training_options", { session, options }),
+  /** Answers when the engine has looked at the position (seconds). */
+  trainingThink: (session: number) => invoke<TrainingDto | null>("training_think", { session }),
+  trainingMove: (session: number, orig: string, dest: string, promotion: string | null = null) =>
+    invoke<TrainingMoveDto>("training_move", { session, orig, dest, promotion }),
+  trainingReply: (session: number, node: number) => invoke<TrainingStepDto>("training_reply", { session, node }),
+  trainingShow: (session: number) => invoke<TrainingStepDto>("training_show", { session }),
+  trainingHint: (session: number) => invoke<TrainingStepDto>("training_hint", { session }),
+  trainingMode: (session: number, mode: TrainingModeDto) =>
+    invoke<TrainingStepDto>("training_mode", { session, mode }),
+  trainingGotoLine: (session: number, node: number) =>
+    invoke<TrainingStepDto>("training_goto_line", { session, node }),
+  trainingStepLine: (session: number, dir: StepDto) =>
+    invoke<TrainingStepDto>("training_step_line", { session, dir }),
+  trainingDeleteLine: (session: number) => invoke<TrainingStepDto>("training_delete_line", { session }),
+  trainingSave: (session: number) => invoke<TrainingStepDto>("training_save", { session }),
+  trainingRestart: (session: number) => invoke<TrainingStepDto>("training_restart", { session }),
 
   recentDatabases: () => invoke<RecentDbDto[]>("recent_databases"),
   forgetRecentDatabase: (path: string) => invoke<void>("forget_recent_database", { path }),

@@ -2,23 +2,34 @@
   import { analysis } from "../stores/analysis.svelte";
   import { game } from "../stores/game.svelte";
   import type { PanelId } from "../stores/panels.svelte";
+  import { training } from "../stores/training.svelte";
   import AnalysisPane from "./AnalysisPane.svelte";
   import ListPane from "./ListPane.svelte";
   import NotationPanel from "./NotationPanel.svelte";
   import OpeningTree from "./OpeningTree.svelte";
   import ReferencePanel from "./ReferencePanel.svelte";
+  import TrainingPanel from "./TrainingPanel.svelte";
 
   // What a panel (UI-19) shows.
   let { id }: { id: PanelId } = $props();
 </script>
 
-{#if id === "notation"}
+{#if training.covers(id)}
+  <!-- It would give the moves to guess away (TRN-03). -->
+  <p class="engine-off covered">
+    <span>Hidden while you guess the moves.</span>
+    <button title="Pause the training and show it" onclick={() => (training.paused = true)}>Show</button>
+  </p>
+{:else if id === "notation"}
   <NotationPanel />
 {:else if id === "tree"}
   <OpeningTree />
 {:else if id === "reference"}
   <!-- The Reference tab (OPEN-14). -->
   <ReferencePanel />
+{:else if id === "training"}
+  <!-- Replay training (TRN-03). -->
+  <TrainingPanel />
 {:else if id === "analysis"}
   <!-- The engine's lines (ENG-02), while it runs. Its tab stays (UI-04: it
        can be dragged), with a line saying the engine is off. -->
