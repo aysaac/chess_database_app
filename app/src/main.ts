@@ -92,6 +92,9 @@ async function exposeStores() {
   // Files dropped on the window (IO-09).
   const { fileDrop } = await import("./lib/stores/fileDrop.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { fileDrop });
+  // The online trees (OPEN-02).
+  const { explorer } = await import("./lib/stores/explorer.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { explorer });
   // The search across databases (SRCH-13), and courses (TRN-07).
   const { course } = await import("./lib/stores/course.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { cross, course });

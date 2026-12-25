@@ -137,6 +137,19 @@ pub(crate) fn positions(start: &Chess, moves: &[Move]) -> Vec<LinePositionDto> {
     out
 }
 
+/// After how many of `moves` from `start` the position with the hash
+/// `target` is first on the board (compared as the index does).
+pub(crate) fn reaches(start: &Chess, moves: &[Move], target: u64) -> Option<u32> {
+    let mut pos = start.clone();
+    if position::hash(&pos) == target {
+        return Some(0);
+    }
+    moves.iter().zip(1..).find_map(|(&m, ply)| {
+        pos.play_unchecked(m);
+        (position::hash(&pos) == target).then_some(ply)
+    })
+}
+
 fn line_dto(pos: &Chess, line: &Line) -> ReferenceLineDto {
     let s = &line.stats;
     ReferenceLineDto {
@@ -241,19 +254,6 @@ fn line_of_game(state: &AppState, handle: u32, game: u32, session: u32) -> AppRe
     let row = db.row(game)?;
     let (start, moves) = game_mainline(&db, game)?;
     drop(db);
-    let positions = positions(&start, &moves);
-    // The same position as the board's, as the index compares them.
-    let mut pos = start;
-    let mut at = (position::hash(&pos) == target).then_some(0);
-    for (i, &m) in moves.iter().enumerate() {
-        if at.is_some() {
-            break;
-        }
-        pos.play_unchecked(m);
-        if position::hash(&pos) == target {
-            at = Some(i as u32 + 1);
-        }
-    }
     Ok(GameLineDto {
         id: row.id,
         year: year_of(&row.date),
@@ -263,8 +263,8 @@ fn line_of_game(state: &AppState, handle: u32, game: u32, session: u32) -> AppRe
         black_elo: row.black_elo,
         result: row.result.as_str().to_owned(),
         event: row.event,
-        positions,
-        start: at.unwrap_or(0),
+        positions: positions(&start, &moves),
+        start: reaches(&start, &moves, target).unwrap_or(0),
     })
 }
 

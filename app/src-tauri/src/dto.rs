@@ -9,6 +9,8 @@ pub mod chessbase;
 pub mod course;
 /// Files dropped on a window (IO-09).
 pub mod drop;
+/// Lichess's opening explorer (OPEN-02).
+pub mod explorer;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
 /// Material search (SRCH-06).

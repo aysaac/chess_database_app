@@ -6,13 +6,17 @@
   // table, the main variations, and the top games with the mini board, side
   // by side when the tab is wide and stacked when it's narrow (a container
   // query). It reads the reference database, or the open one when none is
-  // set, and says so.
+  // set, and says so; or an online tree (OPEN-02, OnlineTree.svelte), picked
+  // in the header.
   import { untrack } from "svelte";
   import { formatCount } from "../format";
   import { db } from "../stores/db.svelte";
+  import { explorer } from "../stores/explorer.svelte";
   import { game } from "../stores/game.svelte";
+  import type { ReferenceSource } from "../explorer";
   import { DEFAULT_SIZES, reference, type ReferenceSizes } from "../stores/reference.svelte";
   import MiniBoard from "./MiniBoard.svelte";
+  import OnlineTree from "./OnlineTree.svelte";
   import ReferenceLines from "./ReferenceLines.svelte";
   import ReferenceMoves from "./ReferenceMoves.svelte";
   import TopGames from "./TopGames.svelte";
@@ -21,7 +25,7 @@
   // it's shown, then again when the position, the database or its index
   // changes. Hidden, it drops what it asked for.
   $effect(() => {
-    if (!reference.showing) {
+    if (!reference.showing || explorer.online) {
       untrack(() => reference.hide());
       return;
     }
@@ -38,10 +42,12 @@
     return () => clearTimeout(t);
   });
 
-  // A move on the main board takes the mini board back to its position.
+  // A move on the main board takes the mini board back to its position, and
+  // so does another source.
   const boardFen = $derived(game.view?.fen);
   $effect(() => {
     void boardFen;
+    void explorer.source;
     untrack(() => reference.reset());
   });
 
@@ -50,6 +56,12 @@
   const data = $derived(reference.current ?? reference.stale);
   const stale = $derived(!reference.current && !!data);
   const target = $derived(reference.target);
+
+  const found = $derived(explorer.current ?? explorer.stale);
+
+  function onSource(e: Event) {
+    explorer.source = (e.currentTarget as HTMLSelectElement).value as ReferenceSource;
+  }
 
   // ---- section sizes ---------------------------------------------------
 
@@ -117,23 +129,37 @@
   <header>
     <!-- "Mega 2019 · E05 Catalan, open · 14,276 games" -->
     <span class="name"
-      >{#if target}<span class="db">{target.name}</span>{/if}{#if data?.opening}{" · "}{data.opening.eco}
+      >{#if explorer.online}{#if found}{#if found.opening}{found.opening.eco}
+            {found.opening.name}{" · "}{/if}{formatCount(found.total.games)}
+          {found.total.games === 1 ? "game" : "games"}{/if}{:else}{#if target}<span class="db">{target.name}</span>{/if}{#if data?.opening}{" · "}{data.opening.eco}
         {data.opening.name}{/if}{#if data}{" · "}{formatCount(data.total.games)}
-        {data.total.games === 1 ? "game" : "games"}{/if}</span
+        {data.total.games === 1 ? "game" : "games"}{/if}{/if}</span
     >
-    <button
+    <select
+      aria-label="Where the Reference tab looks"
+      title="A database of yours, or Lichess's opening explorer: the positions on the board are then sent to Lichess"
+      value={explorer.source}
+      onchange={onSource}
+    >
+      <option value="database">{target?.name ?? "My database"}</option>
+      <option value="masters">Lichess: masters</option>
+      <option value="lichess">Lichess: all players</option>
+    </select>
+    {#if !explorer.online}<button
       disabled={!target || !game.view || db.searching}
       title={target?.reference && target.handle !== db.info?.handle
         ? `Open ${target.name} in the game list with the games that reach this position`
         : "Show the games that reach this position in the game list"}
       onclick={() => reference.findGames()}>Find games</button
-    >
+    >{/if}
   </header>
-  {#if reference.fallbackNote}
+  {#if reference.fallbackNote && !explorer.online}
     <p class="fallback" role="note">{reference.fallbackNote}</p>
   {/if}
 
-  {#if !target}
+  {#if explorer.online}
+    <OnlineTree />
+  {:else if !target}
     <p class="note">
       Open a database, or choose a reference database in the ribbon's Reference group, to see which moves
       were played here, by whom and in which games.
@@ -233,6 +259,12 @@
   .name .db {
     color: var(--ink);
     font-weight: 600;
+  }
+
+  header select {
+    max-width: 16em;
+    min-width: 0;
+    padding: 1px 4px;
   }
 
   header button {

@@ -18,9 +18,11 @@
 //! databases, and a local copy of one kept up to date.
 //! And ChessBase's cloud (NET-15, [`chessbase`]): logging in, the account's
 //! databases, local copies of them kept up to date, and sending games.
+//! And Lichess's opening explorer (OPEN-02, [`explorer`]).
 
 pub mod chessbase;
 mod chesscom;
+pub mod explorer;
 mod http;
 pub mod keys;
 mod lichess;

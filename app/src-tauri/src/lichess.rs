@@ -222,6 +222,12 @@ pub fn account(state: &AppState) -> LichessAccountDto {
     LichessAccountDto::new(user.as_ref().map(|u| u.username.as_str()), user.is_some())
 }
 
+/// The login if its token is at hand: never reads the credential store,
+/// which may ask the user to unlock it.
+pub fn known_login(state: &AppState) -> Option<Login> {
+    state.lichess.login.lock().expect("lichess lock").as_ref().map(|(login, _)| login.clone())
+}
+
 /// The login, reading the token from the credential store the first time.
 /// `None` when nobody is logged in, or the store no longer has the token
 /// (which logs out). A store that can't be read leaves the login as it is.

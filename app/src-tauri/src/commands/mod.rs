@@ -11,6 +11,7 @@ pub mod dbview;
 pub mod drop;
 pub mod duplicates;
 pub mod engine;
+pub mod explorer;
 pub mod game;
 pub mod image;
 pub mod jobs;
