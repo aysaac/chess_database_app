@@ -11,6 +11,7 @@
   import { pasteGame, pastePosition } from "../paste";
   import { analysis } from "../stores/analysis.svelte";
   import { batch } from "../stores/batch.svelte";
+  import { clip } from "../stores/clip.svelte";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
@@ -61,6 +62,7 @@
     { id: "reference", label: "Reference", icon: "library", body: referenceGroup },
     { id: "analysis", label: "Analysis", icon: "cpu", body: analysisGroup },
     { id: "database", label: "Database", icon: "database", body: databaseGroup },
+    { id: "clip", label: "Clip", icon: "clipboard-paste", body: clipGroup },
     { id: "view", label: "View", icon: "panel-right", body: viewGroup },
   ];
   const N = groups.length;
@@ -426,6 +428,42 @@
       primary={studySync.pending > 0}
       disabled={!db.info}
       onclick={() => studySync.open()}
+    />
+  </div>
+{/snippet}
+
+{#snippet clipGroup(compact: boolean)}
+  <div class="col">
+    <RibbonButton
+      icon="clipboard-paste"
+      label="Add game to clip"
+      title="Add the game on the board to the clip database, the scratch database that is always there. To add several games, select them in the list and use the menu"
+      {compact}
+      disabled={!game.view}
+      onclick={() => void clip.addGame()}
+    />
+    <RibbonButton
+      icon="folder-open"
+      label="Open clip"
+      title="Show the clip database in the game list"
+      {compact}
+      onclick={() => void clip.open()}
+    />
+  </div>
+  <div class="col">
+    <RibbonButton
+      icon="save-plus"
+      label="Save clip as…"
+      title="Save the games of the clip as a new database; the clip keeps them"
+      {compact}
+      onclick={() => void clip.saveAs()}
+    />
+    <RibbonButton
+      icon="copy-x"
+      label="Empty clip"
+      title="Remove every game from the clip (they stay in the databases they came from)"
+      {compact}
+      onclick={() => void clip.empty()}
     />
   </div>
 {/snippet}

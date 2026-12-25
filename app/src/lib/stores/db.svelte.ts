@@ -958,6 +958,11 @@ class DbStore {
     }
   }
 
+  /** Starts adding the selected rows to the clip database (DB-14); resolves with the job. */
+  clipRows(ranges: Ranges): Promise<number> {
+    return this.#onRows(ranges, (h, sel) => api.clipAddRows(h, sel));
+  }
+
   /** Asks where to create a database, then copies or moves the selected rows into it. */
   async copyRowsToNewDialog(ranges: Ranges, mode: CopyModeDto): Promise<JobDto | null> {
     const path = await save({

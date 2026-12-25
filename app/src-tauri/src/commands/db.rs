@@ -663,7 +663,7 @@ pub(crate) fn selected_ids(
 }
 
 /// `1 game`, `1,234 games`.
-fn games(n: u64) -> String {
+pub(crate) fn games(n: u64) -> String {
     if n == 1 { "1 game".to_owned() } else { format!("{} games", thousands(n)) }
 }
 

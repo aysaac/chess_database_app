@@ -1838,3 +1838,14 @@ mod tests {
         assert_eq!(dto.last_material, None, "the last search was for a player");
     }
 }
+
+/// The clip database (DB-14).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ClipDto {
+    /// Its folder, to open it like any database.
+    pub path: String,
+    /// Games in it, those marked as deleted too.
+    pub games: u32,
+}

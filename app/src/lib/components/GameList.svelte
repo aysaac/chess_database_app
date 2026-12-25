@@ -12,6 +12,7 @@
   import { drag, type GamesDrag } from "../stores/drag.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
+  import { clip } from "../stores/clip.svelte";
   import { onboarding } from "../stores/onboarding.svelte";
   import { online } from "../stores/online.svelte";
   import CopyGamesDialog from "./CopyGamesDialog.svelte";
@@ -666,6 +667,9 @@
     </button>
     <button role="menuitem" onclick={() => { menu = null; copyDialog = { ranges: $state.snapshot(picked), mode: "move" }; }}>
       Move {pickedCount > 1 ? what : "game"} to database…
+    </button>
+    <button role="menuitem" onclick={() => { menu = null; void clip.addRows($state.snapshot(picked)); }}>
+      Add {pickedCount > 1 ? what : "game"} to the clip
     </button>
     <button role="menuitem" onclick={() => { menu = null; lichess.exportDialog = { ranges: $state.snapshot(picked) }; }}>
       Send {pickedCount > 1 ? what : "game"} to a Lichess study…

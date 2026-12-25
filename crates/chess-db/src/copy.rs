@@ -51,6 +51,54 @@ pub fn copy_games_as_new(
     copy(source, ids, target, false, progress)
 }
 
+/// What [`copy_games_once`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnceSummary {
+    pub copy: CopySummary,
+    /// Games left out because `target` already holds a copy of them (by
+    /// origin), or because they were asked for twice.
+    pub already_there: u64,
+}
+
+/// [`copy_games`] for a collecting database (DB-14's clip): a game that
+/// `target` already holds a live copy of, which names the game's permanent
+/// id as its origin, isn't copied again, nor is one asked for twice. A copy
+/// marked as deleted in `target` doesn't count, so the game can be added
+/// again. The caller must keep other writers to `target` out meanwhile.
+pub fn copy_games_once(
+    source: &Mutex<Database>,
+    ids: &[GameId],
+    target: &Mutex<Database>,
+    progress: &dyn Progress,
+) -> Result<OnceSummary, DbError> {
+    if std::ptr::eq(source, target) {
+        return Err(DbError::Invalid("the games are already in this database".into()));
+    }
+    let mut present = {
+        let db = target.lock().expect("db lock");
+        let mut present = std::collections::HashSet::new();
+        for (origin, id) in db.games_by_origin()? {
+            if !db.record(id)?.is_deleted() {
+                present.insert(origin);
+            }
+        }
+        present
+    };
+    let mut fresh = Vec::with_capacity(ids.len());
+    {
+        let db = source.lock().expect("db lock");
+        for &id in ids {
+            // A game marked as deleted is left to `copy`, which counts it.
+            if db.record(id)?.is_deleted() || present.insert(db.uid(id)?) {
+                fresh.push(id);
+            }
+        }
+    }
+    let already_there = (ids.len() - fresh.len()) as u64;
+    let copy = copy(source, &fresh, target, true, progress)?;
+    Ok(OnceSummary { copy, already_there })
+}
+
 fn copy(
     source: &Mutex<Database>,
     ids: &[GameId],
@@ -143,6 +191,32 @@ mod tests {
             assert!(!a.deleted);
         }
         assert_eq!(src.count(), n, "the source is unchanged");
+    }
+
+    #[test]
+    fn a_game_is_not_added_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = fixture_db(dir.path(), "Source");
+        let target = Mutex::new(Database::create(&dir.path().join("Clip")).unwrap());
+        let once = |ids: &[GameId]| copy_games_once(&source, ids, &target, &NoProgress).unwrap();
+
+        let first = once(&[0, 1, 1, 2]);
+        assert_eq!((first.copy.copied, first.already_there), (vec![0, 1, 2], 1), "asked for twice");
+        let again = once(&[2, 3, 0]);
+        assert_eq!((again.copy.copied, again.already_there), (vec![3], 2), "0 and 2 are there");
+        assert_eq!(target.lock().unwrap().count(), 4);
+
+        // Taking a copy out (marked as deleted) lets the game come back.
+        target.lock().unwrap().set_deleted(0, true).unwrap();
+        let back = once(&[0]);
+        assert_eq!((back.copy.copied, back.already_there), (vec![0], 0));
+        assert_eq!(target.lock().unwrap().count(), 5);
+
+        // A game marked as deleted in the source is counted as such.
+        source.lock().unwrap().set_deleted(4, true).unwrap();
+        let gone = once(&[4]);
+        assert_eq!((gone.copy.skipped_deleted, gone.already_there), (1, 0));
+        assert!(copy_games_once(&target, &[0], &target, &NoProgress).is_err());
     }
 
     #[test]

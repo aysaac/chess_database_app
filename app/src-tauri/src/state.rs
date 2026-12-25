@@ -229,6 +229,14 @@ impl Sessions {
     }
 }
 
+/// The clip database (DB-14) the app keeps open once it's used.
+#[derive(Default)]
+pub struct Clip {
+    pub db: Mutex<Option<SharedDb>>,
+    /// Held by a job writing to the clip, taken before its database.
+    pub writing: Arc<Mutex<()>>,
+}
+
 /// Lock order: a database before `sessions` (a game is opened in a session
 /// under its database's lock, R5-1), `sessions` before `analysis`;
 /// `settings` is never held while taking another lock.
@@ -284,6 +292,8 @@ pub struct AppState {
     /// Searches across databases (SRCH-13) and their results. Held only to
     /// read or store them, never while taking a database lock.
     pub cross: Mutex<crate::commands::cross::CrossSearches>,
+    /// The clip database (DB-14), once opened, and a lock for what writes to it.
+    pub clip: Clip,
     next_window: AtomicU32,
     /// A database an editor window should open on start-up (the library
     /// window spawned it for this path), by the new window's label; taken

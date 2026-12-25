@@ -151,6 +151,12 @@ pub fn run() {
             commands::medals::set_medals,
             commands::medals::set_medals_rows,
             commands::db::copy_games,
+            // The clip database (DB-14).
+            commands::clip::clip_info,
+            commands::clip::clip_add_rows,
+            commands::clip::clip_add_game,
+            commands::clip::clip_empty,
+            commands::clip::clip_save_as,
             commands::db::search_games,
             // Searching several databases at once (SRCH-13).
             commands::cross::open_databases,
