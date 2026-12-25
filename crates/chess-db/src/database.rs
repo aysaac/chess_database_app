@@ -1656,6 +1656,8 @@ impl Database {
         let changes: Vec<(GameUid, Medals)> = changes.into_iter().collect();
         self.medals.commit(&changes)?;
         Ok(changes.len() as u32)
+    }
+
     /// Notes that game `id` is now also the game `origin` of another
     /// database: one made here and sent there (NET-03).
     pub fn set_origin(&mut self, id: GameId, origin: GameUid) -> Result<(), DbError> {
