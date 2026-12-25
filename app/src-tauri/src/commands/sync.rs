@@ -302,16 +302,21 @@ fn update_study(
 /// leaves the game as it is here rather than overwrite the edit.
 pub(crate) fn note_local_edits(state: &AppState, handle: u32, ids: &[GameId]) {
     let Some(path) = state.list_path(handle) else { return };
-    if state.settings.lock().expect("settings lock").server_copy_of(&path).is_none() {
+    let Ok(db) = state.db(handle) else { return };
+    note_local_edits_at(state, &path, &db, ids);
+}
+
+/// [`note_local_edits`] for a database that may not be in the list.
+pub(crate) fn note_local_edits_at(state: &AppState, path: &Path, db: &Mutex<Database>, ids: &[GameId]) {
+    if state.settings.lock().expect("settings lock").server_copy_of(path).is_none() {
         return;
     }
-    let Ok(db) = state.db(handle) else { return };
     let uids: Vec<String> = {
         let mut db = db.lock().expect("db lock");
         ids.iter().filter_map(|&id| db.origin(id).ok().flatten()).map(|u| u.to_string()).collect()
     };
     if !uids.is_empty() {
-        state.update_settings(|s| s.note_local_edits(&path, &uids));
+        state.update_settings(|s| s.note_local_edits(path, &uids));
     }
 }
 

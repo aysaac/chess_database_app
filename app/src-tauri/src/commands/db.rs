@@ -6,7 +6,7 @@ use chess_db::{
     export_pgn as export_db, game_mainline, import_pgn as import_db, page_ids, search_headers,
 };
 use chess_jobs::JobError;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::commands::reference::{positions, year_of};
 use crate::dto::sync::SyncSourceDto;
@@ -85,9 +85,21 @@ pub(crate) fn open_for(state: &AppState, path: &Path, usage: DbUse) -> AppResult
     Ok(state.add_db(db, usage))
 }
 
+/// Opens the database at `path` in the list of the window `label`.
+pub(crate) fn open_in_window(state: &AppState, path: &Path, label: &str) -> AppResult<u32> {
+    let mut handle = open_for(state, path, DbUse::List)?;
+    // The library (`main`) only opens databases for editor windows to show.
+    while label != "main" && !state.show_in_window(handle, label) {
+        // Another window closed it in between.
+        handle = open_for(state, path, DbUse::List)?;
+    }
+    state.reattach_sessions(handle);
+    Ok(handle)
+}
+
 #[tauri::command]
-pub async fn open_db(state: State<'_, AppState>, path: String) -> AppResult<DbInfoDto> {
-    let handle = open_for(&state, Path::new(&path), DbUse::List)?;
+pub async fn open_db(webview: Webview, state: State<'_, AppState>, path: String) -> AppResult<DbInfoDto> {
+    let handle = open_in_window(&state, Path::new(&path), webview.label())?;
     info(&state, handle)
 }
 
@@ -150,8 +162,8 @@ pub async fn peek_game_line(state: State<'_, AppState>, path: String, game: u32)
 /// Removes a database from the game list. It stays open while it's the
 /// reference database.
 #[tauri::command]
-pub async fn close_db(state: State<'_, AppState>, handle: u32) -> AppResult<()> {
-    if state.release_db(handle, DbUse::List) {
+pub async fn close_db(webview: Webview, state: State<'_, AppState>, handle: u32) -> AppResult<()> {
+    if state.close_in_window(handle, webview.label()) {
         Ok(())
     } else {
         Err(AppError::not_found(format!("database {handle}")))

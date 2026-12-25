@@ -50,7 +50,8 @@
   const COURSE_WIDTH = 340;
   const COURSE_MIN = 220;
   let rowWidth = $state(0);
-  const courseMax = $derived(Math.max(COURSE_MIN, Math.round(rowWidth * 0.4)));
+  // In a narrow window the board and the notation come first.
+  const courseMax = $derived(Math.max(COURSE_MIN, Math.round(Math.min(rowWidth * 0.4, rowWidth - 660))));
   const clampCourse = (w: number) => Math.round(Math.max(COURSE_MIN, Math.min(courseMax, w)));
   const courseWidth = $derived(clampCourse(prefs.get("courseWidth", COURSE_WIDTH)));
   let courseStart = 0;
@@ -211,7 +212,7 @@
         controls="course-panel"
         now={Math.round((courseWidth / Math.max(1, rowWidth)) * 100)}
         min={Math.round((COURSE_MIN / Math.max(1, rowWidth)) * 100)}
-        max={40}
+        max={Math.round((courseMax / Math.max(1, rowWidth)) * 100)}
         onstart={() => (courseStart = courseWidth)}
         onmove={(d) => prefs.set("courseWidth", clampCourse(courseStart + d))}
         onstep={(d) => prefs.set("courseWidth", clampCourse(courseWidth + d))}

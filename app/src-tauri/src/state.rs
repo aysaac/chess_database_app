@@ -1,10 +1,10 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use chess_core::game::GameEditor;
-use chess_db::{Database, GameId, SortSpec, sorted_subset};
+use chess_db::{Database, GameId, GameUid, SortSpec, sorted_subset};
 use chess_jobs::{JobId, JobManager};
 
 use crate::commands::duplicates::DbDuplicates;
@@ -20,6 +20,8 @@ pub struct OpenDb {
     pub path: PathBuf,
     /// Shown in the game list (until `close_db`).
     pub listed: bool,
+    /// The editor windows showing it: it leaves the list with the last one.
+    pub windows: BTreeSet<String>,
     /// The reference database (DB-13), until another one is chosen.
     pub reference: bool,
 }
@@ -162,10 +164,20 @@ impl ActiveFilter {
 
 /// An editing session for one game shown in the UI: a tab of an editor
 /// window (UI-05, DB-07).
+/// A game's database and its permanent id there: unlike a handle and a game
+/// id, they still find it after the database was closed or compacted.
+#[derive(Debug, Clone)]
+pub struct GameHome {
+    pub path: PathBuf,
+    pub uid: GameUid,
+}
+
 pub struct Session {
     pub editor: GameEditor,
     /// Database handle and game id the game was loaded from / saved to.
     pub source: Option<(u32, GameId)>,
+    /// Where that game is kept, to find it once the handle is closed.
+    pub home: Option<GameHome>,
     /// Editor revision whose notation the frontend already has.
     pub sent_revision: Option<u64>,
     /// The page whose tab it is: its sessions go when its window closes or
@@ -176,7 +188,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(editor: GameEditor, source: Option<(u32, GameId)>) -> Session {
-        Session { editor, source, sent_revision: None, page: None }
+        Session { editor, source, home: None, sent_revision: None, page: None }
     }
 
     /// This session, as a tab of `page`.
@@ -382,7 +394,7 @@ impl AppState {
         if usage == DbUse::List {
             self.update_settings(|s| s.note_recent(&path));
         }
-        let mut open = OpenDb { db, path, listed: false, reference: false };
+        let mut open = OpenDb { db, path, listed: false, windows: BTreeSet::new(), reference: false };
         *open.flag(usage) = true;
         self.dbs.lock().expect("dbs lock").insert(handle, open);
         handle
@@ -423,6 +435,65 @@ impl AppState {
             released.push((open.path, Arc::downgrade(&open.db)));
         }
         true
+    }
+
+    /// Marks a database as shown by the window `label`. False if `handle`
+    /// isn't open.
+    pub fn show_in_window(&self, handle: u32, label: &str) -> bool {
+        let mut dbs = self.dbs.lock().expect("dbs lock");
+        let Some(open) = dbs.get_mut(&handle) else { return false };
+        open.listed = true;
+        open.windows.insert(label.to_owned());
+        true
+    }
+
+    /// The window `label` stops showing a database; it leaves the list
+    /// unless another window shows it. False if `handle` isn't open.
+    pub fn close_in_window(&self, handle: u32, label: &str) -> bool {
+        {
+            let mut dbs = self.dbs.lock().expect("dbs lock");
+            let Some(open) = dbs.get_mut(&handle) else { return false };
+            open.windows.remove(label);
+            if !open.windows.is_empty() {
+                return true;
+            }
+        }
+        self.release_db(handle, DbUse::List)
+    }
+
+    /// Forgets a window that closed. What only it showed stays open for its
+    /// jobs, until it's opened and closed again.
+    pub fn forget_window(&self, label: &str) {
+        for open in self.dbs.lock().expect("dbs lock").values_mut() {
+            open.windows.remove(label);
+        }
+    }
+
+    /// Where a game of an open database is kept, for its session.
+    pub fn game_home(&self, handle: u32, db: &Database, id: GameId) -> Option<GameHome> {
+        let path = self.dbs.lock().expect("dbs lock").get(&handle)?.path.clone();
+        Some(GameHome { path, uid: db.uid(id).ok()? })
+    }
+
+    /// After opening `handle`: games opened from it before it was closed
+    /// are its games again, so saving them changes them there.
+    pub fn reattach_sessions(&self, handle: u32) {
+        let (path, db, open) = {
+            let dbs = self.dbs.lock().expect("dbs lock");
+            let Some(this) = dbs.get(&handle) else { return };
+            (this.path.clone(), this.db.clone(), dbs.keys().copied().collect::<HashSet<u32>>())
+        };
+        // The database's lock before the sessions', as when opening a game.
+        let mut db = db.lock().expect("db lock");
+        for session in self.sessions.lock().expect("sessions lock").by_id.values_mut() {
+            if let (Some((old, _)), Some(home)) = (session.source, &session.home)
+                && home.path == path
+                && !open.contains(&old)
+                && let Ok(Some(id)) = db.game_by_uid(home.uid)
+            {
+                session.source = Some((handle, id));
+            }
+        }
     }
 
     /// The canonical path of `handle` while it's shown in the game list.
@@ -666,6 +737,29 @@ mod tests {
         assert!(!state.release_db(handle, DbUse::List));
         // The folder isn't locked any more.
         Database::open(&path).unwrap();
+    }
+
+    /// A course opened in two windows (TRN-07): one going to another
+    /// database doesn't close it for the other.
+    #[test]
+    fn a_database_stays_open_for_the_other_window_showing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let handle = state.add_db(Database::create(&dir.path().join("A")).unwrap(), DbUse::List);
+        assert!(state.show_in_window(handle, "editor-1") && state.show_in_window(handle, "editor-2"));
+        assert!(state.show_in_window(handle, "editor-1"), "shown twice by one window is once");
+        state.filters.lock().unwrap().insert(handle, ActiveFilter::new(vec![0], "f".into(), Vec::new()));
+        assert!(state.close_in_window(handle, "editor-1"));
+        assert!(state.is_listed(handle) && !state.filters.lock().unwrap().is_empty());
+        assert!(state.close_in_window(handle, "editor-2"));
+        assert!(state.db(handle).is_err(), "closed with the last one");
+
+        // A window that closed isn't waited for.
+        let handle = state.add_db(Database::create(&dir.path().join("B")).unwrap(), DbUse::List);
+        assert!(state.show_in_window(handle, "editor-1") && state.show_in_window(handle, "editor-2"));
+        state.forget_window("editor-1");
+        assert!(state.close_in_window(handle, "editor-2"));
+        assert!(!state.show_in_window(handle, "editor-2"), "closed");
     }
 
     fn step(text: &str) -> FilterStep {

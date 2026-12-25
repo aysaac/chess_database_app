@@ -24,6 +24,8 @@
   /** Copies from ChessBase's cloud (NET-15). */
   let chessbase = $state(false);
   let busy = $state(false);
+  /** A course is being added: this window shows no jobs. */
+  let adding = $state(false);
   /** The courses added (TRN-07). */
   let courses = $state<CourseInfoDto[]>([]);
 
@@ -87,7 +89,7 @@
       defaultPath: await inDocuments(),
     });
     if (typeof path !== "string" || busy) return;
-    busy = true;
+    busy = adding = true;
     try {
       const added = await api.addCourse(path);
       // A failure is shown by the job's notice.
@@ -97,7 +99,7 @@
     } catch (e) {
       notices.error(e);
     } finally {
-      busy = false;
+      busy = adding = false;
     }
   }
 </script>
@@ -119,7 +121,7 @@
       class="btn"
       disabled={busy}
       title="Read a ChessBase video course's texts and games (the videos play in ChessBase)"
-      onclick={addCourse}>Open course…</button
+      onclick={addCourse}>{adding ? "Adding the course…" : "Open course…"}</button
     >
     <button class="btn primary" disabled={busy} onclick={() => (choosing = true)}>+ New database</button>
   </header>
