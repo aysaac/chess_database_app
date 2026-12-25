@@ -37,7 +37,7 @@ pub use check::{
     Change, CheckReport, Finding, FindingKind, Remedy, RepairOutcome, Severity, check_database, check_path,
     repair_database, repair_path,
 };
-pub use copy::{CopySummary, copy_games};
+pub use copy::{CopySummary, copy_games, copy_games_as_new};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};
 pub use database::{
     CompactSummary, Database, DbInfo, DbSummary, EXTENSION, GameRow, GameStat, NameKind, PreparedGame,

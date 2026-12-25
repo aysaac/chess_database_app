@@ -129,6 +129,12 @@ pub enum SyncSourceDto {
 }
 
 impl SyncSourceDto {
+    /// Changes made here can be sent to it. (A study's go through the
+    /// database's link to it, NET-13.)
+    pub fn takes_changes(&self) -> bool {
+        matches!(self, SyncSourceDto::Server { .. } | SyncSourceDto::ChessBase { .. })
+    }
+
     /// The same source: the same games, whatever its updates noted.
     pub fn same(&self, other: &SyncSourceDto) -> bool {
         use SyncSourceDto::*;
@@ -243,6 +249,41 @@ pub struct DbSyncDto {
     pub last_result: Option<String>,
     /// The last update failed for at least one of the sources.
     pub last_failed: bool,
+}
+
+/// Which way a sync goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SyncWayDto {
+    /// Update: brings in what's new, and sends what changed here.
+    Both,
+    Pull,
+    Push,
+    /// The update of a database as it's opened: a pull, but a server copy's
+    /// edits go too. New games aren't sent without being asked.
+    Opened,
+}
+
+impl SyncWayDto {
+    pub fn pulls(self) -> bool {
+        self != SyncWayDto::Push
+    }
+    /// Sends everything that's new or changed here.
+    pub fn pushes(self) -> bool {
+        matches!(self, SyncWayDto::Both | SyncWayDto::Push)
+    }
+}
+
+/// What a push would send, by the last sync (it asks nobody).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OutgoingDto {
+    /// There's somewhere to send changes to.
+    pub can_push: bool,
+    pub new: u32,
+    pub edited: u32,
 }
 
 /// The sources this version knows: one a newer version wrote is left out

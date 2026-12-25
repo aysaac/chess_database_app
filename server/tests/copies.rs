@@ -369,3 +369,74 @@ fn a_server_restored_from_a_backup_is_noticed() {
     let r = server::copy_into(&client, source, Some(ahead), &local, &Cancel::default(), &none, &mut |_| {});
     assert!(matches!(r, Err(NetError::ServerWentBack)), "{r:?}");
 }
+
+/// Games made in a copy go to the server once, and are the same game on
+/// both sides from then on, even when the server's answer got lost.
+#[test]
+fn games_made_in_a_copy_go_to_the_server() {
+    let s = TestServer::start();
+    let admin = s.admin();
+    let alice = s.user(&admin, "alice");
+    s.user(&admin, "bob");
+    let db = alice.create_db("Team", "shared");
+    upload(&alice, &db, &many_games(3));
+    let share = |access: &str| {
+        alice.put(&format!("/api/databases/{db}/shares/bob"), json!({ "access": access })).ok();
+    };
+    share("write");
+
+    let client = Client::new();
+    let login = server::sign_in(&client, &s.base, "bob", PASSWORD, "Bob's laptop").unwrap();
+    let source = CopySource { url: &s.base, token: &login.token, id: &db };
+    let tmp = tempfile::tempdir().unwrap();
+    let local = Mutex::new(Database::create(&tmp.path().join("Copy")).unwrap());
+    let none = |_: GameUid| false;
+    let update = |from: Option<CopyMark>| {
+        server::copy_into(&client, source, from, &local, &Cancel::default(), &none, &mut |_| {}).unwrap()
+    };
+    let mark = update(None).reached;
+    let new = || local.lock().unwrap().games_without_origin(false).unwrap();
+    let add = |white: &str| {
+        let mut l = local.lock().unwrap();
+        let mut g = l.read_game(0).unwrap();
+        g.headers.white = white.to_owned();
+        l.append(&g).unwrap()
+    };
+    let push = || server::push_new(&client, source, &local, &new(), &Cancel::default()).unwrap();
+    let games = || alice.get(&format!("/api/databases/{db}")).ok().json()["games"].as_u64().unwrap();
+    assert!(new().is_empty());
+
+    let a = add("New, One");
+    add("New, Two");
+    let p = push();
+    assert_eq!((p.sent, p.unsure, new().len(), games()), (2, false, 0, 5), "{p:?}");
+    let there = local.lock().unwrap().origin(a).unwrap().unwrap();
+    let g = alice.get(&format!("/api/databases/{db}/by-uid/{there}")).ok().json();
+    assert_eq!(g["headers"]["white"], "New, One");
+    // The next update knows them, and an edit goes over the server's.
+    let up = update(Some(mark));
+    assert_eq!((up.import.imported, up.reached.next, local.lock().unwrap().count()), (0, 5, 5));
+    assert_eq!(push().sent, 0);
+
+    // The server took a game, but its answer never came.
+    let lost = add("New, Lost");
+    let pgn = write_game(&local.lock().unwrap().read_game(lost).unwrap());
+    let r = alice.post(&format!("/api/databases/{db}/games"), json!({ "pgn": pgn }));
+    assert_eq!(r.status, 201, "{}", r.body);
+    add("New, Not sent");
+    assert_eq!(server::find_lost(&client, source, up.reached, &local, &new()).unwrap(), 1);
+    assert_eq!(new().len(), 1, "only the one that wasn't sent is left");
+    let up = update(Some(up.reached));
+    assert_eq!((up.import.imported, local.lock().unwrap().count()), (0, 7), "it isn't here twice");
+    assert_eq!((push().sent, games()), (1, 7), "nor there");
+
+    // A Cancel sends no more; an account that may only read sends nothing.
+    add("New, Kept");
+    let cancel = Cancel(AtomicBool::new(true));
+    let p = server::push_new(&client, source, &local, &new(), &cancel).unwrap();
+    assert!(p.cancelled && p.sent == 0);
+    share("read");
+    let p = push();
+    assert!(p.read_only && p.sent == 0 && p.stopped.is_none(), "{p:?}");
+    assert_eq!((new().len(), games()), (1, 7));
+}

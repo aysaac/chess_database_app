@@ -1,4 +1,4 @@
-# Reading ChessBase cloud databases
+# ChessBase cloud databases
 
 NET-15 (`chess_net::chessbase`) reads the cloud over way B, below. Sources: the cache ChessBase 16 left in the user's Windows VM, the
 public script of the My Games web app (`mygames.chessbase.com/all-classes.js`)
@@ -9,7 +9,7 @@ ChessBase's help pages, and a read-only test against the server.
 | | How | Gets | State |
 |---|---|---|---|
 | A | Read the local cache | Games ChessBase has already downloaded | Format decoded, below; not used |
-| B | Talk to the cloud server | Everything, live; could also write | Built, read only: NET-15 |
+| B | Talk to the cloud server | Everything, live, both ways | Reading built and in the app: NET-15. Writing too, only when the user asks |
 | C | The user exports PGN, or copies to a `.cbh` | What they export | Works today with IO-01 / IO-03 |
 
 ## A. The local cache
@@ -62,7 +62,8 @@ A null move is `0, 0`.
 Tested on 2026-12-23 with the user's account, read-only: log in, list the
 databases (10, 356 games), load one game. Its moves were byte for byte the ones
 in the local cache. Later that day the app's own client loaded all 347 games
-not marked as deleted, with header batches. Writing and sharing are untested.
+not marked as deleted, with header batches. Writing (below) was tried on
+2026-12-24, only in databases made for it; sharing is untested.
 
 - **Login:** a form POST to `https://users.chessbase.com` (`cmd=chk`), with the
   name and password in base64 and a `key` computed from the name. It returns
@@ -85,6 +86,19 @@ not marked as deleted, with header batches. Writing and sharing are untested.
 | 1602 headers: u32 count, then per game u32 20, u64 database, u32 number, u64 0 | 1603 in bunches, each confirmed with 1615; an empty one (bunch 0) ends them |
 | 1604 load game (database id, game number) | 1605: compact header, then moves as in `.cbclmov` |
 
+Messages that change something. `Request` has only the first two:
+
+| Message (type 7400) | Answer |
+|---|---|
+| 1616 create database: string name, i32 code page (1252), 16-byte client id | 1617: i32 result (0 made, -1 the name exists, -2 no space, -3 too many databases), u64 id, string name |
+| 1606 save game: u64 database, i32 number (0: a new game, else over that one), 16-byte client id, u64 0, compact header, i32 0, moves | 1613: u64 database, i32 (0 seen). Saves sent before it comes are stored in any order. Clients with the database open get a notice: 1608 games changed, 1609 games added |
+| 1628 save many games | 1629 |
+| 1620 mark games as deleted, 1621 reorganise, 1618 delete database, 1623 copy games between databases | 1622, 1619, 1625 for the last three |
+
+The list of databases (1601) has the account's rights in each, i32 flags after
+the id (u64), a time (u64) and a date (u32): shared 1, may view `0x20000`, load
+`0x40000`, save `0x80000`, administer `0x100000`, owns it `0x200000`.
+
 - **Compact header** (sized): u16 kind, u32 number; White, Black (last, first
   each), site, event as u8 length with a closing zero; 12 bytes; u16 Elo twice;
   result (0 Black, 1 draw, 2 White, 3 a line) in 3 bytes; u32 date
@@ -104,7 +118,9 @@ not marked as deleted, with header batches. Writing and sharing are untested.
 
 `chess_net::chessbase::sync`; `chessbase.json` in the database's folder notes
 which game here is which cloud game (permanent id, number, stamp, a digest of
-both sides at the last update). Only reading messages can be sent (`Request`).
+both sides at the last update). It sends nothing by itself: the ribbon's Update
+(NET-16) goes on with the sending below, Pull and opening the database
+don't.
 
 | In ChessBase | Here | What happens |
 |---|---|---|
@@ -133,6 +149,43 @@ under its number, all between two updates.
 A game that can't be read, or that the server doesn't answer, is reported and
 asked for again next time; the others come in.
 
+## Sending games (NET-15)
+
+`chess_net::chessbase::send` and `write`. In the app it only happens on
+request: the ribbon's Update and Push (NET-16) or, in Keep up to date…,
+Send to ChessBase, for a copy (new games only if it's a copy of one cloud
+database), and Make it in ChessBase and send for a database with no sources.
+From a database the account may only read nothing goes, and the notice says so.
+
+1. An update first, so a game changed on both sides is two games before
+   anything is sent, and ChessBase's version isn't written over.
+2. Games here without a cloud game are added there; games edited here go over
+   theirs, each only if the one there, loaded right before, is still what the
+   last update saw. (Between that load and the save, a moment, someone else's
+   change would be lost: the server has no "save if unchanged".) A game deleted
+   on either side isn't sent, and nothing is ever deleted there.
+3. Games go one at a time, each once the one before is answered, so they keep
+   their order. The answer doesn't say that a game is there. So each game is noted in `chessbase.json`
+   before it goes, by the content it will have there; the update that finds
+   that content links it to the game here. After a crash or a lost connection
+   the next one finds it the same way, and nothing goes twice. If the first
+   games can't be found, no more are sent.
+
+What a game here can't have there: other tags and the annotator (they stay
+here, also when ChessBase's version replaces the game), a round such as 3.1.2,
+the half-move clock. A game is not sent at all, and named, if ChessBase has no
+place for some of its content: more than three symbols on a move, blue arrows
+or squares, names over 50 letters a part, lines over 2048 moves, Chess960
+castling. `write::body` reads what it wrote and compares before anything goes.
+
+What ChessBase has and isn't shown here (medals, training questions, media,
+evaluations…) goes back as it came: a game over an earlier version starts from
+its bytes, and only the notes changed here are written anew. Refused, since it
+would lose something: changing a comment that is there in several languages,
+and any change to a game with lines that couldn't be read (null moves).
+
 To try it without the app: `cargo run -p chess-net --example chessbase_cloud`
-(the name and password from `CHESSBASE_USER` and `CHESSBASE_PASSWORD`). Tests
+(the name and password from `CHESSBASE_USER` and `CHESSBASE_PASSWORD`). `check` reads every game and
+writes it again without sending it; `try-write` makes a new cloud database and
+sends only to that. Tests
 and the smoke run use a stand-in (`tests/standin_chessbase/`).

@@ -861,6 +861,190 @@ pub fn push_edits(
     Ok(out)
 }
 
+/// What [`push_new`] did.
+#[derive(Debug, Default)]
+pub struct PushedNew {
+    pub sent: u64,
+    /// Games edited here while they were on their way, by their ids there:
+    /// the server has them as they were.
+    pub edited: Vec<GameUid>,
+    /// Games the server wouldn't take, in words: they stay here.
+    pub refused: Vec<String>,
+    /// The account may only read the database: nothing was sent.
+    pub read_only: bool,
+    /// Why it stopped before the last game, when it did.
+    pub stopped: Option<NetError>,
+    /// The answer to the last game sent never came, so the server may have
+    /// it: [`find_lost`] before sending again.
+    pub unsure: bool,
+    pub cancelled: bool,
+}
+
+/// Adds the copy's games `new` (their permanent ids here,
+/// [`Database::games_without_origin`]) to the server's database, one at a
+/// time, each noted here with its id there as soon as the server has it.
+pub fn push_new(
+    client: &Client,
+    source: CopySource<'_>,
+    db: &Mutex<Database>,
+    new: &[GameUid],
+    progress: &dyn Progress,
+) -> Result<PushedNew, NetError> {
+    let CopySource { url, token, id } = source;
+    let mut out = PushedNew::default();
+    if new.is_empty() {
+        return Ok(out);
+    }
+    if database(client, url, token, id)?.access == "read" {
+        out.read_only = true;
+        return Ok(out);
+    }
+    let games = format!("{url}/api/databases/{}/games", crate::http::encode(id));
+    for (n, uid) in new.iter().enumerate() {
+        progress.report(n as u64, new.len() as u64);
+        if progress.is_cancelled() {
+            out.cancelled = true;
+            return Ok(out);
+        }
+        let game = {
+            let mut d = db.lock().expect("db lock");
+            match d.game_by_uid(*uid)? {
+                Some(slot) if !d.record(slot)?.is_deleted() => d.read_game(slot)?,
+                _ => continue,
+            }
+        };
+        let sent = client
+            .agent
+            .post(&games)
+            .header("Accept", "application/json")
+            .header("Authorization", token.bearer())
+            .content_type("application/json")
+            .config()
+            .timeout_global(Some(LOOKUP_TIMEOUT))
+            .build()
+            .send(serde_json::json!({ "pgn": write_game(&game) }).to_string());
+        let mut resp = match sent {
+            Ok(r) => r,
+            Err(e) => {
+                out.stopped = Some(unreachable(url, &e));
+                out.unsure = true;
+                return Ok(out);
+            }
+        };
+        let code = resp.status().as_u16();
+        if resp.status().is_success() {
+            let there = read_json::<AddedGame>(url, &mut resp).and_then(|a| uid_of(url, &a.uid));
+            let there = match there {
+                Ok(uid) => uid,
+                Err(e) => {
+                    out.stopped = Some(e);
+                    out.unsure = true;
+                    return Ok(out);
+                }
+            };
+            let mut d = db.lock().expect("db lock");
+            if let Some(slot) = d.game_by_uid(*uid)? {
+                d.set_origin(slot, there)?;
+                if d.read_game(slot)? != game || d.record(slot)?.is_deleted() {
+                    out.edited.push(there);
+                }
+            }
+            out.sent += 1;
+            continue;
+        }
+        let detail = error_of(&mut resp);
+        match code {
+            400 | 413 => {
+                let why = detail.map(|d| d.message).unwrap_or_default();
+                out.refused.push(format!("{}: {why}", players(&game)));
+            }
+            _ => {
+                out.stopped = Some(match code {
+                    401 => NetError::ServerSignInRejected,
+                    404 => NetError::NoSuchServerDb,
+                    _ => {
+                        let message = detail.map(|d| d.message).unwrap_or_default();
+                        NetError::ServerError { server: url.to_owned(), code, message }
+                    }
+                });
+                return Ok(out);
+            }
+        }
+    }
+    progress.report(new.len() as u64, new.len() as u64);
+    Ok(out)
+}
+
+fn players(game: &Game) -> String {
+    let or = |s: &str| if s.is_empty() { "?".to_owned() } else { s.to_owned() };
+    format!("{} – {}", or(&game.headers.white), or(&game.headers.black))
+}
+
+/// After a [`push_new`] that was `unsure` (or a crash during one): finds
+/// among the games added on the server since `from` those that are games of
+/// `new`, and notes them as the same, so they neither come here as new
+/// games nor go there again. How many it found.
+pub fn find_lost(
+    client: &Client,
+    source: CopySource<'_>,
+    from: CopyMark,
+    db: &Mutex<Database>,
+    new: &[GameUid],
+) -> Result<u64, NetError> {
+    let CopySource { url, token, id } = source;
+    if new.is_empty() {
+        return Ok(0);
+    }
+    let base = format!("{url}/api/databases/{}", crate::http::encode(id));
+    let mut local = Local { db, map: None };
+    let mut mark = from;
+    let epoch = database(client, url, token, id)?.id_epoch;
+    if epoch != mark.epoch {
+        relocate(client, url, token, &base, &mut local, &mut mark)?;
+    }
+    let mut mine: HashMap<String, Vec<GameUid>> = HashMap::new();
+    for uid in new.iter().rev() {
+        let mut d = db.lock().expect("db lock");
+        if let Some(slot) = d.game_by_uid(*uid)? {
+            mine.entry(write_game(&d.read_game(slot)?)).or_default().push(*uid);
+        }
+    }
+    let mut found = 0;
+    loop {
+        let to = mark.next.saturating_add(PART_GAMES);
+        let req = client
+            .agent
+            .get(format!("{base}/sync/games"))
+            .header("Authorization", token.bearer())
+            .query("idFrom", mark.next.to_string())
+            .query("idTo", to.to_string())
+            .query("idEpoch", mark.epoch.to_string());
+        let part = client.server_json::<SyncPart>(url, req, PART_TIMEOUT)?;
+        for g in &part.games {
+            let there = uid_of(url, &g.uid)?;
+            if local.map()?.contains_key(&there) {
+                continue;
+            }
+            // As this app writes what the server's PGN says.
+            let Some(uid) = mine.get_mut(&g.pgn).and_then(Vec::pop) else { continue };
+            let mut d = db.lock().expect("db lock");
+            if let Some(slot) = d.game_by_uid(uid)? {
+                d.set_origin(slot, there)?;
+                found += 1;
+            }
+        }
+        if part.next <= mark.next || part.next < to {
+            return Ok(found);
+        }
+        mark.next = part.next;
+    }
+}
+
+#[derive(Deserialize)]
+struct AddedGame {
+    uid: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

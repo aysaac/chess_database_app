@@ -2,6 +2,7 @@
 import type { DbSyncDto } from "./bindings/DbSyncDto";
 import type { LimitPolicyDto } from "./bindings/LimitPolicyDto";
 import type { ChessBaseAccountDto } from "./bindings/ChessBaseAccountDto";
+import type { ChessBaseUnsentDto } from "./bindings/ChessBaseUnsentDto";
 import type { CloudDbDto } from "./bindings/CloudDbDto";
 import type { CloudPickDto } from "./bindings/CloudPickDto";
 import type { MaterialQueryDto } from "./bindings/MaterialQueryDto";
@@ -15,6 +16,8 @@ import type { SyncModeDto } from "./bindings/SyncModeDto";
 import type { SyncPreviewDto } from "./bindings/SyncPreviewDto";
 import type { SyncReportDto } from "./bindings/SyncReportDto";
 import type { SyncTargetDto } from "./bindings/SyncTargetDto";
+import type { SyncWayDto } from "./bindings/SyncWayDto";
+import type { OutgoingDto } from "./bindings/OutgoingDto";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AnalysisDto } from "./bindings/AnalysisDto";
@@ -351,8 +354,8 @@ export const api = {
   /** Sends the database's games to a new study and links them both ways, as one job; `studySyncReport` says what it did. */
   studySyncSendNew: (handle: number, name: string, visibility: StudyVisibilityDto) =>
     invoke<number>("study_sync_send_new", { handle, name, visibility }),
-  /** Update for a linked database: brings in what changed on Lichess, as one job; sends nothing. */
-  studySyncUpdate: (handle: number) => invoke<number>("study_sync_update", { handle }),
+  /** Update, Pull or Push for a linked database, as one job without a preview. */
+  studySyncUpdate: (handle: number, way: SyncWayDto) => invoke<number>("study_sync_update", { handle, way }),
   /** What the last sync of the database did. */
   studySyncReport: (handle: number) => invoke<SyncReportDto | null>("study_sync_report", { handle }),
   /** How the database follows a study from now on. */
@@ -368,7 +371,7 @@ export const api = {
   studySyncResolve: (handle: number, uid: string, choice: SyncChoiceDto) =>
     invoke<number>("study_sync_resolve", { handle, uid, choice }),
 
-  // ChessBase's cloud (NET-15): read only.
+  // ChessBase's cloud (NET-15).
   /** Who is logged in to ChessBase (doesn't read the credential store). */
   chessbaseAccount: () => invoke<ChessBaseAccountDto>("chessbase_account"),
   /** Logs in with a name and password, used once: the app keeps ChessBase's token. */
@@ -380,6 +383,11 @@ export const api = {
   /** Copies cloud databases into new ones in `folder` (all into one named `together`), as a job. */
   chessbaseDownload: (picks: CloudPickDto[], folder: string, together: string | null, auto: boolean) =>
     invoke<number>("chessbase_download", { picks, folder, together, auto }),
+  /** How many games of a cloud copy aren't in ChessBase as they are here (asks nobody: by the last update). */
+  chessbaseUnsent: (handle: number) => invoke<ChessBaseUnsentDto>("chessbase_unsent", { handle }),
+  /** Makes a new cloud database of an open one, which is its copy from then on, as a job. */
+  chessbaseUpload: (handle: number, name: string, auto: boolean) =>
+    invoke<number>("chessbase_upload", { handle, name, auto }),
   // Databases kept up to date, and the sign-in to the self-hosted server (NET-01, IO-10, NET-03).
   /** Who is signed in to the server, or the address to offer (doesn't read the credential store). */
   serverAccount: () => invoke<ServerAccountDto>("server_account"),
@@ -400,8 +408,10 @@ export const api = {
     limit: number | null,
     limitPolicy: LimitPolicyDto,
   ) => invoke<DbSyncDto | null>("set_db_sync", { handle, sources, auto, limit, limitPolicy }),
-  /** Updates the database from its sources as a job; the job's message says what came. */
-  syncDatabase: (handle: number) => invoke<number>("sync_database", { handle }),
+  /** Updates the database from its sources, sends them what changed here, or both, as a job; its message says what came and went. */
+  syncDatabase: (handle: number, way: SyncWayDto) => invoke<number>("sync_database", { handle, way }),
+  /** What a push would send (asks nobody: by the last sync). */
+  syncOutgoing: (handle: number) => invoke<OutgoingDto>("sync_outgoing", { handle }),
 };
 
 export function onAnalysis(cb: (update: AnalysisDto) => void): Promise<UnlistenFn> {

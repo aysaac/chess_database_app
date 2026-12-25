@@ -117,6 +117,7 @@ impl From<chess_net::NetError> for AppError {
             | NetError::TooManyToLink { .. }
             | NetError::AlreadyLinked
             | NetError::NotLinked
+            | NetError::OnlyFollows
             | NetError::NothingToSend => ErrorCode::InvalidInput,
             // NET-03: the self-hosted server.
             NetError::NotAServerAddress(_)
@@ -134,6 +135,7 @@ impl From<chess_net::NetError> for AppError {
             | NetError::ChessBaseLoginExpired => ErrorCode::Login,
             NetError::ChessBaseUnreachable(_) | NetError::ChessBaseChanged(_) => ErrorCode::Network,
             NetError::NoSuchCloudDb => ErrorCode::NotFound,
+            NetError::ChessBaseRefused(_) => ErrorCode::InvalidInput,
             NetError::NoSuchServerDb => ErrorCode::NotFound,
         };
         AppError::new(code, e.to_string())

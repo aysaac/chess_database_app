@@ -4,7 +4,8 @@
   // study, or a database on your own server. `mode` "open" sets the open
   // database's sources; "new" (from the library) makes a database from them
   // and opens it, where its first update starts. Updates bring only the new
-  // games, when the database is opened (if it's set to) or on Update.
+  // games, when the database is opened (if it's set to) or on Update (the
+  // ribbon's, which also sends what changed here: NET-16).
   import { save } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
   import { api, errorMessage } from "../api";
@@ -23,7 +24,9 @@
     speedLabel,
     usernameProblem,
   } from "../online";
-  import { describeSource, endOfDay, hostOf, nameFor } from "../sync";
+  import type { ChessBaseAccountDto } from "../bindings/ChessBaseAccountDto";
+  import type { ChessBaseUnsentDto } from "../bindings/ChessBaseUnsentDto";
+  import { describeSource, describeUnsent, endOfDay, hostOf, nameFor } from "../sync";
   import type { ColorDto } from "../bindings/ColorDto";
   import type { LimitPolicyDto } from "../bindings/LimitPolicyDto";
   import { db, inDocuments } from "../stores/db.svelte";
@@ -62,7 +65,9 @@
       ? [{ online: "player", study: "study", server: "server" }[only] as Kind]
       : sources.length
         ? [sources[0].kind]
-        : ["player", "study", "server"],
+        : mode === "open"
+          ? ["player", "study", "server", "chessBase"]
+          : ["player", "study", "server"],
   );
   $effect(() => {
     if (!allowed.includes(kind)) kind = allowed[0];
@@ -101,6 +106,10 @@
   let password = $state("");
   let serverDbs = $state<ServerDbDto[] | null>(null);
   let pickedDb = $state("");
+  // ChessBase's cloud (NET-15)
+  let cloudAccount = $state<ChessBaseAccountDto | null>(null);
+  let unsent = $state<ChessBaseUnsentDto | null>(null);
+  let cloudName = $state(db.info?.name ?? "");
 
   onMount(() => {
     if (mode === "open" && db.syncInfo) {
@@ -111,7 +120,33 @@
       policy = db.syncInfo.limitPolicy;
     }
     void loadAccount();
+    if (sources[0]?.kind === "chessBase") void loadUnsent();
   });
+
+  async function loadUnsent() {
+    const handle = db.info?.handle;
+    if (handle === undefined) return;
+    try {
+      unsent = await api.chessbaseUnsent(handle);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  function sendToCloud() {
+    onClose();
+    void db.sync("push");
+  }
+
+  /** Makes a cloud database of the open one. */
+  function upload() {
+    if (!cloudName.trim()) {
+      error = "Type a name for the database in ChessBase.";
+      return;
+    }
+    onClose();
+    void db.uploadToChessBase(cloudName.trim(), auto);
+  }
 
   /** Logged in to Lichess: the user's own studies, private and unlisted ones too. */
   $effect(() => {
@@ -282,7 +317,7 @@
       await api.setDbSync(handle, sources, auto, max, policy);
       await db.loadSync();
       onClose();
-      if (updateNow && sources.length) void db.update();
+      if (updateNow && sources.length) void db.sync();
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -330,8 +365,8 @@
     {mode === "new"
       ? "Make a database that fills itself from where your games are, then keeps up with them."
       : allowed[0] === "chessBase"
-        ? "Games come from ChessBase's cloud. An update brings in the new ones and the ones changed there."
-        : "Games come from the sources below. An update brings only the new ones."}
+        ? "This database is a copy of one in ChessBase's cloud."
+        : "Games come from the sources below. Update, in the ribbon, brings in what's new."}
   </p>
 
   <fieldset>
@@ -354,11 +389,34 @@
   {#if allowed[0] === "chessBase"}
     <fieldset>
       <legend>ChessBase</legend>
-      <ChessBaseAccount />
+      <ChessBaseAccount bind:account={cloudAccount} />
       <p class="soft">
-        An update brings in what changed in ChessBase and sends nothing. For your other cloud databases, use New
-        database, From ChessBase cloud.
+        Update brings in what changed in ChessBase and sends what changed here; on opening, it only brings in. For your other
+        cloud databases, use New database, From ChessBase cloud.
       </p>
+    </fieldset>
+    <fieldset>
+      <legend>Send to ChessBase</legend>
+      {#if unsent}
+        <p>{describeUnsent(unsent)}</p>
+        {#if unsent.new === null}
+          <p class="soft">
+            New games aren't sent from here: this database has several cloud databases, and they could be for any.
+          </p>
+        {/if}
+        <p class="soft">
+          Sending updates first. A game changed on both sides is kept as two games, and nothing is deleted in
+          ChessBase. It takes about half a second a game.
+        </p>
+        <button
+          type="button"
+          class="add"
+          disabled={!cloudAccount?.user || !((unsent.new ?? 0) + unsent.edited)}
+          onclick={sendToCloud}>Send to ChessBase</button
+        >
+      {:else if !error}
+        <p class="soft">Looking for changes…</p>
+      {/if}
     </fieldset>
   {:else}
   <fieldset disabled={busy}>
@@ -465,6 +523,20 @@
         Or paste a study's link
         <input bind:value={link} placeholder="https://lichess.org/study/…" spellcheck="false" />
       </label>
+    {:else if kind === "chessBase"}
+      <ChessBaseAccount bind:account={cloudAccount} />
+      {#if cloudAccount?.user}
+        <label class="field">
+          Name in ChessBase
+          <input bind:value={cloudName} maxlength="100" />
+        </label>
+        <p class="soft">
+          Makes a new database in your ChessBase cloud and sends it the {(db.info?.games ?? 0).toLocaleString()} games
+          here (about half a second a game). This database is then its copy: Update brings in what changes there. To
+          copy a cloud database that exists already, use New database, From ChessBase cloud.
+        </p>
+        <button type="button" class="add" onclick={upload}>Make it in ChessBase and send</button>
+      {/if}
     {:else if account?.username}
       <p class="who">
         Signed in to {hostOf(account.url ?? "")} as <strong>{account.username}</strong>.
@@ -485,9 +557,9 @@
           </select>
         </label>
         <p class="soft">
-          A copy on this computer. Each update also brings the games edited or deleted on the server, and sends back the
-          games you save, delete or restore here (with write access there; an edit the server can't take is kept as a new
-          game).
+          A copy on this computer. Update brings in what's new, edited or deleted on the server, and sends what you add,
+          save, delete or restore here (with write access there; an edit the server can't take is kept as a new game).
+          On opening, new games made here aren't sent.
         </p>
       {/if}
     {:else}
@@ -512,7 +584,7 @@
       </form>
     {/if}
 
-    {#if kind !== "server" || account?.username}
+    {#if kind !== "chessBase" && (kind !== "server" || account?.username)}
       <button type="button" class="add" onclick={add} disabled={kind === "server" && !pickedDb}
         >+ Add this source</button
       >

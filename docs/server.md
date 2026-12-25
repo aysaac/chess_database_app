@@ -491,6 +491,20 @@ and the journal's change (`seq`). An **Update**:
 4. **Takes the games added there** by number (`sync/games`, deleted ones
    marked so), a part of 2,000 at a time, each part committed whole and
    noted; a part taken again after a crash skips the games the copy has.
+5. **Sends the games made here** (NET-16; not when the update runs because
+   the database was opened): the live games with no origin, one at a time
+   with `POST …/games`, each taking the server's new id as its origin at
+   once. The edits kept as new games in step 1 are among them. Games that
+   were in the database before the copy took its first game aren't sent,
+   unless the server's database was empty. Before the first goes, the
+   settings note that games are on their way; if an answer never comes, or
+   the app stops, the next update or push first looks for them among the
+   games added there (`find_lost`), so none is there twice. An account
+   that may only read sends nothing.
+
+**Pull** does steps 2 to 4 and **Push** 1 and 5. Games copied in
+from another local database get no origin here (`copy_games_as_new`): in a
+copy, an origin is always the server's game.
 
 Sending back works for a database that is a copy of one server database
 (not one with several server sources) made or updated since the journal

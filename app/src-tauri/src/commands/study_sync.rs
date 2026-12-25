@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use chess_db::GameUid;
 use chess_jobs::JobError;
-use chess_net::study::sync::{self, Choice, Options, Outcome, Plan, Step, Target};
+use chess_net::study::sync::{self, Choice, Options, Outcome, Plan, Step, Target, Way};
 use chess_net::study::{StudyRef, check_study_name, parse_study_link};
 use chess_net::{NetError, Token};
 use tauri::{AppHandle, Manager, State};
@@ -23,6 +23,7 @@ use crate::dto::study_sync::{
     SyncCountDto, SyncItemDto, SyncModeDto, SyncPreviewDto, SyncQuestionDto, SyncReportDto, SyncSideDto,
     SyncStepDto, SyncTargetDto,
 };
+use crate::dto::sync::SyncWayDto;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::lichess;
 use crate::state::AppState;
@@ -263,7 +264,9 @@ fn describe(o: &Outcome) -> String {
         ));
     }
     if !o.skipped.is_empty() {
-        msg.push_str(&format!(". {} left as they were (the dialog says why)", games(o.skipped.len())));
+        let (n, (name, why)) = (o.skipped.len(), &o.skipped[0]);
+        let left = if n == 1 { "left as it was" } else { "left as they were" };
+        msg.push_str(&format!(". {} {left} ({name}: {why})", games(n)));
     }
     if let Some(e) = &o.stopped {
         msg = match (parts.is_empty() && waiting == 0, o.made) {
@@ -393,13 +396,23 @@ pub async fn study_sync_send_new(
     }))
 }
 
-/// Update for a linked database: brings in what changed on Lichess, as one
-/// job, and sends nothing. Games changed here wait for Sync, and the notice
-/// says how many.
+/// Update, Pull or Push for a linked database, as one job without a
+/// preview. Games changed on both sides in ways that don't merge wait for
+/// Sync, and the notice says how many the way it went left.
 #[tauri::command]
-pub async fn study_sync_update(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
+pub async fn study_sync_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    handle: u32,
+    way: SyncWayDto,
+) -> AppResult<u64> {
     let db = state.db(handle)?;
-    let label = "Bringing in what changed on Lichess".to_owned();
+    let (way, label) = match way {
+        SyncWayDto::Both => (Way::Both, "Syncing with Lichess"),
+        SyncWayDto::Push => (Way::Push, "Sending to Lichess"),
+        SyncWayDto::Pull | SyncWayDto::Opened => (Way::Pull, "Bringing in what changed on Lichess"),
+    };
+    let label = label.to_owned();
     let slot = claim_download(&app, &label)?;
     state.lichess.sync_plans.lock().expect("lichess lock").remove(&handle);
     state.lichess.sync_reports.lock().expect("lichess lock").remove(&handle);
@@ -409,22 +422,31 @@ pub async fn study_sync_update(app: AppHandle, state: State<'_, AppState>, handl
         let login = login_of(&state)?;
         let token = login.as_ref().map(|l| &l.token);
         let open = || state.open_games(&db);
-        let r = sync::update_from_study(state.lichess.client(), token, &db, &open, ctx);
+        let r = sync::sync_linked(state.lichess.client(), token, &db, way, &open, ctx);
         let (o, waiting) = match r {
             Ok((o, w)) => (Ok(o), w),
             Err(e) => (Err(e), 0),
         };
         let msg = ended(&state, handle, login.as_ref(), o)?;
-        Ok(update_notice(&msg, waiting))
+        Ok(update_notice(&msg, way, waiting))
     }))
 }
 
-/// The notice of an Update: what came in, and what is left for Sync.
-fn update_notice(msg: &str, waiting: usize) -> String {
-    let msg = msg.replace("and this database were in step already", "has nothing new for this database");
-    match waiting {
-        0 => msg,
-        n => format!("{msg}. {} here with changes to send: use Sync", games(n)),
+/// The notice of an Update, Pull or Push: what it did, and what is left.
+fn update_notice(msg: &str, way: Way, waiting: usize) -> String {
+    let step = "and this database were in step already";
+    match (way, waiting) {
+        (Way::Both, _) => msg.to_owned(),
+        (Way::Pull, 0) => msg.replace(step, "has nothing new for this database"),
+        (Way::Pull, n) => {
+            let msg = msg.replace(step, "has nothing new for this database");
+            format!("{msg}. {} here with changes to send: use Push or Update", games(n))
+        }
+        (Way::Push, 0) => msg.replace(step, "has this database's games already"),
+        (Way::Push, n) => {
+            let msg = msg.replace(step, "wasn't sent anything");
+            format!("{msg}. {} changed on Lichess: use Update", games(n))
+        }
     }
 }
 

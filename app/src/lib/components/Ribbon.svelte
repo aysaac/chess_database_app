@@ -26,7 +26,7 @@
   import CheckDialog from "./CheckDialog.svelte";
   import DownloadGamesDialog from "./DownloadGamesDialog.svelte";
   import SyncDialog from "./SyncDialog.svelte";
-  import { lastUpdate } from "../sync";
+  import { syncButton } from "../sync";
   import DuplicatesDialog from "./DuplicatesDialog.svelte";
   import EngineDialog from "./EngineDialog.svelte";
   import FenDialog from "./FenDialog.svelte";
@@ -115,6 +115,19 @@
     const handle = db.info?.handle ?? null;
     untrack(() => void studySync.load(handle));
   });
+
+  // What a push would send (NET-16): counted again after anything that may
+  // have changed it.
+  let counted: number | null = null;
+  $effect(() => {
+    const handle = db.info?.handle ?? null;
+    void [db.listVersion, db.syncInfo, studySync.status, db.syncing];
+    untrack(() => {
+      db.countOutgoing(handle, handle === counted ? 700 : 100);
+      counted = handle;
+    });
+  });
+  const syncBtn = $derived(syncButton(db.syncInfo, studySync.linked, db.outgoing, Date.now()));
 
   /** Find games in the reference database, or the open one when none is set. */
   const findTarget = $derived(tree.referenceTarget);
@@ -300,12 +313,12 @@
       onclick={() => (duplicatesDialog = true)}
     />
     <RibbonButton
-      icon="shield-check"
-      label="Check database…"
-      title="Look for damaged games and files in the open database, and repair what can be repaired safely"
+      icon="cloud-download"
+      label="Keep up to date…"
+      title="Choose what this database is connected to (a player on Lichess or Chess.com, a Lichess study, your server, ChessBase's cloud) and whether it updates when opened"
       {compact}
       disabled={!db.info}
-      onclick={() => (checking = db.info?.path ?? null)}
+      onclick={() => (syncDialog = true)}
     />
   </div>
   <div class="col">
@@ -325,30 +338,6 @@
       onclick={() => (online.dialog = true)}
     />
     <RibbonButton
-      icon="refresh-cw"
-      label="Update"
-      title={db.syncInfo?.sources.length
-        ? `Bring the new games in from this database's sources${studySync.linked ? " and what changed in its study" : ""}. ${lastUpdate(db.syncInfo, Date.now())}`
-        : studySync.linked
-          ? "Bring in what changed in the Lichess study this database is linked to. Nothing is sent: Sync does that"
-          : "This database has no sources to update from: set them with Keep up to date… or link it to a study"}
-      {compact}
-      disabled={!db.info || (!db.syncInfo?.sources.length && !studySync.linked)}
-      onclick={() => db.update()}
-    />
-  </div>
-  <!-- A column holds three small buttons (the body is 76px tall); a fourth
-       spilled over the group's caption. -->
-  <div class="col">
-    <RibbonButton
-      icon="cloud-download"
-      label="Keep up to date…"
-      title="Choose where this database gets its games (a player on Lichess or Chess.com, a Lichess study, your server) and whether it updates when opened"
-      {compact}
-      disabled={!db.info}
-      onclick={() => (syncDialog = true)}
-    />
-    <RibbonButton
       icon="file-up"
       label="Export PGN"
       title="Save the games of the list (filtered or all) as a PGN file"
@@ -357,7 +346,7 @@
       onclick={() => db.exportDialog()}
     />
   </div>
-  <!-- Two more buttons of the Database group, in a column of their own: the one before holds three already. -->
+  <!-- More buttons of the Database group, in a column of their own: the ones before hold three each. -->
   <div class="col">
     <RibbonButton
       icon="book-plus"
@@ -374,6 +363,41 @@
       {compact}
       disabled={!db.info || db.info.games === 0}
       onclick={() => (batch.dialog = { ranges: null })}
+    />
+    <RibbonButton
+      icon="shield-check"
+      label="Check database…"
+      title="Look for damaged games and files in the open database, and repair what can be repaired safely"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (checking = db.info?.path ?? null)}
+    />
+  </div>
+  <!-- NET-16: the same three for every place a database is connected to.
+       Pull and Push keep their labels in the compact form: Push has the count. -->
+  <div class="sync">
+    <RibbonButton
+      icon="arrow-down-left"
+      label="Pull"
+      title={syncBtn.pullTitle}
+      disabled={!db.info || !syncBtn.canPull || db.syncing}
+      onclick={() => db.sync("pull")}
+    />
+    <RibbonButton
+      icon="arrow-up-right"
+      label={syncBtn.push}
+      title={syncBtn.pushTitle}
+      primary={syncBtn.waiting > 0}
+      disabled={!db.info || !syncBtn.canPush || db.syncing}
+      onclick={() => db.sync("push")}
+    />
+    <RibbonButton
+      size="large"
+      icon="refresh-cw"
+      label="Update"
+      title={syncBtn.title}
+      disabled={!db.info || db.syncing}
+      onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
     />
   </div>
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
@@ -626,5 +650,30 @@
 
   .measure .groups {
     width: max-content;
+  }
+
+  /* Pull over Push over Update, in the height of three small buttons (76px):
+     the two a little lower than elsewhere, Update's icon a little smaller. */
+  .sync {
+    display: flex;
+    flex-direction: column;
+    height: 76px;
+  }
+
+  .sync > :global(.rb.small) {
+    height: 19px;
+  }
+
+  .sync > :global(.rb.large) {
+    height: 38px;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 0 5px;
+  }
+
+  .sync > :global(.rb.large svg) {
+    width: 20px;
+    height: 20px;
   }
 </style>

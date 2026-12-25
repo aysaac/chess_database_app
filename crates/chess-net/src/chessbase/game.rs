@@ -61,7 +61,7 @@ fn eco(n: u16) -> String {
 }
 
 /// The header's fields and its flags.
-fn header(bytes: &[u8]) -> Result<(Headers, u16), NetError> {
+pub(super) fn header(bytes: &[u8]) -> Result<(Headers, u16), NetError> {
     let mut b = Bytes::new(bytes);
     let mut h = Headers::default();
     let kind = b.u16()?;
@@ -175,7 +175,8 @@ fn setup(b: &mut Bytes) -> Result<Option<Chess>, NetError> {
     chess_core::position::from_fen(&fen).map(Some).map_err(|e| changed(e.to_string()))
 }
 
-type Item<'a> = (NodeId, u8, &'a [u8]);
+/// An annotation as it came: where, its type and its data.
+pub(super) type Item<'a> = (NodeId, u16, &'a [u8]);
 
 struct Moves<'a, 'b> {
     b: &'b mut Bytes<'a>,
@@ -190,9 +191,7 @@ impl<'a> Moves<'a, '_> {
             let mut a = self.b.sized_with_itself()?;
             let kind = a.u16()?.swap_bytes();
             a.u16()?; // the size again
-            if let (Some(node), Ok(kind)) = (node, u8::try_from(kind)) {
-                // Before the first move there's one place for a comment.
-                let kind = if node == NodeId::ROOT && kind == 0x82 { 0x02 } else { kind };
+            if let Some(node) = node {
                 self.items.push((node, kind, a.left()));
             }
         }
@@ -266,6 +265,12 @@ impl<'a> Bytes<'a> {
 
 /// Reads a game's body: everything after the database's id and its number.
 pub fn read(body: &[u8]) -> Result<CloudGame, NetError> {
+    Ok(read_with_items(body)?.0)
+}
+
+/// The same with every annotation as it came, also those the game can't
+/// hold.
+pub(super) fn read_with_items<'a>(body: &'a [u8]) -> Result<(CloudGame, Vec<Item<'a>>), NetError> {
     let mut b = Bytes::new(body);
     let (headers, _) = header(b.sized()?.left())?;
     b.u32()?;
@@ -275,6 +280,11 @@ pub fn read(body: &[u8]) -> Result<CloudGame, NetError> {
     let position = m.game.start_position();
     m.line(Some((NodeId::ROOT, position)), 0)?;
     let Moves { mut game, items, problems, .. } = m;
-    apply_to_nodes(&mut game, &items);
-    Ok(CloudGame { game, problems })
+    let known = |&(node, kind, data): &Item<'a>| {
+        // Before the first move there's one place for a comment.
+        let kind = if node == NodeId::ROOT && kind == 0x82 { 0x02 } else { kind };
+        Some((node, u8::try_from(kind).ok()?, data))
+    };
+    apply_to_nodes(&mut game, &items.iter().filter_map(known).collect::<Vec<_>>());
+    Ok((CloudGame { game, problems }, items))
 }

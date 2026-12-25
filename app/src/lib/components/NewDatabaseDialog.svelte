@@ -36,7 +36,7 @@
     {
       id: "chessbase",
       title: "From ChessBase cloud",
-      text: "Copies of your cloud databases. Update to bring in what you change in ChessBase. Nothing is sent there.",
+      text: "Copies of your cloud databases. Update to bring in what you change in ChessBase. Nothing is sent there unless you ask.",
     },
   ];
 </script>

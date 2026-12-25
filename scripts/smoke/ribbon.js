@@ -73,6 +73,12 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the checks run in an editor window.
+  if (document.querySelector(".home")) {
+    await window.__chessdb.api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     await db.createAt(OUT + "/ref.chessdb");
@@ -89,7 +95,7 @@
     expect(captions.join(",") === "Clipboard,Game,Reference,Analysis,Database,View", "captions, got " + captions);
     expect(groups().every((g) => g.dataset.form === "full"), "every group in full at the window's width");
     for (const label of ["Paste game", "Paste position", "Copy game", "Copy position", "Board image", "New game",
-      "More ways to start a game", "Save", "Save as new", "Undo", "Redo", "Find games", "Go to position…", "Analyze",
+      "More ways to start a game", "Save", "Save as new…", "Undo", "Redo", "Find games", "Go to position…", "Analyze",
       "Blunder check…", "Engines…", "New database", "Open database", "Recent", "Import games", "Export PGN",
       "Notation", "Opening tree", "Reference", "Reset layout"]) {
       const b = rb(label);
@@ -122,7 +128,7 @@
     expect(!game.view.source && !game.view.dirty, "a new, unsaved game");
     expect(mainLine() === moves, "the same moves, got " + mainLine());
     expect((await api.gamePgn(game.view.session)).trim() === original.trim(), "the same PGN");
-    expect(!rb("Save").disabled && !rb("Save as new").disabled, "it can be saved");
+    expect(!rb("Save").disabled && !rb("Save as new…").disabled, "it can be saved");
     await shot("r02-pasted-game");
 
     // With unsaved changes, the pasted game gets a new tab.
