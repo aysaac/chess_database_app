@@ -502,7 +502,7 @@ and the journal's change (`seq`). An **Update**:
    games added there (`find_lost`), so none is there twice. An account
    that may only read sends nothing.
 
-**Pull only** does steps 2 to 4 and **Push only** 1 and 5. Games copied in
+**Pull** does steps 2 to 4 and **Push** 1 and 5. Games copied in
 from another local database get no origin here (`copy_games_as_new`): in a
 copy, an origin is always the server's game.
 

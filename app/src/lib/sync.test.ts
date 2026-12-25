@@ -84,7 +84,7 @@ test("the last update is told in words", () => {
   assert.equal(lastUpdate({ ...sync, lastUpdate: now - 3 * 3600000, lastResult: null }, now), "Updated 3 h ago");
 });
 
-test("the Update button says what it would send and what it can do", () => {
+test("the Update, Pull and Push buttons say what they would send and can do", () => {
   const sync = (source: SyncSourceDto) => ({
     sources: [source],
     auto: true,
@@ -98,13 +98,13 @@ test("the Update button says what it would send and what it can do", () => {
   const some = { canPush: true, new: 2, edited: 1 };
 
   const none = syncButton(null, null, { canPush: false, new: 0, edited: 0 }, 0);
-  assert.deepEqual([none.canPull, none.canPush, none.label], [false, false, "Update"]);
+  assert.deepEqual([none.canPull, none.canPush, none.push], [false, false, "Push"]);
   const games = syncButton(sync(player), null, { canPush: false, new: 0, edited: 0 }, 0);
   assert.deepEqual([games.canPull, games.canPush], [true, false]);
   assert.equal(games.title, "Bring in what's new. Not updated yet");
 
   const b = syncButton(sync(cloud), null, some, 0);
-  assert.deepEqual([b.label, b.push, b.canPush], ["Update ↑3", "Push only (3)", true]);
+  assert.deepEqual([b.push, b.waiting, b.canPush], ["Push (3)", 3, true]);
   assert.match(b.title, /To send: 2 new games and 1 changed game\./);
   assert.match(b.pushTitle, /ChessBase's changes come in first/);
   // Before the count is there, the sources say.

@@ -4,7 +4,7 @@
 // database: games made in A go there with the ribbon's Update and come to B;
 // a pull sends nothing, a push brings nothing in; edited in both, both
 // versions end up everywhere, once. Then a database linked to a study: Pull,
-// Push and Update from the same button. Shots of the button and its menu.
+// Push and Update from the same buttons, with shots of them.
 //
 // The main window is the library (DB-07): there the driver only opens an
 // editor window, which runs the same script and does the checks.
@@ -32,24 +32,19 @@
     return;
   }
   const text = (el) => el?.textContent.replace(/\s+/g, " ").trim() ?? "";
-  const main = () => document.querySelector(".ribbon > .groups .dropdown.sync .rb");
-  const items = () => [...document.querySelectorAll(".ribbon > .groups .dropdown.sync [role=menuitem]")];
-  const label = () => main()?.getAttribute("aria-label");
+  const ribbon = (start) =>
+    [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.getAttribute("aria-label")?.startsWith(start));
+  /** The Push button's words: how many wait to go. */
+  const label = () => ribbon("Push")?.getAttribute("aria-label");
   const idle = () => until(() => !db.syncing, "the sync's end", 30000);
   const pick = async (start) => {
-    document.querySelector(".ribbon > .groups .dropdown.sync .arrow").click();
-    await until(() => items().length, "the menu");
-    const item = items().find((b) => text(b).startsWith(start));
-    expect(item && !item.disabled, start + " in the menu: " + items().map(text));
-    item.click();
+    const b = ribbon(start);
+    expect(b && !b.disabled, start + " to be there: " + label());
+    b.click();
     await wait(50);
     await idle();
   };
-  const update = async () => {
-    main().click();
-    await wait(50);
-    await idle();
-  };
+  const update = () => pick("Update");
   const make = async (move) => {
     const made = await api.newGame();
     await api.playMove(made.session, ...move);
@@ -98,22 +93,19 @@
     };
     await open("A"); // never updated: its first update runs now
     await until(() => db.syncInfo.lastUpdate !== null, "the first update");
-    expect(label() === "Update", "nothing to send: " + label());
+    expect(label() === "Push", "nothing to send: " + label());
     await shot("in-step");
 
     await make(["e2", "e4"]);
     await make(["d2", "d4"]);
-    await until(() => label() === "Update ↑2", () => "two to send: " + label());
-    await pick("Pull only");
+    await until(() => label() === "Push (2)", () => "two to send: " + label());
+    await pick("Pull");
     expect(result() === "No new games from Team on __HOST__", "a pull sends nothing: " + result());
-    await until(() => label() === "Update ↑2", () => "still two: " + label());
-    document.querySelector(".ribbon > .groups .dropdown.sync .arrow").click();
-    await until(() => items().length, "the menu");
-    await shot("menu");
-    document.querySelector(".ribbon > .groups .dropdown.sync .arrow").click();
+    await until(() => label() === "Push (2)", () => "still two: " + label());
+    await shot("two-to-send");
     await update();
     expect(result().endsWith("2 games made here sent"), "sent: " + result());
-    await until(() => label() === "Update", () => "all sent: " + label());
+    await until(() => label() === "Push", () => "all sent: " + label());
 
     await open("B");
     await until(() => db.info.games === 2, () => "A's games in B: " + db.info.games);
@@ -125,8 +117,8 @@
     await open("B");
     await make(["g1", "f3"]);
     await edit(0, "from B");
-    await until(() => label() === "Update ↑2", () => "one new, one edited: " + label());
-    await pick("Push only (2)");
+    await until(() => label() === "Push (2)", () => "one new, one edited: " + label());
+    await pick("Push (2)");
     expect(result() === "Team on __HOST__: 1 edited game sent, 1 game made here sent", "pushed: " + result());
     expect(db.info.games === 3, "nothing came in: " + db.info.games);
     await update();
@@ -150,7 +142,7 @@
     for (const words of ["from B", "B's words", "A's words"]) {
       expect(inA.filter((p) => p.includes(words)).length === 1, words + " once");
     }
-    await until(() => label() === "Update", () => "in step: " + label());
+    await until(() => label() === "Push", () => "in step: " + label());
     // Games copied in from another database are new to the server too.
     const other = await api.createDb(OUT + "/Other.chessdb");
     const made = await api.newGame();
@@ -158,12 +150,12 @@
     await api.saveGame(made.session, "new", other.handle);
     await db.openAt(OUT + "/Other.chessdb");
     await until(() => db.info?.name === "Other" && db.outgoing, "Other open");
-    expect(label() === "Update", "not connected: " + label());
+    expect(label() === "Push", "not connected: " + label());
     const rows = { ranges: [[0, 1]], sort: { key: "id", descending: false } };
     const copied = await jobs.waitFor(await api.copyGames(db.info.handle, rows, paths.A, false, "copy"));
     expect(copied.state === "done", "copied: " + JSON.stringify(copied));
     await open("A");
-    await until(() => label() === "Update ↑1", () => "the copied game is new there: " + label());
+    await until(() => label() === "Push (1)", () => "the copied game is new there: " + label());
     await update();
     expect(result().endsWith("1 game made here sent"), "the copied game sent: " + result());
     await log("server part passed");
@@ -180,16 +172,16 @@
     await db.openAt(OUT + "/A.chessdb");
     await db.openAt(OUT + "/Study.chessdb");
     await until(() => db.info?.name === "Study" && db.outgoing?.canPush, "Study again, linked");
-    expect(label() === "Update", "in step: " + label());
+    expect(label() === "Push", "in step: " + label());
     await make(["c2", "c4"]);
-    await until(() => label() === "Update ↑1", () => "one to send: " + label());
+    await until(() => label() === "Push (1)", () => "one to send: " + label());
     await api.lichessStudies("SmokeEditFirst");
     await wait(600);
-    await pick("Push only (1)");
-    await until(() => label() === "Update", () => "pushed: " + label());
+    await pick("Push (1)");
+    await until(() => label() === "Push", () => "pushed: " + label());
     expect(!(await pgns())[0].includes("Edited on Lichess"), "a push brings nothing in");
     await make(["g1", "f3"]);
-    await until(() => label() === "Update ↑1", () => "one more: " + label());
+    await until(() => label() === "Push (1)", () => "one more: " + label());
     await shot("study");
     const tab = await api.openGame(db.info.handle, 0, 0);
     await update();
@@ -198,7 +190,7 @@
     await api.closeSession(tab.session);
     await update();
     expect((await pgns())[0].includes("Edited on Lichess"), "Lichess's edit came in");
-    await until(() => label() === "Update", () => "and the game went: " + label());
+    await until(() => label() === "Push", () => "and the game went: " + label());
     await log("done");
   } catch (e) {
     await shot("failed");

@@ -65,7 +65,7 @@ export function askBeforeSending(o: Outgoing): string | null {
 }
 
 /**
- * The Update button and its menu (NET-16) for the open database: what each
+ * The Update, Pull and Push buttons (NET-16) for the open database: what each
  * way does, and whether it can. `study`: the Lichess study it's linked to.
  */
 export function syncButton(
@@ -84,11 +84,13 @@ export function syncButton(
     canPull,
     canPush,
     waiting,
-    label: waiting ? `Update ↑${count}` : "Update",
     title: !canPull
       ? "This database isn't connected to anything yet: choose where it gets its games"
       : `${canPush ? "Bring in what's new, and send what changed here" : "Bring in what's new"}.${toSend}${sources.length ? ` ${lastUpdate(sync, now)}` : ""}`,
-    push: waiting ? `Push only (${count})` : "Push only",
+    pullTitle: canPull
+      ? "Bring in what's new, and send nothing"
+      : "This database isn't connected to anything yet: choose where it gets its games with Keep up to date…",
+    push: waiting ? `Push (${count})` : "Push",
     pushTitle: canPush
       ? `Send what changed here.${toSend}${sources.some((s) => s.kind === "chessBase") ? " ChessBase's changes come in first, so that none is written over." : ""}`
       : "Nothing this database is connected to takes changes from here",

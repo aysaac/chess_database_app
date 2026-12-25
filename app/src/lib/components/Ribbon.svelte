@@ -339,38 +339,32 @@
       onclick={() => db.exportDialog()}
     />
   </div>
-  <!-- NET-16: one button for every place a database is connected to. -->
-  <RibbonDropdown
-    class="sync"
+  <!-- NET-16: the same three for every place a database is connected to. -->
+  <RibbonButton
+    size="large"
     icon="refresh-cw"
-    label="Pull, push and sources"
-    title="Pull or push only, or choose what this database is connected to"
-    menuLabel="Update"
-    mainLabel={syncBtn.label}
-    mainTitle={syncBtn.title}
-    disabled={!db.info}
-    onmain={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
-  >
-    <button role="menuitem" title={syncBtn.title} disabled={!syncBtn.canPull || db.syncing} onclick={() => db.sync()}
-      >Update{syncBtn.canPush ? " (pull and push)" : ""}</button
-    >
-    <button
-      role="menuitem"
-      title="Bring in what's new, and send nothing"
-      disabled={!syncBtn.canPull || db.syncing}
-      onclick={() => db.sync("pull")}>Pull only</button
-    >
-    <button
-      role="menuitem"
-      title={syncBtn.pushTitle}
-      disabled={!syncBtn.canPush || db.syncing}
-      onclick={() => db.sync("push")}>{syncBtn.push}</button
-    >
-    {#if studySync.linked}
-      <button role="menuitem" onclick={() => studySync.open()}>Preview the Lichess sync…</button>
-    {/if}
-    <button role="menuitem" onclick={() => (syncDialog = true)}>Keep up to date…</button>
-  </RibbonDropdown>
+    label="Update"
+    title={syncBtn.title}
+    disabled={!db.info || db.syncing}
+    onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
+  />
+  <RibbonButton
+    size="large"
+    icon="arrow-down-to-line"
+    label="Pull"
+    title={syncBtn.pullTitle}
+    disabled={!db.info || !syncBtn.canPull || db.syncing}
+    onclick={() => db.sync("pull")}
+  />
+  <RibbonButton
+    size="large"
+    icon="arrow-up-from-line"
+    label={syncBtn.push}
+    title={syncBtn.pushTitle}
+    primary={syncBtn.waiting > 0}
+    disabled={!db.info || !syncBtn.canPush || db.syncing}
+    onclick={() => db.sync("push")}
+  />
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
   <div class="col">
     <RibbonButton
