@@ -41,6 +41,11 @@ pub struct DbInfoDto {
     pub index: IndexStatusDto,
     /// Games marked as deleted (removed for good by compacting).
     pub deleted: u32,
+    /// Goes up with every change to the games while the database is open:
+    /// what was read from them, and game ids after a compaction, may be out
+    /// of date.
+    #[ts(type = "number")]
+    pub generation: u64,
 }
 
 /// The reference database (DB-13) from the settings.
@@ -109,8 +114,10 @@ impl DbInfoDto {
         filter: Option<FilterDto>,
         index: IndexStatusDto,
         deleted: u32,
+        generation: u64,
     ) -> DbInfoDto {
         DbInfoDto {
+            generation,
             deleted,
             filter,
             index,

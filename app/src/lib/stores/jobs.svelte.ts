@@ -51,6 +51,18 @@ class Jobs {
     return () => this.#progressListeners.delete(listener);
   }
 
+  /**
+   * Gives up waiting for a job that counts for the board's position, which
+   * another window may still wait for: once per answer that named the job.
+   */
+  async leave(id: number) {
+    try {
+      await api.leaveJob(id);
+    } catch (e) {
+      notices.error(e);
+    }
+  }
+
   async cancel(id: number) {
     try {
       await api.cancelJob(id);

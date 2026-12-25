@@ -10,4 +10,10 @@ filter: FilterDto | null, index: IndexStatusDto,
 /**
  * Games marked as deleted (removed for good by compacting).
  */
-deleted: number, };
+deleted: number, 
+/**
+ * Goes up with every change to the games while the database is open:
+ * what was read from them, and game ids after a compaction, may be out
+ * of date.
+ */
+generation: number, };

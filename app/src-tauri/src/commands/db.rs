@@ -44,7 +44,7 @@ pub(crate) fn info(state: &AppState, handle: u32) -> AppResult<DbInfoDto> {
     let mut db = db.lock().expect("db lock");
     let index = index_status(&db);
     let deleted = db.game_stats()?.iter().filter(|g| g.deleted).count() as u32;
-    Ok(DbInfoDto::new(handle, db.info(), filter, index, deleted))
+    Ok(DbInfoDto::new(handle, db.info(), filter, index, deleted, db.generation()))
 }
 
 pub fn index_status(db: &Database) -> IndexStatusDto {

@@ -33,8 +33,6 @@ class ReferenceStore extends MiniStore {
   /** Why there are no lines for the position shown (cancelled, failed). */
   linesError = $state<string | null>(null);
   #seq = 0;
-  /** Jobs this store cancelled because the board moved on (others were cancelled by the user). */
-  #cancelled = new Set<number>();
 
   /** Whether the Reference tab is showing: it queries only then. */
   get showing(): boolean {
@@ -92,19 +90,22 @@ class ReferenceStore extends MiniStore {
   /**
    * Loads the view of the position on the board while the tab is showing,
    * then its lines. Replies for positions the board has left are dropped,
-   * and a job still counting lines for one is cancelled.
+   * and a job still counting lines for one is cancelled (unless another
+   * window waits for it).
    */
   async refresh() {
     if (!this.showing) return;
     const view = game.view;
     const target = this.target;
     this.#stopLines();
+    // Whatever is still on its way is for before.
+    const seq = ++this.#seq;
     if (!view || !target) {
+      this.loading = false;
       this.data = null;
       this.lines = null;
       return;
     }
-    const seq = ++this.#seq;
     this.loading = true;
     let data: ReferenceDto;
     try {
@@ -130,16 +131,13 @@ class ReferenceStore extends MiniStore {
     this.loading = false;
   }
 
-  /** Cancels the job counting lines for a position that's no longer wanted. */
+  /** Gives up the job counting lines for a position that's no longer wanted. */
   #stopLines() {
     const job = this.linesJob;
     this.linesJob = null;
     this.linesLoading = false;
     this.linesError = null;
-    if (job) {
-      this.#cancelled.add(job.id);
-      void jobs.cancel(job.id);
-    }
+    if (job) void jobs.leave(job.id);
   }
 
   async #loadLines(seq: number, handle: number, session: number) {
@@ -149,7 +147,10 @@ class ReferenceStore extends MiniStore {
     try {
       for (;;) {
         const r = await api.referenceLines(handle, session);
-        if (seq !== this.#seq) return;
+        if (seq !== this.#seq) {
+          if (r.kind === "job") void jobs.leave(r.job);
+          return;
+        }
         if (r.kind === "ready") {
           this.lines = r.lines;
           this.#linesHandle = handle;
@@ -161,10 +162,7 @@ class ReferenceStore extends MiniStore {
         const done = await jobs.waitFor(r.job);
         if (seq !== this.#seq) return;
         this.linesJob = null;
-        // The board left the position and came back while the job was
-        // being cancelled: start it again.
-        const ours = this.#cancelled.delete(r.job);
-        if ((done.state === "done" || (done.state === "cancelled" && ours)) && retries-- > 0) continue;
+        if (done.state === "done" && retries-- > 0) continue;
         this.linesError =
           done.state === "cancelled"
             ? "Counting the lines was cancelled."

@@ -63,6 +63,21 @@
 
   // Every query the tab makes.
   let queries = 0;
+  let lookups = 0;
+  let atOnce = 0;
+  let most = 0;
+  const planGames = api.planGames;
+  api.planGames = async (...args) => {
+    lookups++;
+    most = Math.max(most, ++atOnce);
+    try {
+      const games = await planGames(...args);
+      await wait(250); // as slow as at a common position of a big database
+      return games;
+    } finally {
+      atOnce--;
+    }
+  };
   const planExplorer = api.planExplorer;
   api.planExplorer = (...args) => {
     queries++;
@@ -184,6 +199,52 @@
       expect(game.view.cursorPath.length === 1, "the game open at 1.d4");
     });
 
+    // ---- ↓ held down: the lookups don't pile up, and the last plan wins.
+    await game.newGame();
+    await until(() => plans.current?.fen === START && list() === closed, "the start, from a game");
+    tree().focus();
+    await until(() => atOnce === 0, "no lookup running");
+    lookups = most = 0;
+    for (let i = 0; i < 20; i++) {
+      key(tree(), i === 19 ? "End" : i % 8 === 7 ? "Home" : "ArrowDown");
+      await wait(33);
+    }
+    expect(plans.arrows.length === 1 && row("♔O-O").getAttribute("aria-selected") === "true", "the last plan chosen at once");
+    await until(() => plans.games?.length === 4, "castling's 4 games, got " + plans.games?.length);
+    expect(lookups <= 2 && most === 1, `few lookups, one at a time, got ${lookups}, ${most} at once`);
+    // Another plan while one is being looked up: it's next.
+    row("♗f1–d3").click();
+    await until(() => atOnce === 1, "a lookup running");
+    row("♘g1–f3").click();
+    await until(() => plans.games?.length === 10, "Nf3's 10 games, got " + plans.games?.length);
+    expect(most === 1, "still one at a time");
+
+    // ---- Limiting the list changes nothing here, but the games do: with
+    // the open database as the reference too, as its window often is.
+    await db.setReference(db.info.path);
+    await until(() => plans.target?.reference && plans.current && row("c2–c4"), "the reference database's plans");
+    row("c2–c4").click();
+    await until(() => plans.games?.length === 20, "c2–c4's games from the reference");
+    const asked = queries;
+    await db.refresh();
+    await wait(300);
+    expect(plans.plan && plans.games?.length === 20 && queries === asked, "the plan and its games kept when nothing changed");
+    const gone = plans.games[0];
+    const next = plans.games[1];
+    await db.setDeleted([gone.id], true);
+    await until(() => plans.games?.length === 19 && plans.current.total.games === 19, "a deleted game gone from the list");
+    expect(plans.plan && plans.games[0].white === next.white, "the plan still chosen");
+    await db.compact();
+    await until(() => db.info.games === 19 && db.info.index.built && db.info.index.upToDate, "compacted and indexed", 20000);
+    await until(() => plans.current?.total.games === 19 && row("c2–c4"), "the plans after compacting");
+    if (!plans.plan) row("c2–c4").click();
+    await until(() => plans.games?.length === 19, "the list after compacting");
+    for (const g of [plans.games[0], plans.games[18]]) {
+      const line = await api.gameLine(plans.target.handle, g.id, game.view.session);
+      expect(line.white === g.white, `game ${g.id} is ${g.white}'s, got ${line.white}`);
+    }
+    await db.setReference(null);
+
     // ---- A position no game reaches.
     await game.newGame();
     await game.playUci("a2a4");
@@ -193,7 +254,7 @@
     await game.newGame();
     await until(() => plans.current?.fen === START && row("c2–c4"), "the start again");
     row("c2–c4").click();
-    await until(() => gameRows().length === 20, "c2–c4's games");
+    await until(() => gameRows().length === 19, "c2–c4's games (one was deleted above)");
     const top = $(P + ".top");
     expect(getComputedStyle(top).gridTemplateColumns.split(" ").length === 2, "the tree beside the routes when wide");
     panels.resizeSide("right", 0.25);
@@ -250,6 +311,14 @@
       const done = await jobs.waitFor(id);
       expect(done.state === "cancelled", "cancelled when the board moved on, got " + done.state);
       await until(() => plans.current?.fen === START && rows().length, "the start's plans, cached");
+      // Two windows waiting for one job: the first to leave doesn't stop it.
+      await game.newGame();
+      for (const u of ["e2e4", "e7e5"]) await game.playUci(u);
+      const { session } = game.view;
+      const [a, b] = [await planExplorer(handle, session, 7), await planExplorer(handle, session, 7)];
+      expect(a.kind === "job" && a.job === b.job, "one job for both, got " + JSON.stringify([a.job, b.job]));
+      await jobs.leave(a.job);
+      expect((await jobs.waitFor(b.job)).state === "done", "the job done for the other window");
       expect(!notices.current, "no notice for it, got " + JSON.stringify(notices.current));
       await shot("plans05-big");
     }

@@ -28,6 +28,9 @@ export type PlanSide = "move" | "white" | "black";
 /** The tree and routes' share of the tab's height; the games take the rest. */
 export const DEFAULT_SHARE = 0.55;
 
+/** How long a plan stays chosen before its games are looked up, in ms. */
+const LIST_DELAY = 120;
+
 /**
  * The Plan Explorer (OPEN-16) for the position on the board: where each
  * side's pieces go in the games that reach it, the strongest games with the
@@ -38,6 +41,8 @@ class PlansStore extends MiniStore {
   /** The last plans loaded, which may be for another position (see `current`). */
   data = $state.raw<PlansDto | null>(null);
   #dataHandle = $state<number | null>(null);
+  /** The database's state they were asked for in (`tree.referenceStamp`). */
+  #dataStamp = $state("");
   loading = $state(false);
   /** The job reading the games of a common position, while it runs. */
   job = $state<{ id: number; games: number } | null>(null);
@@ -53,8 +58,10 @@ class PlansStore extends MiniStore {
   #flipped = $state.raw<ReadonlySet<number>>(new Set());
   #seq = 0;
   #gamesSeq = 0;
-  /** Jobs this store cancelled because the board moved on (others were cancelled by the user). */
-  #cancelled = new Set<number>();
+  #gamesTimer: ReturnType<typeof setTimeout> | undefined;
+  #lookingUp = false;
+  /** `#dataStamp` when the games were asked for. */
+  #gamesStamp = "";
 
   /** Whether the tab is showing: it queries only then. */
   get showing(): boolean {
@@ -111,7 +118,7 @@ class PlansStore extends MiniStore {
     return data &&
       data.fen === game.view?.fen &&
       data.moves === this.moves &&
-      this.#dataHandle === this.target?.handle
+      this.#dataStamp === tree.referenceStamp
       ? data
       : null;
   }
@@ -169,21 +176,28 @@ class PlansStore extends MiniStore {
     const view = game.view;
     const target = this.target;
     this.#stop();
+    // Whatever is still on its way is for before.
+    const seq = ++this.#seq;
     if (!view || !target) {
       this.data = null;
       return;
     }
-    const seq = ++this.#seq;
     const moves = this.moves;
+    const stamp = tree.referenceStamp;
     this.loading = true;
     let retries = 2;
     try {
       for (;;) {
         const r = await api.planExplorer(target.handle, view.session, moves);
-        if (seq !== this.#seq) return;
+        if (seq !== this.#seq) {
+          if (r.kind === "job") void jobs.leave(r.job);
+          return;
+        }
         if (r.kind === "ready") {
           this.data = r.plans;
           this.#dataHandle = target.handle;
+          this.#dataStamp = stamp;
+          this.#plansRead(r.plans);
           return;
         }
         // A common position: a job reads its games (progress and Cancel in
@@ -192,10 +206,7 @@ class PlansStore extends MiniStore {
         const done = await jobs.waitFor(r.job);
         if (seq !== this.#seq) return;
         this.job = null;
-        // The board left the position and came back while the job was being
-        // cancelled: start it again.
-        const ours = this.#cancelled.delete(r.job);
-        if ((done.state === "done" || (done.state === "cancelled" && ours)) && retries-- > 0) continue;
+        if (done.state === "done" && retries-- > 0) continue;
         this.error =
           done.state === "cancelled"
             ? "Finding the plans was cancelled."
@@ -217,48 +228,83 @@ class PlansStore extends MiniStore {
     this.#stop();
   }
 
-  /** Forgets what was asked for, and cancels its job. */
+  /** Forgets what was asked for, and gives up its job (another window may wait for it too). */
   #stop() {
     const job = this.job;
     this.job = null;
     this.loading = false;
     this.error = null;
-    if (job) {
-      this.#cancelled.add(job.id);
-      void jobs.cancel(job.id);
-    }
+    if (job) void jobs.leave(job.id);
   }
 
   // ---- the plan chosen -------------------------------------------------
 
   /** Chooses a plan: its arrows show on the board, and its strongest games are listed. */
-  async choose(key: number) {
-    const view = game.view;
-    const target = this.target;
-    const data = this.current;
-    if (!view || !target || !data || (key === this.chosen && this.games)) return;
-    this.reset();
+  choose(key: number) {
+    if (!this.current || (key === this.chosen && !this.gamesError)) return;
     this.chosen = key;
-    this.games = null;
-    this.gamesError = null;
-    const seq = ++this.#gamesSeq;
-    try {
-      const games = await api.planGames(target.handle, view.session, data.moves, key);
-      if (seq === this.#gamesSeq) this.games = games;
-    } catch (e) {
-      if (seq !== this.#gamesSeq) return;
-      this.gamesError = `Can't list the games: ${errorMessage(e)}`;
-      notices.error(e);
-    }
+    // ↓ held down goes through many plans: only where it stops counts.
+    this.#listGames(LIST_DELAY);
   }
 
   /** No plan is chosen any more (the board, the side or the look-ahead changed). */
   clear() {
+    this.chosen = null;
+    this.#listGames();
+  }
+
+  /** The plans were read again: the games listed may have other ids now, or be gone. */
+  #plansRead(data: PlansDto) {
+    const listed = this.games || this.gamesError || this.#gamesTimer !== undefined || this.#lookingUp;
+    if (this.chosen === null || (listed && this.#gamesStamp === this.#dataStamp)) return;
+    if (findPlan([...data.white, ...data.black], this.chosen)) this.#listGames();
+    else this.clear();
+  }
+
+  /** Drops the games listed, and lists the chosen plan's after `delay` ms. */
+  #listGames(delay = 0) {
     this.#gamesSeq++;
     this.reset();
-    this.chosen = null;
     this.games = null;
     this.gamesError = null;
+    this.#gamesStamp = this.#dataStamp;
+    clearTimeout(this.#gamesTimer);
+    this.#gamesTimer = undefined;
+    if (this.chosen === null) return;
+    this.#gamesTimer = setTimeout(() => {
+      this.#gamesTimer = undefined;
+      void this.#lookUpGames();
+    }, delay);
+  }
+
+  /**
+   * One lookup at a time: at a common position each reads every game's
+   * rating, and they can't be cancelled. One that's running when another
+   * plan is chosen looks that up next.
+   */
+  async #lookUpGames() {
+    if (this.#lookingUp) return;
+    this.#lookingUp = true;
+    try {
+      for (;;) {
+        const [view, target, data, key] = [game.view, this.target, this.current, this.chosen];
+        if (!view || !target || !data || key === null) return;
+        const seq = this.#gamesSeq;
+        try {
+          const games = await api.planGames(target.handle, view.session, data.moves, key);
+          if (seq === this.#gamesSeq) this.games = games;
+        } catch (e) {
+          if (seq === this.#gamesSeq) {
+            this.gamesError = `Can't list the games: ${errorMessage(e)}`;
+            notices.error(e);
+          }
+        }
+        // Done, or another plan's delay isn't over and will look it up.
+        if (seq === this.#gamesSeq || this.#gamesTimer !== undefined) return;
+      }
+    } finally {
+      this.#lookingUp = false;
+    }
   }
 }
 

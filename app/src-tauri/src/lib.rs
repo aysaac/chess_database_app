@@ -206,6 +206,7 @@ pub fn run() {
             commands::image::copy_board_image,
             commands::image::save_board_image,
             commands::jobs::cancel_job,
+            commands::jobs::leave_job,
             commands::jobs::list_jobs,
             commands::engine::list_engines,
             commands::engine::detect_engines,

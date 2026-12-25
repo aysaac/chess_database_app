@@ -33,6 +33,9 @@ test("steps are labelled as moves", () => {
   assert.equal(stepLabel("K", "g1", "g1"), "O-O", "a Chess960 king already there");
   assert.equal(stepLabel("K", "e1", "e2"), "e1–e2");
   assert.equal(stepLabel("K", "g1", "h1"), "g1–h1");
+  assert.equal(stepLabel("P", "b7", "a8"), "b7×a8");
+  assert.equal(stepLabel("P", "a8", "h8"), "a8–h8", "a promoted pawn");
+  assert.equal(stepLabel("P", "d1", "b3"), "d1–b3", "Black's too");
   assert.deepEqual(steps(plan("Pc2-c4-d5", 1)), ["c2–c4", "c4×d5"]);
 });
 

@@ -92,8 +92,18 @@ const COUNTS_CACHED: usize = 32;
 pub struct CountCache<K, V> {
     /// Most recently used first.
     cached: VecDeque<(K, V)>,
-    /// Running jobs, with the number of games each reads.
-    jobs: Vec<(K, JobId, u32)>,
+    jobs: Vec<Counting<K>>,
+}
+
+/// A job counting for `key`.
+struct Counting<K> {
+    key: K,
+    job: JobId,
+    /// How many games it reads.
+    games: u32,
+    /// How many answers named it, less those that `leave` gave up: windows
+    /// at the same position wait for the same job.
+    waiting: u32,
 }
 
 impl<K, V> Default for CountCache<K, V> {
@@ -122,14 +132,33 @@ impl<K: PartialEq, V: Clone> CountCache<K, V> {
         self.cached.truncate(COUNTS_CACHED);
     }
 
-    /// The job still counting for `key`, and how many games it reads.
+    /// The job still counting for `key`, and how many games it reads. The
+    /// caller waits for it from here on, until it ends or they `leave` it.
     pub fn running(&mut self, key: &K, jobs: &JobManager) -> Option<(JobId, u32)> {
-        self.jobs.retain(|(_, job, _)| jobs.status(*job).is_some_and(|s| !s.state.is_finished()));
-        self.jobs.iter().find(|(k, _, _)| k == key).map(|&(_, job, games)| (job, games))
+        self.jobs.retain(|c| jobs.status(c.job).is_some_and(|s| !s.state.is_finished()));
+        let counting = self.jobs.iter_mut().find(|c| c.key == *key)?;
+        counting.waiting += 1;
+        Some((counting.job, counting.games))
     }
 
     pub fn add_job(&mut self, key: K, job: JobId, games: u32) {
-        self.jobs.push((key, job, games));
+        self.jobs.push(Counting { key, job, games, waiting: 1 });
+    }
+
+    /// Someone waiting for `job` no longer needs it: it's cancelled when
+    /// nobody else does. Does nothing for a job that isn't counting here.
+    pub fn leave(&mut self, job: JobId, jobs: &JobManager) {
+        let Some(i) = self.jobs.iter().position(|c| c.job == job) else { return };
+        self.jobs[i].waiting -= 1;
+        if self.jobs[i].waiting == 0 {
+            self.jobs.swap_remove(i);
+            jobs.cancel(job);
+        }
+    }
+
+    /// `job` is being cancelled: whoever asks for its key next needs a new one.
+    pub fn forget(&mut self, job: JobId) {
+        self.jobs.retain(|c| c.job != job);
     }
 }
 
@@ -735,6 +764,51 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shared_count_is_cancelled_when_its_last_window_leaves() {
+        let jobs = JobManager::new();
+        let count = |jobs: &JobManager| {
+            jobs.spawn("plans", "", |ctx| {
+                loop {
+                    ctx.check_cancelled()?;
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            })
+        };
+        let ended = |job| {
+            for _ in 0..2000 {
+                if jobs.status(job).is_none_or(|s| s.state.is_finished()) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            false
+        };
+        let running = |job| jobs.status(job).is_some_and(|s| !s.state.is_finished());
+        let mut cache = CountCache::<u8, ()>::default();
+        let job = count(&jobs);
+        cache.add_job(1, job, 60_000);
+        assert_eq!(cache.running(&1, &jobs), Some((job, 60_000)), "a second window waits for it");
+        assert_eq!(cache.running(&2, &jobs), None);
+
+        cache.leave(job + 100, &jobs);
+        cache.leave(job, &jobs);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(running(job), "the other window still waits");
+        cache.leave(job, &jobs);
+        assert_eq!(cache.running(&1, &jobs), None, "a job being cancelled isn't given out");
+        assert!(ended(job));
+        cache.leave(job, &jobs);
+
+        // The user cancels it for every window; asking again needs a new job.
+        let job = count(&jobs);
+        cache.add_job(1, job, 60_000);
+        cache.forget(job);
+        jobs.cancel(job);
+        assert_eq!(cache.running(&1, &jobs), None);
+        assert!(ended(job));
+    }
 
     #[test]
     fn a_database_stays_open_while_anything_uses_it() {

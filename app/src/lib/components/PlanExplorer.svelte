@@ -10,39 +10,40 @@
   import { figurine, formatCount } from "../format";
   import { MAX_MOVES, MAX_STEPS, MAX_THRESHOLD, planLabel, score, stepLabel, steps, wholeNumber } from "../plans";
   import type { PlanDto } from "../bindings/PlanDto";
-  import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import { DEFAULT_SHARE, plans, type PlanSide } from "../stores/plans.svelte";
   import { reference } from "../stores/reference.svelte";
+  import { tree } from "../stores/tree.svelte";
   import Divider from "./Divider.svelte";
   import MiniBoard from "./MiniBoard.svelte";
   import TopGames from "./TopGames.svelte";
+
+  // Derived, so replacing the view or the database's info with the same
+  // position and games neither starts a running count again nor drops the
+  // plan chosen.
+  const boardFen = $derived(game.view?.fen);
+  const session = $derived(game.view?.session);
+  const handle = $derived(plans.target?.handle);
+  const stamp = $derived(tree.referenceStamp);
 
   $effect(() => {
     if (!plans.showing) {
       untrack(() => plans.hide());
       return;
     }
-    void game.view?.fen;
-    void game.view?.session;
+    void boardFen;
+    void session;
+    void stamp;
     void plans.moves;
-    void db.info?.handle;
-    void db.info?.index.covered;
-    void db.info?.games;
-    void db.reference?.info?.handle;
-    void db.reference?.info?.index.covered;
-    void db.reference?.info?.games;
-    void plans.target?.handle;
     const t = setTimeout(() => plans.refresh(), 60);
     return () => clearTimeout(t);
   });
 
   // The plan chosen belongs to a position, a database, a side and a
   // look-ahead.
-  const boardFen = $derived(game.view?.fen);
   $effect(() => {
     void boardFen;
-    void plans.target?.handle;
+    void handle;
     void plans.white;
     void plans.moves;
     untrack(() => plans.clear());
@@ -83,7 +84,7 @@
   };
 
   function choose(key: number) {
-    void plans.choose(key);
+    plans.choose(key);
     queueMicrotask(() => document.getElementById(`plan-${key}`)?.scrollIntoView({ block: "nearest" }));
   }
 
@@ -268,7 +269,7 @@
                   class:selected={p.key === plans.chosen}
                   aria-selected={p.key === plans.chosen}
                   title={rowTitle(p)}
-                  onclick={() => void plans.choose(p.key)}
+                  onclick={() => plans.choose(p.key)}
                 >
                   <td class="num"
                     ><button aria-label="{planLabel(p)}, {formatCount(p.stats.games)} games"

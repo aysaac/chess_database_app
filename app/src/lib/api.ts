@@ -235,6 +235,8 @@ export const api = {
     invoke<void>("save_board_image", { session, image, path }),
 
   cancelJob: (id: number) => invoke<boolean>("cancel_job", { id }),
+  /** Gives up waiting for a counting job; it's cancelled when no window waits for it. */
+  leaveJob: (id: number) => invoke<void>("leave_job", { id }),
   listJobs: () => invoke<JobDto[]>("list_jobs"),
 
   listEngines: () => invoke<EngineDto[]>("list_engines"),

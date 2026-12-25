@@ -263,8 +263,10 @@ fn build(counts: &HashMap<PlanKey, PlanStats>, color: Color) -> Vec<Plan> {
 
 /// The strongest `limit` games (as the Reference tab orders its top games)
 /// among `hits` that have `plan` within `moves` moves of `pos`. It reads
-/// the games strongest first and stops when it has enough, so it's quick
-/// for any plan [`plan_tree`] lists.
+/// the games strongest first and stops when it has enough. It still orders
+/// every game of `hits` first, so at a common position of millions of games
+/// a call takes a good fraction of a second and tens of bytes per game:
+/// don't run many at once.
 pub fn plan_games(
     db: &Mutex<Database>,
     pos: &Chess,

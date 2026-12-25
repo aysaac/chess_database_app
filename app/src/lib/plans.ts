@@ -25,7 +25,10 @@ export function stepLabel(piece: string, from: string, to: string): string {
   // A king goes two files or more only by castling, or none when a
   // Chess960 king castles where it stands.
   if (piece === "K" && (from === to || (from[1] === to[1] && files > 1))) return to[0] === "g" ? "O-O" : "O-O-O";
-  return piece === "P" && files > 0 ? `${from}×${to}` : `${from}–${to}`;
+  // A pawn's plan goes on once it's promoted; what it does on the last rank
+  // is a piece's move.
+  const pawn = piece === "P" && !"18".includes(from[1]);
+  return pawn && files > 0 ? `${from}×${to}` : `${from}–${to}`;
 }
 
 /** The steps of a plan, as labels. */
