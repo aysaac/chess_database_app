@@ -34,6 +34,37 @@ export type MiniLine = {
   fen: string;
 };
 
+/** Where a mini board is with nothing loaded: the position it follows. */
+export type MiniHome = {
+  fen: string;
+  lastMove: string[] | null;
+  orientation: "white" | "black";
+  /** Its caption there, and for a loaded line that starts there. */
+  caption: string;
+  start: string;
+  /** The button that goes back there: its label and tooltip. */
+  back: string;
+  backTitle: string;
+};
+
+/** What a mini board shows (MiniBoard.svelte): the Reference tab's, or a player dossier's (REF-01). */
+export interface MiniSource {
+  readonly mini: MiniLine | null;
+  readonly home: MiniHome;
+  step(dir: "start" | "back" | "forward" | "end"): void;
+  reset(): void;
+}
+
+/** What a table of games (TopGames.svelte) shows and opens games with. */
+export interface GamesSource {
+  readonly selected: number | null;
+  selectGame(g: TopGameDto): Promise<void>;
+  step(dir: "start" | "back" | "forward" | "end"): void;
+  openGame(g: TopGameDto, newTab?: boolean): Promise<void>;
+}
+
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
 /** Shares of the tab's height for the moves and the lines; the top games take the rest. */
 export type ReferenceSizes = { moves: number; lines: number };
 export const DEFAULT_SIZES: ReferenceSizes = { moves: 0.3, lines: 0.25 };
@@ -62,7 +93,7 @@ export function gameTitle(g: { white: string; black: string; year: number | null
  * and Best players, top games, the main line and lines, and the mini board.
  * It reads the reference database (DB-13), or the open one when none is set.
  */
-class ReferenceStore {
+class ReferenceStore implements MiniSource, GamesSource {
   /** The last view loaded, which may be for another position or database (see `current`). */
   data = $state.raw<ReferenceDto | null>(null);
   #dataHandle = $state<number | null>(null);
@@ -247,6 +278,19 @@ class ReferenceStore {
   }
 
   // ---- the mini board -------------------------------------------------
+
+  /** The main board's position, which the mini board starts from. */
+  get home(): MiniHome {
+    return {
+      fen: game.view?.fen ?? START,
+      lastMove: game.view?.lastMove ?? null,
+      orientation: game.orientation,
+      caption: "The position on the board",
+      start: "The board's position",
+      back: "Back to the board's position",
+      backTitle: "Back to the main board's position",
+    };
+  }
 
   /** Shows a top game on the mini board, at the board's position. */
   async selectGame(g: TopGameDto) {

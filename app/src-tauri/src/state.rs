@@ -281,6 +281,9 @@ pub struct AppState {
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.
     pub lines: Mutex<LinesCache>,
+    /// The player dossiers made last (REF-01). Held only to read or store
+    /// them, never while taking a database lock.
+    pub dossiers: Mutex<crate::commands::dossier::Dossiers>,
     /// Searches across databases (SRCH-13) and their results. Held only to
     /// read or store them, never while taking a database lock.
     pub cross: Mutex<crate::commands::cross::CrossSearches>,

@@ -3,21 +3,22 @@
   // that steps through a top game or a line on its own, starting from the
   // main board's position. It never changes the main board, and goes back
   // to its position whenever the main board moves. ←/→ (and Home/End) step
-  // while it has the focus.
+  // while it has the focus. The player dossier (REF-01) has one too, for
+  // the position of its own tree: `source` says what it follows.
   import { onMount } from "svelte";
   import { Chessground } from "@lichess-org/chessground";
   import type { Api } from "@lichess-org/chessground/api";
   import type { Key } from "@lichess-org/chessground/types";
   import { figurine } from "../format";
-  import { game } from "../stores/game.svelte";
-  import { moveLabel, reference } from "../stores/reference.svelte";
+  import { moveLabel, reference, type MiniSource } from "../stores/reference.svelte";
+
+  let { source = reference }: { source?: MiniSource } = $props();
 
   // The board is the largest square that fits its area, between these, above
   // the caption and the buttons (keep CHROME in step with the CSS below).
   const MIN = 120;
   const MAX = 280;
   const CHROME = 8 + 6 + 20 + 6 + 30 + 8; // padding, gap, caption, gap, buttons, padding
-  const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
   let area: HTMLDivElement;
   let el: HTMLDivElement;
@@ -25,22 +26,23 @@
   let size = $state(MIN);
 
   // A game or line loaded at another position of the main board is stale.
-  const mini = $derived(reference.mini && reference.mini.fen === game.view?.fen ? reference.mini : null);
+  const home = $derived(source.home);
+  const mini = $derived(source.mini && source.mini.fen === home.fen ? source.mini : null);
   const shown = $derived(mini ? mini.positions[mini.index] : null);
-  const fen = $derived(shown?.fen ?? game.view?.fen ?? START);
+  const fen = $derived(shown?.fen ?? home.fen);
   const lastMove = $derived(
-    shown ? (shown.uci ? [shown.uci.slice(0, 2), shown.uci.slice(2, 4)] : undefined) : (game.view?.lastMove ?? undefined),
+    shown ? (shown.uci ? [shown.uci.slice(0, 2), shown.uci.slice(2, 4)] : undefined) : (home.lastMove ?? undefined),
   );
   const atStart = $derived(!mini || mini.index === 0);
   const atEnd = $derived(!mini || mini.index === mini.positions.length - 1);
 
   const caption = $derived.by(() => {
-    if (!mini || !shown) return "The position on the board";
+    if (!mini || !shown) return home.caption;
     const where = shown.san
       ? figurine(moveLabel(shown))
       : mini.kind === "game" && mini.start > 0
         ? "Start"
-        : "The board's position";
+        : home.start;
     return `${where} · ${mini.title}`;
   });
 
@@ -74,7 +76,7 @@
   });
 
   $effect(() => {
-    cg?.set({ fen, orientation: game.orientation, lastMove: lastMove as Key[] | undefined });
+    cg?.set({ fen, orientation: home.orientation, lastMove: lastMove as Key[] | undefined });
   });
 
   function onKey(e: KeyboardEvent) {
@@ -86,7 +88,7 @@
     // These keys step the mini board only, never the main one.
     e.preventDefault();
     e.stopPropagation();
-    reference.step(dir);
+    source.step(dir);
   }
 </script>
 
@@ -105,23 +107,23 @@
     <div class="board chessboard" bind:this={el}></div>
     <div class="caption" title={caption}>{caption}</div>
     <div class="nav" role="toolbar" aria-label="Step through the game or line">
-      <button aria-label="First move" title="First move (Home)" disabled={atStart} onclick={() => reference.step("start")}>
+      <button aria-label="First move" title="First move (Home)" disabled={atStart} onclick={() => source.step("start")}>
         <svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM13 3v10L6 8z" /></svg>
       </button>
-      <button aria-label="Previous move" title="Previous move (Left arrow)" disabled={atStart} onclick={() => reference.step("back")}>
+      <button aria-label="Previous move" title="Previous move (Left arrow)" disabled={atStart} onclick={() => source.step("back")}>
         <svg viewBox="0 0 16 16"><path d="M11 3v10L4 8z" /></svg>
       </button>
-      <button aria-label="Next move" title="Next move (Right arrow)" disabled={atEnd} onclick={() => reference.step("forward")}>
+      <button aria-label="Next move" title="Next move (Right arrow)" disabled={atEnd} onclick={() => source.step("forward")}>
         <svg viewBox="0 0 16 16"><path d="M5 3v10l7-5z" /></svg>
       </button>
-      <button aria-label="Last move" title="Last move (End)" disabled={atEnd} onclick={() => reference.step("end")}>
+      <button aria-label="Last move" title="Last move (End)" disabled={atEnd} onclick={() => source.step("end")}>
         <svg viewBox="0 0 16 16"><path d="M3 3v10l7-5zM11 3h2v10h-2z" /></svg>
       </button>
       <button
-        aria-label="Back to the board's position"
-        title="Back to the main board's position"
+        aria-label={home.back}
+        title={home.backTitle}
         disabled={!mini}
-        onclick={() => reference.reset()}
+        onclick={() => source.reset()}
       >
         <svg viewBox="0 0 16 16">
           <path d="M4.3 4.1A5.6 5.6 0 1 1 2.4 8.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />

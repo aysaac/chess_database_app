@@ -5,6 +5,7 @@
   import Board from "./lib/components/Board.svelte";
   import BoardNav from "./lib/components/BoardNav.svelte";
   import CoursePanel from "./lib/components/CoursePanel.svelte";
+  import DossierDialog from "./lib/components/DossierDialog.svelte";
   import Divider from "./lib/components/Divider.svelte";
   import Dock from "./lib/components/Dock.svelte";
   import DropShelf from "./lib/components/DropShelf.svelte";
@@ -20,6 +21,7 @@
   import { analysis } from "./lib/stores/analysis.svelte";
   import { course } from "./lib/stores/course.svelte";
   import { db } from "./lib/stores/db.svelte";
+  import { dossier } from "./lib/stores/dossier.svelte";
   import { drag } from "./lib/stores/drag.svelte";
   import { fileDrop } from "./lib/stores/fileDrop.svelte";
   import { game } from "./lib/stores/game.svelte";
@@ -247,6 +249,8 @@
 </div>
 
 {#if onboarding.open}<WelcomeGuide />{/if}
+<!-- A player's dossier (REF-01), whichever list or header it's opened from. -->
+{#if dossier.open}<DossierDialog />{/if}
 
 <style>
   .app {

@@ -2,9 +2,11 @@
   import { api } from "../api";
   import type { HeadersDto } from "../bindings/HeadersDto";
   import type { MedalDto } from "../bindings/MedalDto";
+  import { hasDossier } from "../dossier";
   import { playerLabel, resultLabel } from "../format";
   import { placeUnder } from "../popover";
   import { db } from "../stores/db.svelte";
+  import { dossier } from "../stores/dossier.svelte";
   import { game } from "../stores/game.svelte";
   import CrossTableDialog from "./CrossTableDialog.svelte";
   import HeaderEditor from "./HeaderEditor.svelte";
@@ -86,6 +88,17 @@
   });
 </script>
 
+{#snippet player(name: string, elo: number | null)}
+  {#if view?.source && hasDossier(name)}
+    {@const handle = view.source.db}
+    <button class="player" title="{name}: results, openings, opponents and best games" onclick={() => dossier.show(handle, name)}
+      >{playerLabel(name, elo)}</button
+    >
+  {:else}
+    {playerLabel(name, elo)}
+  {/if}
+{/snippet}
+
 {#if view && h}
   <header>
     <div class="title">
@@ -93,9 +106,9 @@
         {#if !h.white && !h.black}
           New game
         {:else}
-          {playerLabel(h.white, h.whiteElo)}
+          {@render player(h.white, h.whiteElo)}
           <span class="vs">vs</span>
-          {playerLabel(h.black, h.blackElo)}
+          {@render player(h.black, h.blackElo)}
         {/if}
         {#if resultLabel(h.result)}<span class="result">{resultLabel(h.result)}</span>{/if}
       </h1>
@@ -186,6 +199,23 @@
     line-height: 1.25;
   }
 
+  /* A player's name opens their dossier (REF-01). */
+  .player {
+    padding: 0;
+    border: 0;
+    font: inherit;
+    text-align: left;
+    /* A long name still wraps in a narrow panel. */
+    white-space: normal;
+  }
+
+  .player:hover {
+    background: none;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
   .vs {
     font-weight: 400;
     font-style: italic;
@@ -196,6 +226,7 @@
   .result {
     margin-left: 10px;
     font-weight: 400;
+    white-space: nowrap;
     color: var(--felt);
   }
 

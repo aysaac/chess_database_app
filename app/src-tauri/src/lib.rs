@@ -171,6 +171,11 @@ pub fn run() {
             commands::dbview::db_view,
             commands::dbview::save_db_layout,
             commands::dbview::restore_filter,
+            // A player's dossier (REF-01).
+            commands::dossier::player_dossier,
+            commands::dossier::dossier_tree,
+            commands::dossier::dossier_game_line,
+            commands::dossier::show_player_games,
             commands::names::list_names,
             commands::names::show_name_games,
             commands::names::rename_name,

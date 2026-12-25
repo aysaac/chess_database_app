@@ -4,23 +4,32 @@
   // (click, ↑/↓) shows it on the mini board, where ←/→ step through it;
   // Enter or a double-click opens it on the main board where it reaches the
   // position, as opening from the list does. The menu (right-click, the
-  // Menu key or Shift+F10) also opens it in a new tab.
+  // Menu key or Shift+F10) also opens it in a new tab. The player dossier
+  // (REF-01) lists its games the same way, on its own mini board (`source`).
   import type { TopGameDto } from "../bindings/TopGameDto";
   import { resultLabel } from "../format";
-  import { reference } from "../stores/reference.svelte";
+  import { reference, type GamesSource } from "../stores/reference.svelte";
 
-  let { games }: { games: TopGameDto[] } = $props();
+  let {
+    games,
+    source = reference,
+    title = "Top games",
+  }: { games: TopGameDto[]; source?: GamesSource; title?: string } = $props();
+
+  // Two of these tables can be on the page at once.
+  const uid = $props.id();
+  const rowId = (g: TopGameDto) => `top-game-${uid}-${g.id}`;
 
   let grid: HTMLElement;
   let menu = $state<{ x: number; y: number; game: TopGameDto } | null>(null);
 
-  const index = $derived(games.findIndex((g) => g.id === reference.selected));
+  const index = $derived(games.findIndex((g) => g.id === source.selected));
 
   function select(i: number) {
     const g = games[Math.max(0, Math.min(games.length - 1, i))];
     if (!g) return;
-    void reference.selectGame(g);
-    queueMicrotask(() => document.getElementById(`top-game-${g.id}`)?.scrollIntoView({ block: "nearest" }));
+    void source.selectGame(g);
+    queueMicrotask(() => document.getElementById(rowId(g))?.scrollIntoView({ block: "nearest" }));
   }
 
   function openMenu(g: TopGameDto, x: number, y: number) {
@@ -38,13 +47,13 @@
       PageDown: () => select(index + 10),
       PageUp: () => select(index - 10),
       // The selected game steps on the mini board, not on the main one.
-      ArrowLeft: () => reference.step("back"),
-      ArrowRight: () => reference.step("forward"),
-      Enter: () => g && void reference.openGame(g),
+      ArrowLeft: () => source.step("back"),
+      ArrowRight: () => source.step("forward"),
+      Enter: () => g && void source.openGame(g),
     };
     const contextKey = e.key === "ContextMenu" || (e.shiftKey && e.key === "F10");
     if (contextKey && g) {
-      const r = document.getElementById(`top-game-${g.id}`)?.getBoundingClientRect();
+      const r = document.getElementById(rowId(g))?.getBoundingClientRect();
       if (r) openMenu(g, r.left + 40, r.bottom);
     } else if (e.shiftKey || !(e.key in actions)) {
       return;
@@ -78,20 +87,20 @@
   function open(newTab: boolean) {
     const g = menu?.game;
     closeMenu(false);
-    if (g) void reference.openGame(g, newTab);
+    if (g) void source.openGame(g, newTab);
   }
 </script>
 
 <svelte:window onmousedown={() => menu && closeMenu(false)} />
 
 <div class="top-games">
-  <div class="title" id="top-games-title">Top games</div>
+  <div class="title" id="top-games-title-{uid}">{title}</div>
   <div class="scroll">
     <table
       class="games"
       role="grid"
-      aria-labelledby="top-games-title"
-      aria-activedescendant={index >= 0 ? `top-game-${games[index].id}` : undefined}
+      aria-labelledby="top-games-title-{uid}"
+      aria-activedescendant={index >= 0 ? rowId(games[index]) : undefined}
       tabindex="0"
       bind:this={grid}
       onkeydown={onKey}
@@ -110,11 +119,11 @@
       <tbody>
         {#each games as g, i (g.id)}
           <tr
-            id="top-game-{g.id}"
+            id={rowId(g)}
             aria-selected={i === index}
             class:selected={i === index}
             onclick={() => select(i)}
-            ondblclick={() => reference.openGame(g)}
+            ondblclick={() => source.openGame(g)}
             oncontextmenu={(e) => {
               e.preventDefault();
               select(i);

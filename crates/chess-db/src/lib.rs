@@ -14,6 +14,7 @@ pub mod course;
 pub mod cross;
 pub mod crosstable;
 mod database;
+pub mod dossier;
 mod duplicates;
 mod export;
 mod import;
@@ -42,6 +43,9 @@ pub use copy::{CopySummary, copy_games, copy_games_as_new};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};
 pub use database::{
     CompactSummary, Database, DbInfo, DbSummary, EXTENSION, GameRow, GameStat, NameKind, PreparedGame,
+};
+pub use dossier::{
+    Dossier, Opponent, PlayerGames, PlayerTree, Tally, YearScore, player_dossier, player_games, player_tree,
 };
 pub use duplicates::{
     DeletedCopies, DuplicateGroup, DuplicateOptions, Duplicates, Filled, delete_copies, fill_kept_games,

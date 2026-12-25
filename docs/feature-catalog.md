@@ -238,7 +238,7 @@ Two sides of one program:
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| REF-01 | Player dossier: results, openings per color (tree), score by year, top opponents, best games | CB | P2 | DB-04, SRCH-04 | |
+| REF-01 | Player dossier: results, openings per color (tree), score by year, top opponents, best games | CB | P2 | DB-04, SRCH-04 | Built (2026-12-25): a dialog opened from a player's name in the game header, the game list's menu and the Players list. Overview: results with each colour with average opponent and FIDE performance (as in DB-16: forfeits and opponents without an Elo left out), score by year, the 100 opponents met most, each opening their own dossier. Openings: the player's tree with either colour, by any move order, with the strongest games and a mini board; the score is the player's whoever is to move. Best games: the 100 wins against the strongest opponents. Goes by the name as the database spells it: other spellings are other players until merged (DB-09). `chess-db` `dossier.rs` |
 | REF-02 | **Opponent preparation**: collect games (local + online), per-color repertoire tree, weak lines, recent changes | CB | P2 | REF-01, NET-01 | Main reason club players buy CB |
 | REF-03 | Rating-list import (FIDE) & Elo history graphs | CB | P3 | DB-04 | |
 | REF-04 | Player encyclopedia: photos, bios, titles, FIDE IDs | CB | P5 | REF-03 | Content/licensing problem, not code |

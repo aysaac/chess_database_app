@@ -38,6 +38,8 @@ import type { CourseDto } from "./bindings/CourseDto";
 import type { CourseInfoDto } from "./bindings/CourseInfoDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
+import type { DossierReplyDto } from "./bindings/DossierReplyDto";
+import type { DossierTreeDto } from "./bindings/DossierTreeDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
 import type { DroppedFileDto } from "./bindings/DroppedFileDto";
 import type { DuplicatesDto } from "./bindings/DuplicatesDto";
@@ -204,6 +206,14 @@ export const api = {
   /** Limits the list to one edition of an event (DB-16's Show games). */
   showEditionGames: (handle: number, event: number, edition: number) =>
     invoke<DbInfoDto>("show_edition_games", { handle, event, edition }),
+  /** A player's dossier (REF-01), or the job making it. */
+  playerDossier: (handle: number, name: string) => invoke<DossierReplyDto>("player_dossier", { handle, name }),
+  /** What a player plays with one colour after `moves` (UCI) from the usual start. */
+  dossierTree: (handle: number, name: string, white: boolean, moves: string[]) =>
+    invoke<DossierTreeDto>("dossier_tree", { handle, name, white, moves }),
+  dossierGameLine: (handle: number, game: number, moves: string[]) =>
+    invoke<GameLineDto>("dossier_game_line", { handle, game, moves }),
+  showPlayerGames: (handle: number, name: string) => invoke<DbInfoDto>("show_player_games", { handle, name }),
   updateIndex: (handle: number) => invoke<number | null>("update_index", { handle }),
   /** Checks that a file is a Polyglot opening book (IO-06). */
   openBook: (path: string) => invoke<BookInfoDto>("open_book", { path }),

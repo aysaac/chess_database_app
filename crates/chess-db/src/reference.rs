@@ -158,7 +158,7 @@ fn best_key(elo: u16, year: u16, game: GameId) -> u64 {
 /// Elo when only one is known; games with neither come last), then the
 /// newest year (unknown last), then the newest game. Carries the ply in its
 /// low bits.
-fn top_key(g: &GameStat, game: GameId, ply: u16) -> u128 {
+pub(crate) fn top_key(g: &GameStat, game: GameId, ply: u16) -> u128 {
     // Twice the average, so it stays whole.
     let strength = match (u32::from(g.white_elo), u32::from(g.black_elo)) {
         (0, 0) => 0,
@@ -267,7 +267,7 @@ fn best_players(db: &Database, mut candidates: Vec<u64>, white: bool) -> Result<
 }
 
 /// The first [`TOP_GAMES`] of `keys` (see [`top_key`]), read.
-fn top_games(db: &Database, mut keys: Vec<u128>) -> Result<Vec<TopGame>, DbError> {
+pub(crate) fn top_games(db: &Database, mut keys: Vec<u128>) -> Result<Vec<TopGame>, DbError> {
     if keys.len() > TOP_GAMES {
         keys.select_nth_unstable_by(TOP_GAMES - 1, |a, b| b.cmp(a));
         keys.truncate(TOP_GAMES);
