@@ -52,6 +52,7 @@
       const g = () => panels.groupOf("notation").id;
       panels.move("tree", { kind: "group", group: g(), index: 9 });
       panels.move("reference", { kind: "group", group: g(), index: 9 });
+      panels.move("plans", { kind: "group", group: g(), index: 9 });
       panels.show("notation");
       panels.move("analysis", { kind: "side", side: "left", slot: 9 });
       panels.move("games", { kind: "side", side: "left", slot: 9 });

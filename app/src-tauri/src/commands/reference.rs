@@ -9,7 +9,7 @@ use chess_core::position;
 use chess_core::shakmaty::{Chess, Move, Position};
 use chess_db::reference::LINES_JOB_GAMES;
 use chess_db::{
-    Line, NoProgress, ReferenceLines, ReferenceOverview, find_position, game_mainline,
+    Line, NoProgress, ReferenceLines, ReferenceOverview, TopGame, find_position, game_mainline,
     reference_lines as count_lines, reference_overview,
 };
 use tauri::{AppHandle, Manager, State};
@@ -33,8 +33,22 @@ pub(crate) fn year_of(date: &str) -> Option<u16> {
     date.get(..4).and_then(|y| y.parse().ok()).filter(|&y| y > 0)
 }
 
-fn internal(e: impl std::fmt::Display) -> AppError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::Internal, e.to_string())
+}
+
+pub(crate) fn top_game_dto(g: TopGame) -> TopGameDto {
+    TopGameDto {
+        id: g.row.id,
+        year: year_of(&g.row.date),
+        white: g.row.white,
+        white_elo: g.row.white_elo,
+        black: g.row.black,
+        black_elo: g.row.black_elo,
+        result: g.row.result.as_str().to_owned(),
+        event: g.row.event,
+        ply: g.ply,
+    }
 }
 
 fn view_dto(pos: &Chess, o: ReferenceOverview, indexed: bool, beyond_index: bool) -> ReferenceDto {
@@ -57,21 +71,7 @@ fn view_dto(pos: &Chess, o: ReferenceOverview, indexed: bool, beyond_index: bool
                 .collect(),
         })
         .collect();
-    let top_games = o
-        .top_games
-        .into_iter()
-        .map(|g| TopGameDto {
-            id: g.row.id,
-            year: year_of(&g.row.date),
-            white: g.row.white,
-            white_elo: g.row.white_elo,
-            black: g.row.black,
-            black_elo: g.row.black_elo,
-            result: g.row.result.as_str().to_owned(),
-            event: g.row.event,
-            ply: g.ply,
-        })
-        .collect();
+    let top_games = o.top_games.into_iter().map(top_game_dto).collect();
     ReferenceDto {
         fen: position::to_fen(pos),
         opening: openings::at_position(pos).map(OpeningDto::from),

@@ -194,8 +194,8 @@
         ondblclick={resetSizes}
       ></div>
       <section class="bottom" aria-label="Top games and mini board">
-        <div class="games-cell" inert={stale}><TopGames games={data.topGames} /></div>
-        <div class="mini-cell"><MiniBoard /></div>
+        <div class="games-cell" inert={stale}><TopGames games={data.topGames} store={reference} /></div>
+        <div class="mini-cell"><MiniBoard store={reference} /></div>
       </section>
     </div>
   {:else if reference.loading}

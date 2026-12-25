@@ -8,7 +8,7 @@ use chess_db::{Database, GameId, GameUid, SortSpec, sorted_subset};
 use chess_jobs::{JobId, JobManager};
 
 use crate::commands::duplicates::DbDuplicates;
-use crate::dto::{ImportReportDto, LinesDto};
+use crate::dto::{ImportReportDto, LinesDto, PlansDto};
 use crate::engines::Analysis;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::settings::{DbView, FilterStep, SavedFilter, Settings};
@@ -83,41 +83,52 @@ impl LinesKey {
     }
 }
 
-/// Lines cached at most.
-const LINES_CACHED: usize = 32;
+/// Results cached at most.
+const COUNTS_CACHED: usize = 32;
 
-/// The Reference tab's lines (OPEN-14): the most recently counted, and the
+/// What's counted from every game reaching a position (the Reference tab's
+/// lines, OPEN-14; the plans, OPEN-16): the most recent results, and the
 /// jobs counting them for common positions.
-#[derive(Default)]
-pub struct LinesCache {
+pub struct CountCache<K, V> {
     /// Most recently used first.
-    cached: VecDeque<(LinesKey, LinesDto)>,
+    cached: VecDeque<(K, V)>,
     /// Running jobs, with the number of games each reads.
-    jobs: Vec<(LinesKey, JobId, u32)>,
+    jobs: Vec<(K, JobId, u32)>,
 }
 
-impl LinesCache {
-    pub fn get(&mut self, key: &LinesKey) -> Option<LinesDto> {
+impl<K, V> Default for CountCache<K, V> {
+    fn default() -> Self {
+        CountCache { cached: VecDeque::new(), jobs: Vec::new() }
+    }
+}
+
+/// The Reference tab's lines (OPEN-14).
+pub type LinesCache = CountCache<LinesKey, LinesDto>;
+/// The Plan Explorer's plans (OPEN-16), by how many moves they look ahead.
+pub type PlansCache = CountCache<(LinesKey, u16), PlansDto>;
+
+impl<K: PartialEq, V: Clone> CountCache<K, V> {
+    pub fn get(&mut self, key: &K) -> Option<V> {
         let i = self.cached.iter().position(|(k, _)| k == key)?;
         let entry = self.cached.remove(i)?;
-        let lines = entry.1.clone();
+        let value = entry.1.clone();
         self.cached.push_front(entry);
-        Some(lines)
+        Some(value)
     }
 
-    pub fn put(&mut self, key: LinesKey, lines: LinesDto) {
+    pub fn put(&mut self, key: K, value: V) {
         self.cached.retain(|(k, _)| *k != key);
-        self.cached.push_front((key, lines));
-        self.cached.truncate(LINES_CACHED);
+        self.cached.push_front((key, value));
+        self.cached.truncate(COUNTS_CACHED);
     }
 
-    /// The job still counting the lines for `key`, and how many games it reads.
-    pub fn running(&mut self, key: &LinesKey, jobs: &JobManager) -> Option<(JobId, u32)> {
+    /// The job still counting for `key`, and how many games it reads.
+    pub fn running(&mut self, key: &K, jobs: &JobManager) -> Option<(JobId, u32)> {
         self.jobs.retain(|(_, job, _)| jobs.status(*job).is_some_and(|s| !s.state.is_finished()));
         self.jobs.iter().find(|(k, _, _)| k == key).map(|&(_, job, games)| (job, games))
     }
 
-    pub fn add_job(&mut self, key: LinesKey, job: JobId, games: u32) {
+    pub fn add_job(&mut self, key: K, job: JobId, games: u32) {
         self.jobs.push((key, job, games));
     }
 }
@@ -276,6 +287,8 @@ pub struct AppState {
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.
     pub lines: Mutex<LinesCache>,
+    /// The Plan Explorer's counted plans (OPEN-16), held as `lines` is.
+    pub plans: Mutex<PlansCache>,
     /// Searches across databases (SRCH-13) and their results. Held only to
     /// read or store them, never while taking a database lock.
     pub cross: Mutex<crate::commands::cross::CrossSearches>,

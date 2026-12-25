@@ -92,8 +92,8 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   live buttons. Drivers look for ribbon buttons under `.ribbon > .groups`
   (by `aria-label`, which every ribbon button has); a plain
   `querySelectorAll("button")` also finds the copies, after the live ones.
-- **The Reference tab's lines job is quiet.** Its kind (`reference`) gets
-  no notice when done or cancelled (`jobs.svelte.ts`): the tab cancels it
+- **The Reference tab's lines job and the Plan explorer's are quiet.** Their
+  kinds (`reference`, `plans`) get no notice when done or cancelled (`jobs.svelte.ts`): the tab cancels it
   whenever the board leaves the position, and shows its own progress.
 
 ### Searching several databases (SRCH-13)

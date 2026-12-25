@@ -173,6 +173,8 @@ pub fn run() {
             commands::tree::opening_tree,
             commands::tree::search_position,
             commands::tree::scan_position_games,
+            commands::plans::plan_explorer,
+            commands::plans::plan_games,
             commands::reference::reference_view,
             commands::reference::reference_lines,
             commands::reference::game_line,

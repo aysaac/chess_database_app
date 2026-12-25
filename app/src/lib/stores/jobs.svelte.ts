@@ -25,9 +25,9 @@ class Jobs {
     }
     this.running = this.running.filter((j) => j.id !== job.id);
     this.#finished.set(job.id, job);
-    // The Reference tab's lines (OPEN-14) are counted, and cancelled, as
-    // the board moves; the tab shows how that went.
-    const silent = job.kind === "reference";
+    // The Reference tab's lines (OPEN-14) and the plans (OPEN-16) are
+    // counted, and cancelled, as the board moves; the tab shows how that went.
+    const silent = job.kind === "reference" || job.kind === "plans";
     if (job.state === "failed") notices.show(`${job.label} failed: ${job.error}`, "error");
     else if (job.state === "cancelled" && !silent) notices.show(`${job.label} was cancelled`);
     // Sorting and indexing happen on their own; only their failures are news.
