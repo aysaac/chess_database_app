@@ -196,7 +196,7 @@ fn drop_later<T: Send + 'static>(value: Option<T>) {
 
 /// Stops the analysis; the engine quits on a background thread (that can
 /// take a moment).
-fn stop_analysis_now(state: &AppState) {
+pub(crate) fn stop_analysis_now(state: &AppState) {
     let old = state.analysis.lock().expect("analysis lock").take();
     drop_later(old);
 }
@@ -489,6 +489,15 @@ pub async fn blunder_check(
             plural(i, "inaccuracy").replace("inaccuracys", "inaccuracies")
         ))
     }))
+}
+
+/// Starts the interactive analysis of `session`, as the engine pane does,
+/// for tests elsewhere.
+#[cfg(test)]
+pub(crate) fn start_test_analysis(state: &AppState, session: u32) {
+    let (events, _) = engines::testing::events();
+    let start = start_analysis_with(state, &events, session, None, 1, false, |_| {});
+    tauri::async_runtime::block_on(start).expect("the analysis starts");
 }
 
 #[cfg(test)]

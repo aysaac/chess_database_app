@@ -1,12 +1,20 @@
 //! Serializable types shared with the frontend. TypeScript definitions are
 //! generated into `app/src/lib/bindings/` by `npm run bindings`.
 
+/// Checking and repairing a database (DB-12).
+pub mod check;
 /// ChessBase's cloud (NET-15).
 pub mod chessbase;
 /// Courses (TRN-07).
 pub mod course;
+/// Files dropped on a window (IO-09).
+pub mod drop;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
+/// Material search (SRCH-06).
+pub mod material;
+/// Medals on games (GAME-11).
+pub mod medal;
 /// A database kept in step with a Lichess study (NET-13, the Sync button).
 pub mod study_sync;
 /// Databases kept up to date, and the server sign-in (NET-01, IO-10, NET-03).
@@ -21,6 +29,7 @@ use chess_jobs::{JobState, JobStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::dto::medal::{MedalDto, medal_dtos, medal_set};
 use crate::error::AppError;
 use crate::settings::{DbView, FilterStep};
 
@@ -41,6 +50,8 @@ pub struct DbInfoDto {
     pub index: IndexStatusDto,
     /// Games marked as deleted (removed for good by compacting).
     pub deleted: u32,
+    /// Games with medals (GAME-11): the list has a column for them if any do.
+    pub medals: u32,
 }
 
 /// The reference database (DB-13) from the settings.
@@ -79,6 +90,8 @@ pub struct DbViewDto {
     pub quick_text: String,
     /// The saved filter's last header search, to start the search dialog from.
     pub last_query: Option<HeaderQueryDto>,
+    /// The material search (SRCH-06) the saved filter ends with, for the dialog too.
+    pub last_material: Option<material::MaterialQueryDto>,
 }
 
 impl From<&DbView> for DbViewDto {
@@ -92,12 +105,17 @@ impl From<&DbView> for DbViewDto {
             FilterStep::Header { query, quick: false } => Some(query.clone()),
             _ => None,
         });
+        let last_material = match steps.last() {
+            Some(FilterStep::Material { query }) => Some(*query),
+            _ => None,
+        };
         DbViewDto {
             sort: v.sort,
             columns: v.columns.clone(),
             filter: v.filter.as_ref().map(|f| f.description.clone()),
             quick_text,
             last_query,
+            last_material,
         }
     }
 }
@@ -121,6 +139,7 @@ impl DbInfoDto {
             players: info.players,
             events: info.events,
             size_bytes: info.size_bytes,
+            medals: info.medals,
         }
     }
 }
@@ -150,6 +169,7 @@ pub struct GameRowDto {
     /// Classified opening (empty until the position index is built).
     pub opening: String,
     pub opening_eco: String,
+    pub medals: Vec<MedalDto>,
 }
 
 impl From<GameRow> for GameRowDto {
@@ -175,6 +195,7 @@ impl From<GameRow> for GameRowDto {
             has_setup: r.has_setup,
             opening: r.opening.map(|o| o.name.to_owned()).unwrap_or_default(),
             opening_eco: r.opening.map(|o| o.eco.to_owned()).unwrap_or_default(),
+            medals: medal_dtos(r.medals),
         }
     }
 }
@@ -266,6 +287,38 @@ pub struct SearchPageDto {
 pub struct ListSelectionDto {
     pub sort: SortSpecDto,
     pub ranges: Vec<(u32, u32)>,
+}
+
+/// The games a batch analysis (ANL-03) goes through.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum BatchGamesDto {
+    /// The selected rows of the list.
+    Selection { selection: ListSelectionDto },
+    /// Those the list's filter shows.
+    Filter,
+    /// The whole database.
+    All,
+}
+
+/// How a batch analysis (ANL-03) goes about it.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BatchOptionsDto {
+    /// The engine's id; the default engine if `None`.
+    pub engine: Option<String>,
+    /// Time per position; one of this and `depth` is set.
+    #[ts(type = "number | null")]
+    pub movetime_ms: Option<u64>,
+    pub depth: Option<u32>,
+    pub threads: u32,
+    /// Leave out games with an evaluation on every move.
+    pub skip_evaluated: bool,
+    /// Mark inaccuracies, mistakes and blunders too, with the better line,
+    /// as the blunder check does (ANL-01).
+    pub mark_mistakes: bool,
 }
 
 /// Copy games to another database, or move them (the originals are marked
@@ -989,6 +1042,8 @@ pub struct HeaderQueryDto {
     pub moves_max: Option<u16>,
     pub annotated_only: bool,
     pub skip_deleted: bool,
+    /// Games with at least one of these medals (GAME-11).
+    pub medals: Vec<MedalDto>,
 }
 
 impl From<HeaderQueryDto> for HeaderQuery {
@@ -1022,6 +1077,7 @@ impl From<HeaderQueryDto> for HeaderQuery {
             moves_max: d.moves_max,
             annotated_only: d.annotated_only,
             skip_deleted: d.skip_deleted,
+            medals: medal_set(&d.medals),
         }
     }
 }
@@ -1091,6 +1147,72 @@ pub struct TreeDto {
     /// them, or the game starts from a set-up position.
     pub beyond_index: bool,
     pub max_ply: u16,
+}
+
+/// An opening book the Book panel (IO-06) can open.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookInfoDto {
+    /// The file's name.
+    pub name: String,
+    /// Its entries: a move of a position each.
+    #[ts(type = "number")]
+    pub entries: u64,
+}
+
+/// A move an opening book (IO-06) has for a position.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookMoveDto {
+    pub uci: String,
+    pub san: String,
+    pub weight: u32,
+    /// Its part of the position's weights, 0…1.
+    pub share: f64,
+}
+
+/// An opening book's moves for a position, the heaviest first.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookDto {
+    pub fen: String,
+    pub moves: Vec<BookMoveDto>,
+}
+
+/// What the weights of a book being built count (IO-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum BookWeightsDto {
+    /// Two for a win, one for a draw; moves that only lost are left out.
+    Results,
+    Games,
+}
+
+impl From<BookWeightsDto> for chess_db::BookWeights {
+    fn from(w: BookWeightsDto) -> chess_db::BookWeights {
+        match w {
+            BookWeightsDto::Results => chess_db::BookWeights::Results,
+            BookWeightsDto::Games => chess_db::BookWeights::Games,
+        }
+    }
+}
+
+/// How to build an opening book from a database (IO-06).
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BookOptionsDto {
+    /// Full moves of each game that go in.
+    pub max_moves: u16,
+    /// Games a move must have been played in.
+    pub min_games: u32,
+    pub weights: BookWeightsDto,
+    /// Only the games the list is limited to.
+    pub filtered: bool,
 }
 
 /// Whether a move is played more (↑) or less (↓) lately than over all
@@ -1706,5 +1828,13 @@ mod tests {
         ]));
         assert_eq!((dto.quick_text.as_str(), dto.last_query), ("", Some(q("", "Carlsen"))));
         assert_eq!(DbViewDto::from(&DbView::default()), DbViewDto::default());
+
+        // Players and material searched together are two steps.
+        let material = material::MaterialQueryDto { at_end: true, ..Default::default() };
+        let header = FilterStep::Header { query: q("", "Carlsen"), quick: false };
+        let dto = DbViewDto::from(&view(vec![header.clone(), FilterStep::Material { query: material }]));
+        assert_eq!((dto.last_query, dto.last_material), (Some(q("", "Carlsen")), Some(material)));
+        let dto = DbViewDto::from(&view(vec![FilterStep::Material { query: material }, header]));
+        assert_eq!(dto.last_material, None, "the last search was for a player");
     }
 }

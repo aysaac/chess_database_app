@@ -25,13 +25,18 @@ in [`docs/io-03-cbh.md`](../../docs/io-03-cbh.md).
   copy from another database also records the original's
   (`PreparedGame::with_origin`, `Database::origin`).
 - Data about a game that a compaction must keep goes in a side table keyed
-  by `GameUid`, like `games.origins` and `games.links` (NET-13's study
-  links, `links.rs`), not in the 64-byte record. A table an older app
+  by `GameUid`, like `games.origins`, `games.links` (NET-13's study
+  links, `links.rs`) and `games.medals` (GAME-11, `medals.rs`), not in the 64-byte record. A table an older app
   doesn't know must stay right when that app edits, deletes or compacts
   games (it will, without reading it): keyed by `GameUid`, it does.
 - A new file in a database must be added to compaction (its `.new` file
   and `recover_compaction`) and, if it's created on upgrade, to the upgrade
   in `Database::open`. The server's backup copies every file in the folder.
+- The integrity check (DB-12, `check.rs`) must know every file and every
+  rule about them: a new file, id or redundant field is also checked there
+  (and said in `docs/file-format.md` › Checking and repairing). Opening a
+  database already cuts what a crash leaves, so what could lose more than
+  that must be found by `check_files`, before it's opened.
 
 ## Commands
 
@@ -42,6 +47,9 @@ Run from the repo root. The big PGNs come from `scripts/fetch-testdata.sh`
 # Performance: catch regressions with import_bench
 cargo run --release -p chess-db --example import_bench -- testdata/large/lichess_1m.pgn
 cargo run --release -p chess-db --example import_bench -- path/to/existing.chessdb   # skip the import
+
+# Integrity check (DB-12) of a database; --repair does what the check says it would
+cargo run --release -p chess-db --example check -- path/to/Games.chessdb [--repair]
 
 # Lossless import → export → import, on TWIC or any PGN
 cargo test --release -p chess-db -- --ignored
@@ -57,6 +65,9 @@ cargo run --release -p chess-db --example cb_decode_stats -- "path/to/Base"  [ST
 
 - `import_bench.rs`: imports a PGN or a `.cbh` and times open, paging,
   sorting and random game reads. Use it to catch performance regressions.
+- `book.rs`: builds a Polyglot book (IO-06) from a database, timed, or shows
+  a book's moves for a FEN.
+- `check.rs`: checks a database (DB-12) and repairs it, as the app does.
 - `cb_decode_stats.rs`: decodes every game (or every STEP-th) of a
   ChessBase database and counts the outcomes by message; `show ID` prints
   one game as PGN. The first stop when a `.cbh` imports badly.

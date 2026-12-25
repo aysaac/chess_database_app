@@ -10,6 +10,7 @@
   import { db, inDocuments } from "../stores/db.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { notices } from "../stores/notify.svelte";
+  import FileDrop from "./FileDrop.svelte";
   import Icon from "./Icon.svelte";
   import LibraryBrowser from "./LibraryBrowser.svelte";
   import ChessBaseDialog from "./ChessBaseDialog.svelte";
@@ -103,6 +104,8 @@
     }
   }
 </script>
+
+<FileDrop library />
 
 <div class="home">
   <header>

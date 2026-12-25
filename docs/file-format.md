@@ -20,6 +20,7 @@ A database is a directory named `<Name>.chessdb/`:
 | `games.origins` | 16-byte header, then the origin of each game copied in from another database |
 | `games.links` | 32-byte header, then the games' links to Lichess study chapters (NET-13; see [below](#gameslinks)); only once a game was linked |
 | `chessbase.json` | Which games are which ChessBase cloud games (NET-15; `chess_net::chessbase::sync`, [`chessbase-cloud.md`](chessbase-cloud.md)); only in a copy of a cloud database. Not part of the format: chess-db neither reads nor writes it |
+| `games.medals` | 32-byte header, then the games' medals (GAME-11; see [below](#gamesmedals)); only once a game was given one |
 | `players.names` | Name table for White/Black |
 | `events.names` | Name table for Event |
 | `sites.names` | Name table for Site |
@@ -227,7 +228,8 @@ came from: a copy of a copy names the copy. Games imported, entered or
 saved there have none. The last entry for an id wins (there is only ever one
 so far). A compaction keeps the entries of the games it keeps.
 
-It was the first table keyed by permanent id; `games.links` is the second.
+It was the first table keyed by permanent id; `games.links` is the second,
+`games.medals` the third.
 
 ### `games.links`
 
@@ -312,6 +314,56 @@ reads or writes the file:
   format version", everything else works, and a compaction leaves the file
   as it is.
 
+### `games.medals`
+
+The medals of each game that has any (GAME-11; code:
+`crates/chess-db/src/medals.rs`). Like `games.links` it needs no format
+version of its own in `db.meta`: it's keyed by permanent id, so an app from
+before it can't make it wrong. Such an app shows no medals and copies games
+without them; its compaction leaves the medals of the games it removed,
+with ids no game has, until the next compaction here.
+
+The file exists once a game was given a medal. It's read when the database
+is opened, and no handle to it is kept.
+
+Header (32 bytes):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 8 | Magic `CHDBMDL1` |
+| 8 | 4 | Version (`1`) |
+| 12 | 4 | Zero |
+| 16 | 8 | **Committed entry count** |
+| 24 | 8 | Zero |
+
+Then 18-byte entries back to back, a log in which the last entry for a game
+wins:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 16 | The game's permanent id |
+| 16 | 2 | Its medals, one bit each; 0: none any more |
+
+The bits, from bit 0, are ChessBase's (`.cbh` has the same bitmask, which
+import keeps): best game, decided tournament, model game, novelty, pawn
+structure, strategy, tactics, with attack, defence, sacrifice, material,
+piece play, endgame, tactical blunder, strategical blunder, user-defined.
+
+- **Kept** through edits, deletion, undeletion and compactions (which write
+  the medals of the games they keep as `games.medals.new`, one entry a
+  game). A copy in another database gets the original's.
+- **In PGN** they're a tag, `[Medals "Best game, Novelty"]`: exporting
+  writes it, and appending a game with it (an import, a pasted game saved)
+  takes the medals from it and leaves the tag out of the blob. A `Medals`
+  tag naming anything else is an ordinary tag. Replacing a game ignores the
+  tag: the game keeps the medals it has here.
+- Once there are over 50,000 entries, more than half of them replaced
+  since, the file is written again with one entry a game (as
+  `games.medals.tmp`, renamed over it).
+- A file that can't be read (damaged, or a newer version's) doesn't keep the
+  database from opening: its games have no medals, giving one fails and
+  says why, and a compaction leaves the file as it is.
+
 ### The upgrade to version 3
 
 Opening a version 1 or 2 database:
@@ -319,15 +371,15 @@ Opening a version 1 or 2 database:
 1. Writes `games.ids.tmp` with a new id for every committed game (deleted
    ones too), fsyncs it and renames it to `games.ids`.
 2. Writes an empty `games.origins` the same way, and deletes a
-   `games.links` (only a version 3 database set back to 2 by hand has one:
-   its links name the ids replaced in step 1).
+   `games.links` and a `games.medals` (only a version 3 database set back to
+   2 by hand has them: they name the ids replaced in step 1).
 3. Writes `db.meta` with version 3 (temp file + rename).
 
 No id is handed out before step 3. After a crash before it, the database is
 still version 2 and the next open does it all again, replacing a
 `games.ids` already there (an older app may have changed the games since).
 Temp files left over (`games.ids.tmp`, `games.origins.tmp`,
-`games.links.tmp`, `db.tmp`) are deleted on open. What it costs is under
+`games.links.tmp`, `games.medals.tmp`, `db.tmp`) are deleted on open. What it costs is under
 [Measured](#measured-prototype-release-build-sep-2026).
 
 ## Position index (SRCH-04)
@@ -375,7 +427,9 @@ Game ids (u32 each) replaced since their segment was built. `replace()`
 appends the id and fsyncs *before* rewriting the game's index record, so the
 index never trusts entries of a changed game. A kept duplicate taking fields
 from its copies (DB-08) keeps its moves, so it is added only if its result
-changes (entries hold the result), and so is one whose fill Restore undoes. Entries of dirty games are
+changes (entries hold the result), and so is one whose fill Restore undoes.
+The same goes for a game that a batch analysis (ANL-03) puts evaluations in
+(`replace_annotations()`, which refuses other moves). Entries of dirty games are
 ignored; dirty games and games not covered yet are replayed at query time
 (up to 20,000 of them; beyond that results are marked partial until the next
 update). A rebuild clears the list, keeping ids added while it ran.
@@ -398,6 +452,8 @@ Appending a batch of games (an import commits one batch every ~300 ms):
    `games.origins`, then fsync. For games pulled in linked to a chapter
    (NET-13, `PreparedGame::with_link`), write their links after the
    committed end of `games.links`, fsync, write the new committed end in
+   its header, fsync. For games with medals (GAME-11), write them after the
+   committed entries of `games.medals`, fsync, write the new entry count in
    its header, fsync.
 4. Write the index records after the committed ones, then fsync.
 5. Write the new committed count in the `games.idx` header, then fsync.
@@ -406,18 +462,26 @@ Setting or removing links on their own (`Database::set_links`,
 `remove_links`) is the same commit as in step 3, all of a call's links or
 none: entries past the committed end, fsync, the new end, fsync. A
 `games.links` is made empty as `games.links.tmp`, fsynced and renamed.
+Giving and taking medals (`Database::change_medals`) is likewise the commit
+of step 3, all of a call's games or none; the first medals make the file as
+`games.medals.tmp`, fsynced and renamed.
 
 Opening a database:
 
 - Index bytes and ids beyond the committed count are truncated.
 - A torn entry at the end of a name table or of `games.origins` is
   truncated. A name can't be referenced, because records are written after
-  names. A whole origin entry whose id no game has is never looked up, and
+  names. (A whole name entry that isn't UTF-8 keeps its place and is read
+  as near as can be: cutting it off, with every name after it, lost the
+  names of games.) A whole origin entry whose id no game has is never looked up, and
   the next compaction drops it.
 - Bytes past `games.links`'s committed end are truncated when it's first
   read. A link committed before its game (a crash between steps 3 and 5)
   names an id no game has: it's never given out, its chapter is free, and
   the next compaction drops it.
+- Entries past `games.medals`'s committed count are ignored, and the next
+  ones are written over them. Medals of an id no game has are never looked
+  up.
 - Blob bytes nobody references are harmless.
 - `games.ids` holding fewer ids than there are games, or missing (no crash
   does this: ids are synced before the count), gives the games without one
@@ -452,6 +516,53 @@ the copies first, then the kept games' earlier records.
 
 Only one process may have a database open at a time: `.lock` is held with
 `File::try_lock` (Rust ≥ 1.89, works on Linux, macOS and Windows).
+
+## Checking and repairing (DB-12)
+
+`crates/chess-db/src/check.rs`; in the app Check database…, on the command
+line `cargo run --release -p chess-db --example check -- DB [--repair]`. A
+database is **consistent** when:
+
+| What | Else, a repair |
+|---|---|
+| `db.meta`, `games.idx`, `games.blob` and the name tables are there | can't: a backup |
+| Each file starts with its magic and a version this app knows | writes the header again (a wrong magic; the count is then the whole records held); a version is never changed |
+| `games.idx` holds the records its count says | sets the count to those held; the others are lost |
+| No game uses a name past its table's end, torn or not | keeps the file as `<table>.damaged`, cuts it, and sets those ids to 0 (unknown), so that the next new name isn't taken for them |
+| Names are UTF-8 | writes the table again with `U+FFFD` for what isn't |
+| Each record's blob is inside `games.blob` and decodes, to its last annotation | marks the game as deleted; the blob stays |
+| The record's flags (but deleted), plies, Date, Round and ECO are what its blob gives, and its result is 0 to 3 | corrects the record from the blob (result: 0) |
+| Every game has a permanent id: version 4 UUID bits, no two the same | gives it a new one (of two the same, the later game) |
+| Origins and links name ids of games here | drops those entries |
+| Links decode, base and layer | can't: link the game again |
+| The position index's entries are in order, its fences fit, and together with `positions.dirty` they are exactly what the games make, as are `openings.idx`'s openings | builds it again |
+
+Warnings, not errors: temporary and `.new` files and uncommitted tails of a
+write cut short, a compaction to finish, an index that lacks the latest
+games, dangling origins and links, and unreadable games already marked as
+deleted. A `.damaged` file is a repair's copy, which nothing reads.
+
+- **Before opening.** Opening a database cuts uncommitted tails and makes
+  lost ids anew, so the files of one that isn't open are checked first, read
+  only. If opening would fail or lose something, the check ends there with
+  nothing changed, and Repair is the user's choice; else it opens the
+  database, which tidies the rest, and checks the games.
+- **Streaming.** Games are read in batches of 4,096 (or 64 MB of blobs)
+  under the database's lock and decoded outside it, on up to 8 threads. The
+  index isn't rebuilt to compare it: the hashes of the entries the games
+  make are summed, and so are those of the entries it holds. In memory: a
+  few bits a game, and 8 bytes a game while ids are compared. Checking
+  the first 1M Lichess games of January 2024 (46M index positions) took
+  21–40 s with the machine busy, at a peak of 290 MB. If the
+  database changes meanwhile, the index isn't compared (the report says so).
+- **Crash safety.** Records are rewritten as in [Crash safety](#crash-safety)
+  (whole, then fsync; `positions.dirty` first where the result changes),
+  tables as a temp file renamed over the old one, headers in place, then
+  fsync. Each step leaves a database that opens, and a repair cut short is
+  finished by another.
+- **What it can't see.** There are no checksums: a damaged byte that still
+  makes a legal game (another legal move, another letter in a comment, a
+  changed rating) goes unnoticed.
 
 ## Measured (prototype, release build, Sep 2026)
 

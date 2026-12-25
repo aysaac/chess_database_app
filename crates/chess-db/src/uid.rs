@@ -29,14 +29,14 @@ use crate::io::{read_exact_at, write_all_at};
 pub(crate) const IDS_FILE: &str = "games.ids";
 pub(crate) const ORIGINS_FILE: &str = "games.origins";
 
-const IDS_MAGIC: &[u8; 8] = b"CHDBUID1";
-const ORIGINS_MAGIC: &[u8; 8] = b"CHDBORG1";
+pub(crate) const IDS_MAGIC: &[u8; 8] = b"CHDBUID1";
+pub(crate) const ORIGINS_MAGIC: &[u8; 8] = b"CHDBORG1";
 /// Version in the headers of `games.ids` and `games.origins`.
 const VERSION: u32 = 1;
-const HEADER: u64 = 16;
-const UID_LEN: u64 = 16;
+pub(crate) const HEADER: u64 = 16;
+pub(crate) const UID_LEN: u64 = 16;
 /// An entry of `games.origins`: the game's id, then its origin's.
-const ORIGIN_LEN: u64 = 32;
+pub(crate) const ORIGIN_LEN: u64 = 32;
 /// Ids read, minted or written at a time (1 MB).
 const CHUNK: u32 = 64 * 1024;
 
@@ -53,6 +53,12 @@ impl GameUid {
 
     pub const fn to_bytes(self) -> [u8; 16] {
         self.0
+    }
+
+    /// Whether it's laid out as [`mint`] lays ids out: anything else was
+    /// damaged (DB-12).
+    pub(crate) fn is_valid(&self) -> bool {
+        self.0[6] >> 4 == 4 && self.0[8] >> 6 == 2
     }
 
     /// The first 4 bytes, which [`UidIndex`] sorts by (random in a minted id).
@@ -347,6 +353,10 @@ impl Origins {
         self.entries == 0
     }
 
+    pub(crate) fn len(&self) -> u32 {
+        self.entries
+    }
+
     /// Appends entries and syncs them.
     pub(crate) fn append(&mut self, entries: &[(GameUid, GameUid)]) -> Result<(), DbError> {
         let bytes: Vec<u8> =
@@ -363,7 +373,7 @@ impl Origins {
     }
 
     /// Entries `start..start + n`, in one read.
-    fn range(&self, start: u32, n: u32) -> Result<Vec<(GameUid, GameUid)>, DbError> {
+    pub(crate) fn range(&self, start: u32, n: u32) -> Result<Vec<(GameUid, GameUid)>, DbError> {
         let mut buf = vec![0u8; n as usize * ORIGIN_LEN as usize];
         read_exact_at(&self.file, &mut buf, origin_offset(start))?;
         Ok(buf.as_chunks::<32>().0.iter().map(|c| (uid_at(c, 0), uid_at(c, 16))).collect())
@@ -495,6 +505,24 @@ impl UidIndex {
             }
         }
         Ok(found)
+    }
+
+    /// The positions whose id an earlier position has too, ascending (DB-12).
+    /// Damaged ids ([`GameUid::is_valid`]) are left out. Only for an index
+    /// just built (nothing inserted since).
+    pub(crate) fn repeated(&self, at: impl Fn(u32) -> Result<GameUid, DbError>) -> Result<Vec<u32>, DbError> {
+        let mut out = Vec::new();
+        for same in self.sorted.chunk_by(|a, b| a >> 32 == b >> 32).filter(|same| same.len() > 1) {
+            let mut seen = std::collections::HashSet::new();
+            for &e in same {
+                let uid = at(e as u32)?;
+                if uid.is_valid() && !seen.insert(uid) {
+                    out.push(e as u32);
+                }
+            }
+        }
+        out.sort_unstable();
+        Ok(out)
     }
 
     /// Follows a compaction: `mapping[old]` is each old position's new one,

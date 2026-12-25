@@ -168,7 +168,8 @@ pub fn pack_eco(eco: &str) -> u16 {
 }
 
 pub fn unpack_eco(eco: u16) -> String {
-    if eco == 0 {
+    // Past E99: a damaged record (DB-12), not a code.
+    if !(100..600).contains(&eco) {
         return String::new();
     }
     let letter = (b'A' + (eco / 100) as u8 - 1) as char;

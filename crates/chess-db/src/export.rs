@@ -12,14 +12,14 @@ use crate::{Database, DbError, GameId, Progress};
 
 const CHUNK: usize = 500;
 
-fn temp_path(path: &Path) -> PathBuf {
+pub(crate) fn temp_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".part");
     PathBuf::from(name)
 }
 
-/// Exports `ids` (or all non-deleted games when `None`). Returns the number
-/// of games written.
+/// Exports `ids` (or all non-deleted games when `None`), each with its
+/// medals (GAME-11) as a `Medals` tag. Returns the number of games written.
 pub fn export_pgn(
     db: &Mutex<Database>,
     ids: Option<Vec<GameId>>,
@@ -51,7 +51,7 @@ pub fn export_pgn(
             progress.check_cancelled()?;
             let games = {
                 let db = db.lock().expect("db lock");
-                chunk.iter().map(|&id| db.read_game(id)).collect::<Result<Vec<_>, _>>()?
+                chunk.iter().map(|&id| db.read_game_to_export(id)).collect::<Result<Vec<_>, _>>()?
             };
             for g in &games {
                 out.write_all(write_game(g).as_bytes())?;

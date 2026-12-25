@@ -15,14 +15,53 @@ use crate::DbError;
 use crate::bytes::{ByteReader, put_str};
 use crate::io::write_all_at;
 
-const MAGIC: &[u8; 8] = b"CHDBNAME";
+pub(crate) const MAGIC: &[u8; 8] = b"CHDBNAME";
 const VERSION: u32 = 1;
 const HEADER_SIZE: u64 = 16;
+
+/// A name file's entries: the names, the ids of those whose bytes aren't
+/// UTF-8 (read as near as can be, with `\u{FFFD}` for what isn't), and the
+/// length of the whole entries. What's after them is torn.
+fn parse(body: &[u8]) -> (Vec<String>, Vec<u32>, usize) {
+    let (mut names, mut damaged, mut valid_len) = (Vec::new(), Vec::new(), 0);
+    let mut r = ByteReader::new(body);
+    while !r.is_empty() {
+        let Ok(bytes) = r.len_bytes() else { break };
+        names.push(match std::str::from_utf8(bytes) {
+            Ok(name) => name.to_owned(),
+            Err(_) => {
+                damaged.push(names.len() as u32);
+                String::from_utf8_lossy(bytes).into_owned()
+            }
+        });
+        valid_len = r.position();
+    }
+    (names, damaged, valid_len)
+}
+
+/// What a name file holds, read without changing it (DB-12's check of a
+/// database that isn't open).
+pub(crate) struct NamesOnDisk {
+    pub names: Vec<String>,
+    pub damaged: Vec<u32>,
+    /// Bytes after the last whole entry, which opening the table cuts off.
+    pub torn: u64,
+}
+
+/// Reads a name file whose header is fine.
+pub(crate) fn read_names(path: &Path) -> Result<NamesOnDisk, DbError> {
+    let data = std::fs::read(path)?;
+    let body = data.get(HEADER_SIZE as usize..).unwrap_or_default();
+    let (names, damaged, valid_len) = parse(body);
+    Ok(NamesOnDisk { names, damaged, torn: (body.len() - valid_len) as u64 })
+}
 
 pub struct NameTable {
     path: PathBuf,
     file: File,
     names: Vec<String>,
+    /// Names whose bytes in the file aren't UTF-8, until it's rewritten.
+    damaged: Vec<u32>,
     lookup: HashMap<String, u32>,
     file_len: u64,
     /// Encoded entries not yet written.
@@ -42,6 +81,7 @@ impl NameTable {
             path: path.to_path_buf(),
             file,
             names: Vec::new(),
+            damaged: Vec::new(),
             lookup: HashMap::new(),
             file_len: 0,
             pending: header,
@@ -62,20 +102,15 @@ impl NameTable {
         if version != VERSION {
             return Err(DbError::UnsupportedVersion(version));
         }
-        let mut names = Vec::new();
+        // A name with a damaged byte keeps its place: dropping it and the
+        // names after it, as a torn tail, would lose the names of games.
+        let (names, damaged, valid_len) = parse(&data[HEADER_SIZE as usize..]);
+        if !damaged.is_empty() {
+            log::warn!("{} damaged names in {}", damaged.len(), path.display());
+        }
         let mut lookup = HashMap::new();
-        let body = &data[HEADER_SIZE as usize..];
-        let mut r = ByteReader::new(body);
-        let mut valid_len = 0;
-        while !r.is_empty() {
-            match r.str() {
-                Ok(name) => {
-                    lookup.entry(name.clone()).or_insert(names.len() as u32);
-                    names.push(name);
-                    valid_len = r.position();
-                }
-                Err(_) => break, // torn tail from an interrupted write
-            }
+        for (id, name) in names.iter().enumerate() {
+            lookup.entry(name.clone()).or_insert(id as u32);
         }
         let file_len = HEADER_SIZE + valid_len as u64;
         if file_len < data.len() as u64 {
@@ -89,6 +124,7 @@ impl NameTable {
             path: path.to_path_buf(),
             file,
             names,
+            damaged,
             lookup,
             file_len,
             pending: Vec::new(),
@@ -136,7 +172,22 @@ impl NameTable {
         if let Some(f) = self.folded.lock().expect("folded names lock").get_mut(id as usize) {
             *f = crate::fold(name);
         }
+        self.write_whole()
+    }
 
+    /// The names whose bytes in the file are damaged (DB-12).
+    pub(crate) fn damaged(&self) -> &[u32] {
+        &self.damaged
+    }
+
+    /// Writes the file again from the names in memory (temp file + rename),
+    /// so damaged ones are stored as they're shown.
+    pub(crate) fn rewrite(&mut self) -> Result<(), DbError> {
+        self.flush()?;
+        self.write_whole()
+    }
+
+    fn write_whole(&mut self) -> Result<(), DbError> {
         let mut buf =
             Vec::with_capacity(HEADER_SIZE as usize + self.names.iter().map(|n| n.len() + 2).sum::<usize>());
         buf.extend_from_slice(MAGIC);
@@ -158,6 +209,7 @@ impl NameTable {
         std::fs::rename(&tmp, &self.path)?;
         self.file = OpenOptions::new().read(true).write(true).open(&self.path)?;
         self.file_len = buf.len() as u64;
+        self.damaged.clear();
         Ok(())
     }
 

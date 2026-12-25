@@ -10,6 +10,7 @@
   import type { IconName } from "../icons/lucide";
   import { pasteGame, pastePosition } from "../paste";
   import { analysis } from "../stores/analysis.svelte";
+  import { batch } from "../stores/batch.svelte";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
@@ -18,8 +19,11 @@
   import { studySync } from "../stores/studySync.svelte";
   import { buttonTitle } from "../studySync";
   import { tree } from "../stores/tree.svelte";
+  import BatchDialog from "./BatchDialog.svelte";
   import BlunderCheckDialog from "./BlunderCheckDialog.svelte";
   import BoardImageMenu from "./BoardImageMenu.svelte";
+  import BuildBookDialog from "./BuildBookDialog.svelte";
+  import CheckDialog from "./CheckDialog.svelte";
   import DownloadGamesDialog from "./DownloadGamesDialog.svelte";
   import SyncDialog from "./SyncDialog.svelte";
   import { syncButton } from "../sync";
@@ -44,6 +48,9 @@
   let syncDialog = $state(false);
   let blunderDialog = $state(false);
   let duplicatesDialog = $state(false);
+  let bookDialog = $state(false);
+  /** The folder of the database being checked (DB-12). */
+  let checking = $state<string | null>(null);
 
   type Form = "full" | "compact" | "collapsed";
   type Group = { id: string; label: string; icon: IconName; body: Snippet<[boolean]> };
@@ -339,6 +346,33 @@
       onclick={() => db.exportDialog()}
     />
   </div>
+  <!-- More buttons of the Database group, in a column of their own: the ones before hold three each. -->
+  <div class="col">
+    <RibbonButton
+      icon="book-plus"
+      label="Build book…"
+      title="Build a Polyglot opening book (.bin) from this database's games"
+      {compact}
+      disabled={!db.info || db.info.games === 0}
+      onclick={() => (bookDialog = true)}
+    />
+    <RibbonButton
+      icon="cpu"
+      label="Analyse games…"
+      title="Evaluate the games of the list (filtered or all) with the engine, in the background, and store the evaluations in them"
+      {compact}
+      disabled={!db.info || db.info.games === 0}
+      onclick={() => (batch.dialog = { ranges: null })}
+    />
+    <RibbonButton
+      icon="shield-check"
+      label="Check database…"
+      title="Look for damaged games and files in the open database, and repair what can be repaired safely"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (checking = db.info?.path ?? null)}
+    />
+  </div>
   <!-- NET-16: the same three for every place a database is connected to.
        Pull and Push keep their labels in the compact form: Push has the count. -->
   <div class="sync">
@@ -425,9 +459,17 @@
   </div>
   <div class="col">
     <RibbonButton
+      icon="book"
+      label="Book"
+      title="Show the Book tab: an opening book's moves for this position"
+      {compact}
+      aria-pressed={panels.isShowing("book")}
+      onclick={() => panels.show("book")}
+    />
+    <RibbonButton
       icon="layout-dashboard"
       label="Reset layout"
-      title="Put the panels back where they start: Notation, Opening tree and Reference on the right, the game list at the bottom"
+      title="Put the panels back where they start: Notation, Opening tree, Reference and Book on the right, the game list at the bottom"
       {compact}
       onclick={() => panels.reset()}
     />
@@ -499,6 +541,14 @@
   <DuplicatesDialog onClose={() => (duplicatesDialog = false)} />
 {/if}
 
+{#if bookDialog}
+  <BuildBookDialog onClose={() => (bookDialog = false)} />
+{/if}
+
+{#if checking}
+  <CheckDialog path={checking} onClose={() => (checking = null)} />
+{/if}
+
 {#if online.dialog}
   <DownloadGamesDialog onClose={() => (online.dialog = false)} />
 {/if}
@@ -513,6 +563,10 @@
 
 {#if lichess.exportDialog}
   <StudyExportDialog ranges={lichess.exportDialog.ranges} onClose={() => (lichess.exportDialog = null)} />
+{/if}
+
+{#if batch.dialog}
+  <BatchDialog ranges={batch.dialog.ranges} onClose={() => (batch.dialog = null)} />
 {/if}
 
 <style>
