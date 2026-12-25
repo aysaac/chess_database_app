@@ -121,7 +121,7 @@ Reference.
 without a rewrite:
 
 ```ts
-type PanelId = "notation" | "tree" | "reference" | "analysis" | "games";
+type PanelId = "notation" | "tree" | "reference" | "plans" | "analysis" | "games";
 type Side = "left" | "right" | "top" | "bottom";
 type Group = { panels: PanelId[]; active: PanelId; share: number }; // share of its side
 type Zone = { size: number; groups: Group[] };                     // size: share of the window
@@ -616,6 +616,39 @@ choice, this is what was taken (ask the user if one looks wrong):
   from a saved layout (one added later) joins the group of its default
   neighbours. Group ids aren't saved.
 
+## 5. OPEN-16 Plan explorer
+
+ChessBase's Plan Explorer answers "where do the pieces go from here?". It
+takes the games that reach the position and lists manoeuvres of one piece
+at a time, most played first, whether they come on the next move or later.
+
+- **A plan** is one piece's route from where it stands: `c2–c4`, and under it
+  `c4×d5`, the same pawn going on. A game counts once per route. The squares
+  come from following every piece through the game's next moves
+  (`crates/chess-db/src/plans.rs`); the position index only knows the next
+  one, so the games are read, as for the Reference tab's lines.
+- **Castling** is the king's plan. The rook's starts on the square castling
+  puts it on, so Rf1–e1 is one plan however White castled there. A promoted
+  pawn's plan goes on as the pawn's.
+- **Look ahead:** 1 to 40 moves *of each side*, 10 by default (`planMoves`).
+  Changing it counts again. ChessBase doesn't say how far it looks.
+- **Threshold:** a plan needs this share of the games of the side's most
+  played plan, 10% by default (`planThreshold`). ChessBase's manual calls
+  the most played plan its reference value. Rust sends plans down to 1%, so
+  changing it only filters in the page.
+- **Side:** the side to move, as in ChessBase, or always White or Black
+  (`planSide`). Both are counted in one pass.
+- **The right-hand table** lists whole routes of two moves or more. Its
+  counts are the tree's; ChessBase's differ from its own tree's in a way its
+  manual doesn't explain, so we don't copy them, nor its "points".
+- **Choosing a plan** draws it on the main board (auto shapes, not the
+  game's drawings) and lists its 100 strongest games, read strongest first
+  until there are enough, so no job is needed.
+- **Score** is shown for each plan next to the position's own, and doesn't
+  sort: most common plans are within a few points of it.
+- **Shared with the Reference tab:** `TopGames.svelte` and `MiniBoard.svelte`
+  take a `MiniStore` (`stores/mini.svelte.ts`), and each tab has its own.
+
 ## Tickets for later
 
 | Ticket | What | Catalog |
@@ -624,7 +657,7 @@ choice, this is what was taken (ask the user if one looks wrong):
 | T-2 | Reference tab sub-tabs Popularity and Endgames, as in ChessBase. Popularity likely shows how often lines were played over the years; Endgames, which endgames games from here reach. Ask the user what each should show before building them | OPEN-15 (new, P3) |
 | T-3 | Favourite databases: star a database; the reference dropdown lists favourites first, then recent | DB-07 |
 | T-4 | Opening tree vs Reference tab: decide what each is for (merge them, or give the tree another job). The user will clarify | Catalog §6, question 6 |
-| T-5 | More panel tabs from ChessBase (Replay training is built, TRN-03): Table (UI-13), Plan explorer, Score sheet, LiveBook (OPEN-02), Openings book (IO-06, OPEN-03), My moves (OPEN-05) | Several |
+| T-5 | More panel tabs from ChessBase (Replay training, TRN-03, and Plan explorer, OPEN-16, are built): Table (UI-13), Score sheet, LiveBook (OPEN-02), Openings book (IO-06, OPEN-03), My moves (OPEN-05) | Several |
 
 ## Checks for every step
 

@@ -51,7 +51,7 @@
     tab(id)?.getAttribute("aria-selected") === "true" &&
     tab(id)?.tabIndex === 0 &&
     shown(panel(id)) &&
-    ["notation", "tree", "reference", "training"].filter((o) => o !== id).every((o) => !shown(panel(o)) && tab(o).tabIndex === -1);
+    ["notation", "tree", "reference", "training", "plans"].filter((o) => o !== id).every((o) => !shown(panel(o)) && tab(o).tabIndex === -1);
   window.addEventListener("error", (e) => log("window error: " + e.message));
   window.addEventListener("unhandledrejection", (e) =>
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
@@ -88,7 +88,7 @@
         "a panel tab strip on the right side");
       const tabs = [...strip.querySelectorAll("[role='tab']")];
       const labels = tabs.map((t) => t.querySelector(".label:not([aria-hidden])")?.textContent.trim()).join(" | ");
-      expect(labels === "Notation | Opening tree | Reference | Replay training", "Notation, Opening tree, Reference and Replay training tabs, got " + labels);
+      expect(labels === "Notation | Opening tree | Reference | Replay training | Plan explorer", "Notation, Opening tree, Reference, Replay training and Plan explorer tabs, got " + labels);
       for (const t of tabs) {
         const p = document.getElementById(t.getAttribute("aria-controls"));
         expect(p?.getAttribute("role") === "tabpanel" && p.getAttribute("aria-labelledby") === t.id,
@@ -169,9 +169,9 @@
         ["ArrowLeft", "notation", "← shows Notation"],
         ["ArrowRight", "tree", "→ shows Opening tree"],
         ["Home", "notation", "Home shows Notation"],
-        ["End", "training", "End shows Replay training, the last tab"],
-        ["ArrowLeft", "reference", "← back to Reference"],
-        ["ArrowRight", "training", "→ shows Replay training"],
+        ["End", "plans", "End shows Plan explorer, the last tab"],
+        ["ArrowLeft", "training", "← back to Replay training"],
+        ["ArrowRight", "plans", "→ shows Plan explorer"],
         ["ArrowRight", "notation", "→ wraps to Notation"],
       ]) {
         key(document.activeElement, k);
@@ -244,7 +244,7 @@
       await until(() => prefs.raw("layout") !== undefined, "the prefs loaded");
       await wait(300);
       expect(showing("notation"), "the default layout, with Notation showing");
-      expect(tab("tree") && tab("notation") && tab("reference"), "all three tabs there");
+      expect(tab("tree") && tab("notation") && tab("reference") && tab("plans"), "all four tabs there");
       sessionStorage.removeItem(PHASE);
       await log("done");
       return;

@@ -198,6 +198,7 @@ Two sides of one program:
 | OPEN-13 | Tree statistics inline in notation (game counts next to moves) | CB | P3 | OPEN-01 | |
 | OPEN-14 | Reference tab: moves with "hot" and best players, main variations, top games by rating, mini board | CB | P2 | OPEN-01, DB-13, UI-19 | Done (2026-10-01): the third panel tab, reading the reference database (or the open one, with a note). Moves with Hot (↑/↓) and Best players, the main line and up to 12 lines (a job from ~50,000 games, cached), the top 100 games by average Elo, a view-only mini board. Resizable sections, stacked when narrow. Spec: [workspace-ui.md](workspace-ui.md). Overlaps OPEN-09, which keeps plans and novelties |
 | OPEN-15 | Reference tab sub-tabs: Popularity, Endgames | CB | P3 | OPEN-14 | Ticket T-2 in [workspace-ui.md](workspace-ui.md); ask the user what each shows |
+| OPEN-16 | Plan explorer: where each side's pieces go in the games reaching the position, whenever they get there | CB | P2 | OPEN-14, SRCH-04 | Done (2026-12-25): the fourth panel tab, reading what the Reference tab reads. A tree of piece routes (up to 5 moves) with games and score beside the whole routes, a look-ahead of 1–40 moves of each side (10 by default), a threshold in percent of the most played plan (10 by default), either side's plans or the side to move's. Choosing a plan draws it on the board and lists its 100 strongest games beside a mini board. Counted from the games (a job from ~50,000, cached). How it compares with ChessBase's: [workspace-ui.md](workspace-ui.md) |
 
 ### ENG — Engines & tablebases
 

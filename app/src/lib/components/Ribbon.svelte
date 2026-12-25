@@ -433,9 +433,17 @@
       onclick={() => panels.show("training")}
     />
     <RibbonButton
+      icon="route"
+      label="Plan explorer"
+      title="Show the Plan explorer tab: where each side's pieces go from this position"
+      {compact}
+      aria-pressed={panels.isShowing("plans")}
+      onclick={() => panels.show("plans")}
+    />
+    <RibbonButton
       icon="layout-dashboard"
       label="Reset layout"
-      title="Put the panels back where they start: Notation, Opening tree, Reference and Replay training on the right, the game list at the bottom"
+      title="Put the panels back where they start: Notation, Opening tree, Reference, Replay training and Plan explorer on the right, the game list at the bottom"
       {compact}
       onclick={() => panels.reset()}
     />

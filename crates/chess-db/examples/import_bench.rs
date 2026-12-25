@@ -11,10 +11,11 @@ use std::time::Instant;
 
 use chess_core::position::parse_uci;
 use chess_core::shakmaty::{Chess, Position};
+use chess_db::plans::DEFAULT_PLAN_MOVES;
 use chess_db::{
     Database, HeaderQuery, NoProgress, ResultFilter, SortKey, SortSpec, build_sort, find_position, import_cb,
-    import_pgn, page_ids, position_tree, reference_lines, reference_overview, search_headers,
-    update_position_index,
+    import_pgn, page_ids, plan_games, plan_tree, position_tree, reference_lines, reference_overview,
+    search_headers, update_position_index,
 };
 
 fn peak_rss_mb() -> Option<f64> {
@@ -210,6 +211,20 @@ fn run(db_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             overview.total.games,
             lines.lines.len(),
             lines.main_line.map_or(0, |l| l.moves.len())
+        );
+        let t = Instant::now();
+        let plans = plan_tree(&db, &pos, &hits, DEFAULT_PLAN_MOVES, &NoProgress)?;
+        let counted = t.elapsed().as_secs_f64() * 1e3;
+        // The rarest plan listed takes the most reading to find games for.
+        let rarest = plans.white.iter().chain(&plans.black).min_by_key(|p| p.stats.games);
+        let t = Instant::now();
+        let games = match rarest {
+            Some(p) => plan_games(&db, &pos, &hits, DEFAULT_PLAN_MOVES, p.key, 100)?.len(),
+            None => 0,
+        };
+        println!(
+            "plans {label:<22} {counted:.0} ms, the rarest one's top {games} games {:.0} ms",
+            t.elapsed().as_secs_f64() * 1e3
         );
     }
 

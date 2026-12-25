@@ -21,6 +21,8 @@ const PER_WINDOW: ReadonlySet<string> = new Set([
   "listShare",
   // The Reference tab's dividers (OPEN-14).
   "referenceSizes",
+  // The Plan explorer's divider (OPEN-16).
+  "planShare",
   // Which side of the board is at the bottom.
   "orientation",
   // Which database the opening tree reads.
