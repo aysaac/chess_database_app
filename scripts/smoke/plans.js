@@ -243,6 +243,23 @@
       const line = await api.gameLine(plans.target.handle, g.id, game.view.session);
       expect(line.white === g.white, `game ${g.id} is ${g.white}'s, got ${line.white}`);
     }
+    // The same after the open database closes, with the tab hidden.
+    row("c2–c4").click();
+    await until(() => plans.games?.length === 19, "the list before compacting again");
+    panels.show("notation");
+    const [first, second] = [plans.games[0], plans.games[1]];
+    await db.setDeleted([first.id], true);
+    await db.compact();
+    await until(() => db.info.games === 18 && db.info.index.built && db.info.index.upToDate, "compacted again", 20000);
+    const path = db.info.path;
+    await db.close();
+    panels.show("plans");
+    await until(() => plans.current?.total.games === 18, "18 games in the closed database, still the reference");
+    if (!plans.plan) row("c2–c4").click();
+    await until(() => plans.games?.length === 18, "its list, got " + plans.games?.length);
+    const strongest = await api.gameLine(plans.target.handle, plans.games[0].id, game.view.session);
+    expect(plans.games[0].white === second.white && strongest.white === second.white, `${second.white}'s game first, got ${strongest.white}`);
+    await db.openAt(path);
     await db.setReference(null);
 
     // ---- A position no game reaches.
@@ -254,7 +271,7 @@
     await game.newGame();
     await until(() => plans.current?.fen === START && row("c2–c4"), "the start again");
     row("c2–c4").click();
-    await until(() => gameRows().length === 19, "c2–c4's games (one was deleted above)");
+    await until(() => gameRows().length === 18, "c2–c4's games (two were deleted above)");
     const top = $(P + ".top");
     expect(getComputedStyle(top).gridTemplateColumns.split(" ").length === 2, "the tree beside the routes when wide");
     panels.resizeSide("right", 0.25);
@@ -311,6 +328,18 @@
       const done = await jobs.waitFor(id);
       expect(done.state === "cancelled", "cancelled when the board moved on, got " + done.state);
       await until(() => plans.current?.fen === START && rows().length, "the start's plans, cached");
+      expect(!notices.current, "no notice for a job cancelled by moving on, got " + JSON.stringify(notices.current));
+      // A database change with Black to move counts again and keeps the plan.
+      await game.playUci("e2e4");
+      await until(() => plans.current && !plans.white, "Black's plans after 1.e4", 60000);
+      rows()[0].click();
+      await until(() => plans.games?.length === 100, "the plan's games", 10000);
+      const [kept, old] = [plans.chosen, plans.games];
+      await db.setDeleted([old[0].id], true);
+      await until(() => plans.job, "a job counting again", 10000);
+      await until(() => plans.current && plans.games && plans.games !== old, "the plans and games again", 60000);
+      expect(plans.chosen === kept && plans.games[0].id === old[1].id, "the plan kept, without the deleted game");
+      notices.current = null; // the deletion's
       // Two windows waiting for one job: the first to leave doesn't stop it.
       await game.newGame();
       for (const u of ["e2e4", "e7e5"]) await game.playUci(u);

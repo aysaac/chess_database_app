@@ -35,6 +35,7 @@ fn plan_dto(p: &Plan) -> PlanDto {
 /// What the answer says besides the plans.
 #[derive(Clone, Copy)]
 struct About {
+    generation: u64,
     moves: u16,
     indexed: bool,
     partial: bool,
@@ -54,6 +55,7 @@ fn plans_dto(pos: &Chess, plans: &Plans, about: About) -> PlansDto {
         partial: about.partial,
         beyond_index: about.beyond_index,
         max_ply: about.max_ply,
+        generation: about.generation,
     }
 }
 
@@ -65,11 +67,13 @@ fn plans_dto(pos: &Chess, plans: &Plans, about: About) -> PlansDto {
 #[tauri::command]
 pub async fn plan_explorer(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     handle: u32,
     session: u32,
     moves: u16,
 ) -> AppResult<PlanExplorerDto> {
+    let page = state.page(webview.label());
     let moves = moves.clamp(1, MAX_PLAN_MOVES);
     let (pos, set_up) = position_and_setup(&state, session)?;
     let db = state.db(handle)?;
@@ -82,7 +86,9 @@ pub async fn plan_explorer(
         if let Some(plans) = cache.get(&key) {
             return Ok(ready(plans, &pos, set_up));
         }
-        if let Some((job, games)) = cache.running(&key, &state.jobs) {
+        if let Some((job, games)) = cache.running(&key, &state.jobs, &page) {
+            drop(cache);
+            state.leave_if_gone(&page, job);
             return Ok(PlanExplorerDto::Job { job, games });
         }
     }
@@ -93,6 +99,7 @@ pub async fn plan_explorer(
     .await
     .map_err(internal)??;
     let about = About {
+        generation: key.0.generation,
         moves,
         indexed,
         partial: hits.partial,
@@ -116,7 +123,9 @@ pub async fn plan_explorer(
     if let Some(plans) = cache.get(&key) {
         return Ok(ready(plans, &pos, set_up));
     }
-    if let Some((job, games)) = cache.running(&key, &state.jobs) {
+    if let Some((job, games)) = cache.running(&key, &state.jobs, &page) {
+        drop(cache);
+        state.leave_if_gone(&page, job);
         return Ok(PlanExplorerDto::Job { job, games });
     }
     let label = format!("Finding the plans in {} games", thousands(games as u64));
@@ -126,7 +135,9 @@ pub async fn plan_explorer(
         app.state::<AppState>().plans.lock().expect("plans lock").put(key, dto);
         Ok(format!("Found the plans in {} games", thousands(u64::from(plans.total.games))))
     });
-    cache.add_job(key, job, games as u32);
+    cache.add_job(key, job, games as u32, &page);
+    drop(cache);
+    state.leave_if_gone(&page, job);
     Ok(PlanExplorerDto::Job { job, games: games as u32 })
 }
 
@@ -178,7 +189,14 @@ mod tests {
         let pos = Chess::default();
         let hits = find_position(&db, &pos).unwrap();
         let plans = plan_tree(&db, &pos, &hits, 10, &NoProgress).unwrap();
-        let about = About { moves: 10, indexed: true, partial: false, beyond_index: false, max_ply: 50 };
+        let about = About {
+            generation: 1,
+            moves: 10,
+            indexed: true,
+            partial: false,
+            beyond_index: false,
+            max_ply: 50,
+        };
         let dto = plans_dto(&pos, &plans, about);
         assert!(dto.white_to_move);
         assert_eq!((dto.total.games, dto.total.white_wins), (1, 1));

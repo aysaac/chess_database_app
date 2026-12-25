@@ -16,9 +16,8 @@ pub async fn cancel_job(state: State<'_, AppState>, id: u64) -> AppResult<bool> 
 /// Another window at the same position may still wait for it, so it's
 /// cancelled only when none does. Call it once per answer that named the job.
 #[tauri::command]
-pub async fn leave_job(state: State<'_, AppState>, id: u64) -> AppResult<()> {
-    state.lines.lock().expect("lines lock").leave(id, &state.jobs);
-    state.plans.lock().expect("plans lock").leave(id, &state.jobs);
+pub async fn leave_job(webview: tauri::Webview, state: State<'_, AppState>, id: u64) -> AppResult<()> {
+    state.leave_job(&state.page(webview.label()), id);
     Ok(())
 }
 

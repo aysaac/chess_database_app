@@ -101,9 +101,9 @@ struct Counting<K> {
     job: JobId,
     /// How many games it reads.
     games: u32,
-    /// How many answers named it, less those that `leave` gave up: windows
-    /// at the same position wait for the same job.
-    waiting: u32,
+    /// The pages waiting for it, once per answer that named it, less those
+    /// that `leave` gave up: windows at the same position share a job.
+    waiting: Vec<Page>,
 }
 
 impl<K, V> Default for CountCache<K, V> {
@@ -134,26 +134,43 @@ impl<K: PartialEq, V: Clone> CountCache<K, V> {
 
     /// The job still counting for `key`, and how many games it reads. The
     /// caller waits for it from here on, until it ends or they `leave` it.
-    pub fn running(&mut self, key: &K, jobs: &JobManager) -> Option<(JobId, u32)> {
+    pub fn running(&mut self, key: &K, jobs: &JobManager, page: &Page) -> Option<(JobId, u32)> {
         self.jobs.retain(|c| jobs.status(c.job).is_some_and(|s| !s.state.is_finished()));
         let counting = self.jobs.iter_mut().find(|c| c.key == *key)?;
-        counting.waiting += 1;
+        counting.waiting.push(page.clone());
         Some((counting.job, counting.games))
     }
 
-    pub fn add_job(&mut self, key: K, job: JobId, games: u32) {
-        self.jobs.push(Counting { key, job, games, waiting: 1 });
+    pub fn add_job(&mut self, key: K, job: JobId, games: u32, page: &Page) {
+        self.jobs.push(Counting { key, job, games, waiting: vec![page.clone()] });
     }
 
-    /// Someone waiting for `job` no longer needs it: it's cancelled when
-    /// nobody else does. Does nothing for a job that isn't counting here.
-    pub fn leave(&mut self, job: JobId, jobs: &JobManager) {
-        let Some(i) = self.jobs.iter().position(|c| c.job == job) else { return };
-        self.jobs[i].waiting -= 1;
-        if self.jobs[i].waiting == 0 {
-            self.jobs.swap_remove(i);
-            jobs.cancel(job);
+    /// `page` gives up one wait for `job`, which is cancelled when nobody
+    /// else waits. Does nothing for a job that isn't counting here.
+    pub fn leave(&mut self, job: JobId, jobs: &JobManager, page: &Page) {
+        if let Some(c) = self.jobs.iter_mut().find(|c| c.job == job)
+            && let Some(i) = c.waiting.iter().position(|p| p == page)
+        {
+            c.waiting.swap_remove(i);
         }
+        self.cancel_unwanted(jobs);
+    }
+
+    /// The pages `window` showed are gone, and wait for nothing.
+    pub fn leave_window(&mut self, window: &str, jobs: &JobManager) {
+        for c in &mut self.jobs {
+            c.waiting.retain(|p| p.window != window);
+        }
+        self.cancel_unwanted(jobs);
+    }
+
+    fn cancel_unwanted(&mut self, jobs: &JobManager) {
+        self.jobs.retain(|c| {
+            if c.waiting.is_empty() {
+                jobs.cancel(c.job);
+            }
+            !c.waiting.is_empty()
+        });
     }
 
     /// `job` is being cancelled: whoever asks for its key next needs a new one.
@@ -696,6 +713,28 @@ impl AppState {
         let mut sessions = self.sessions.lock().expect("sessions lock");
         *sessions.pages.entry(window.to_owned()).or_default() += 1;
         sessions.by_id.retain(|_, s| s.page.as_ref().is_none_or(|p| p.window != window));
+        drop(sessions);
+        self.lines.lock().expect("lines lock").leave_window(window, &self.jobs);
+        self.plans.lock().expect("plans lock").leave_window(window, &self.jobs);
+    }
+
+    /// The page `window` shows now.
+    pub fn page(&self, window: &str) -> Page {
+        Page::new(window, self.page_number(window))
+    }
+
+    /// `page` was just given `job` to wait for: gives it up again if the
+    /// page went meanwhile, after `drop_window_sessions` gave up its others.
+    pub fn leave_if_gone(&self, page: &Page, job: JobId) {
+        if self.page_number(&page.window) != page.number {
+            self.leave_job(page, job);
+        }
+    }
+
+    /// `page` gives up one wait for `job` (`CountCache::leave`).
+    pub fn leave_job(&self, page: &Page, job: JobId) {
+        self.lines.lock().expect("lines lock").leave(job, &self.jobs, page);
+        self.plans.lock().expect("plans lock").leave(job, &self.jobs, page);
     }
 
     /// How many sessions the window labelled `window` has, of any page.
@@ -787,26 +826,38 @@ mod tests {
         };
         let running = |job| jobs.status(job).is_some_and(|s| !s.state.is_finished());
         let mut cache = CountCache::<u8, ()>::default();
+        let (a, b) = (Page::new("editor-1", 0), Page::new("editor-2", 0));
         let job = count(&jobs);
-        cache.add_job(1, job, 60_000);
-        assert_eq!(cache.running(&1, &jobs), Some((job, 60_000)), "a second window waits for it");
-        assert_eq!(cache.running(&2, &jobs), None);
+        cache.add_job(1, job, 60_000, &a);
+        assert_eq!(cache.running(&1, &jobs, &b), Some((job, 60_000)), "a second window waits for it");
+        assert_eq!(cache.running(&2, &jobs, &b), None);
 
-        cache.leave(job + 100, &jobs);
-        cache.leave(job, &jobs);
+        cache.leave(job + 100, &jobs, &a);
+        cache.leave(job, &jobs, &a);
+        cache.leave(job, &jobs, &a);
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert!(running(job), "the other window still waits");
-        cache.leave(job, &jobs);
-        assert_eq!(cache.running(&1, &jobs), None, "a job being cancelled isn't given out");
+        cache.leave(job, &jobs, &b);
+        assert_eq!(cache.running(&1, &jobs, &b), None, "a job being cancelled isn't given out");
         assert!(ended(job));
-        cache.leave(job, &jobs);
+        cache.leave(job, &jobs, &b);
+
+        // A window that closes waits for nothing, however often it asked.
+        let job = count(&jobs);
+        cache.add_job(1, job, 60_000, &a);
+        cache.running(&1, &jobs, &a);
+        cache.running(&1, &jobs, &b);
+        cache.leave_window("editor-1", &jobs);
+        assert_eq!(cache.running(&1, &jobs, &b), Some((job, 60_000)), "the other one still waits");
+        cache.leave_window("editor-2", &jobs);
+        assert!(ended(job));
 
         // The user cancels it for every window; asking again needs a new job.
         let job = count(&jobs);
-        cache.add_job(1, job, 60_000);
+        cache.add_job(1, job, 60_000, &a);
         cache.forget(job);
         jobs.cancel(job);
-        assert_eq!(cache.running(&1, &jobs), None);
+        assert_eq!(cache.running(&1, &jobs, &a), None);
         assert!(ended(job));
     }
 

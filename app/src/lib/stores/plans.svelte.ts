@@ -60,8 +60,8 @@ class PlansStore extends MiniStore {
   #gamesSeq = 0;
   #gamesTimer: ReturnType<typeof setTimeout> | undefined;
   #lookingUp = false;
-  /** `#dataStamp` when the games were asked for. */
-  #gamesStamp = "";
+  /** What the plans were read from when the games were asked for (`#source`). */
+  #gamesSource = "";
 
   /** Whether the tab is showing: it queries only then. */
   get showing(): boolean {
@@ -132,7 +132,7 @@ class PlansStore extends MiniStore {
   /** Whether the plans shown are White's. */
   readonly white = $derived.by(() => {
     if (this.side !== "move") return this.side === "white";
-    return (this.current ?? this.stale)?.whiteToMove ?? true;
+    return (this.current ?? this.stale)?.whiteToMove ?? game.view?.fen.split(" ")[1] !== "b";
   });
 
   /** The plans over the threshold. */
@@ -253,10 +253,20 @@ class PlansStore extends MiniStore {
     this.#listGames();
   }
 
+  /**
+   * The database's state the plans were read from, as Rust saw it. The page's
+   * `tree.referenceStamp` can miss a change, or go back to an older one when
+   * the open database, which is the reference too, closes.
+   */
+  get #source(): string {
+    const data = this.data;
+    return data ? `${this.#dataHandle}:${data.generation}:${data.total.games}` : "";
+  }
+
   /** The plans were read again: the games listed may have other ids now, or be gone. */
   #plansRead(data: PlansDto) {
     const listed = this.games || this.gamesError || this.#gamesTimer !== undefined || this.#lookingUp;
-    if (this.chosen === null || (listed && this.#gamesStamp === this.#dataStamp)) return;
+    if (this.chosen === null || (listed && this.#gamesSource === this.#source)) return;
     if (findPlan([...data.white, ...data.black], this.chosen)) this.#listGames();
     else this.clear();
   }
@@ -267,7 +277,7 @@ class PlansStore extends MiniStore {
     this.reset();
     this.games = null;
     this.gamesError = null;
-    this.#gamesStamp = this.#dataStamp;
+    this.#gamesSource = this.#source;
     clearTimeout(this.#gamesTimer);
     this.#gamesTimer = undefined;
     if (this.chosen === null) return;

@@ -1305,6 +1305,9 @@ pub struct PlansDto {
     pub partial: bool,
     pub beyond_index: bool,
     pub max_ply: u16,
+    /// The database's when they were read (`DbInfoDto`).
+    #[ts(type = "number")]
+    pub generation: u64,
 }
 
 /// The plans, or the job counting them (ask again when it's done).

@@ -17,4 +17,8 @@ whiteToMove: boolean, white: Array<PlanDto>, black: Array<PlanDto>, total: PlanS
 /**
  * As in `TreeDto`.
  */
-indexed: boolean, partial: boolean, beyondIndex: boolean, maxPly: number, };
+indexed: boolean, partial: boolean, beyondIndex: boolean, maxPly: number, 
+/**
+ * The database's when they were read (`DbInfoDto`).
+ */
+generation: number, };
