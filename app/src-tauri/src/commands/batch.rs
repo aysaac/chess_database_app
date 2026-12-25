@@ -503,7 +503,7 @@ impl Batch {
         // Before the change, as a save does.
         if let Some(path) = &self.path {
             let ids: Vec<GameId> = games.iter().map(|g| g.id).collect();
-            crate::commands::sync::note_edits_at(state, path, &self.db, &ids);
+            crate::commands::sync::note_local_edits_at(state, path, &self.db, &ids);
         }
         let annotate = |game: &mut Game, reviews: &[MoveReview]| {
             let changed = apply_batch_review(game, reviews, self.mark_mistakes);

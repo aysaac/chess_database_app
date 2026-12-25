@@ -146,13 +146,25 @@ class DbStore {
   }
 
   async refresh() {
-    if (!this.info) return;
+    const handle = this.info?.handle;
+    if (handle === undefined) return;
     try {
-      this.info = await api.dbInfo(this.info.handle);
+      const info = await api.dbInfo(handle);
+      if (this.info?.handle !== handle) return;
+      this.info = info;
       this.listVersion++;
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
     }
+  }
+
+  /**
+   * Shows the error of a load from database `handle`, unless another one was
+   * opened meanwhile: a course's links (TRN-07) switch quickly, and what the
+   * closed one can't answer is no longer needed.
+   */
+  failed(handle: number, e: unknown) {
+    if (this.info?.handle === handle) notices.error(e);
   }
 
   async loadRecent() {
@@ -195,7 +207,8 @@ class DbStore {
         if (!(await after()) || done.state !== "done") break;
       }
     } catch (e) {
-      notices.error(e);
+      if (handle === this.reference?.info?.handle) notices.error(e);
+      else this.failed(handle, e);
     } finally {
       this.#indexing.delete(handle);
     }
@@ -264,11 +277,9 @@ class DbStore {
     if (!info) return;
     this.quickText = "";
     try {
-      this.info = await api.showNameGames(info.handle, kind, id);
-      this.filterVersion++;
-      this.listVersion++;
+      this.#update(info.handle, await api.showNameGames(info.handle, kind, id));
     } catch (e) {
-      notices.error(e);
+      this.failed(info.handle, e);
     }
   }
 
@@ -281,12 +292,9 @@ class DbStore {
     if (!info) return;
     this.quickText = "";
     try {
-      this.info = await api.showEditionGames(info.handle, event, edition);
-      this.filterVersion++;
-      this.listVersion++;
-      this.gamesShown++;
+      if (this.#update(info.handle, await api.showEditionGames(info.handle, event, edition))) this.gamesShown++;
     } catch (e) {
-      notices.error(e);
+      this.failed(info.handle, e);
     }
   }
 
@@ -314,14 +322,12 @@ class DbStore {
       if (full) {
         const done = await jobs.waitFor(await api.scanPositionGames(info.handle, session));
         if (done.state !== "done") return;
-        this.info = await api.dbInfo(info.handle);
+        this.#update(info.handle, await api.dbInfo(info.handle));
       } else {
-        this.info = await api.searchPosition(info.handle, session);
+        this.#update(info.handle, await api.searchPosition(info.handle, session));
       }
-      this.filterVersion++;
-      this.listVersion++;
     } catch (e) {
-      notices.error(e);
+      this.failed(info.handle, e);
     } finally {
       this.searching = false;
     }
@@ -340,7 +346,7 @@ class DbStore {
       const sync = await api.dbSync(handle);
       if (this.info?.handle === handle) this.syncInfo = sync;
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
     }
   }
 
@@ -427,12 +433,49 @@ class DbStore {
     if (sync.auto || sync.lastUpdate === null) void this.sync("opened");
   }
 
-  async #use(info: DbInfoDto) {
-    if (this.info && this.info.handle !== info.handle) {
+  /** Opening, showing and closing databases, one after the other. */
+  #turn: Promise<unknown> = Promise.resolve();
+  /** The database whose saved view isn't back yet: its layout isn't saved over. */
+  #unrestored: number | null = null;
+
+  /**
+   * Runs `f` once the switches before it are done: a database opened while
+   * it's still being closed would be closed under the list.
+   */
+  #inTurn<T>(f: () => Promise<T>): Promise<T> {
+    const run = this.#turn.then(f);
+    this.#turn = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Shows the database `get` opens in place of the one in the list, and
+   * resolves with its handle once its view is restored.
+   */
+  async #switch(get: () => Promise<DbInfoDto>): Promise<number> {
+    const { handle, restored } = await this.#inTurn(async () => {
+      const info = await get();
       await this.#saving;
-      await api.closeDb(this.info.handle).catch(() => {});
-    }
+      const old = this.info;
+      this.#show(info);
+      // Not waited for here: closing the other one can take a while.
+      const restored = this.#restoreView(info.handle);
+      // Closed only once nothing shows it, or the list would still ask for its games.
+      if (old && old.handle !== info.handle) await api.closeDb(old.handle).catch(() => {});
+      // Games opened from it before are its games again.
+      if (game.tabs.some((t) => t.view.source)) await game.refreshSources();
+      return { handle: info.handle, restored };
+    });
+    void this.loadRecent();
+    void this.ensureIndex();
+    await restored;
+    void this.#autoUpdate(handle);
+    return handle;
+  }
+
+  #show(info: DbInfoDto) {
     this.info = info;
+    this.#unrestored = info.handle;
     this.importReport = null;
     this.sort = { key: "id", descending: false };
     this.sortingKey = null;
@@ -443,10 +486,15 @@ class DbStore {
     this.listVersion++;
     this.syncInfo = null;
     this.outgoing = null;
-    void this.loadRecent();
-    void this.ensureIndex();
-    await this.#restoreView(info.handle);
-    void this.#autoUpdate(info.handle);
+  }
+
+  /** Shows what a command made of the list of `handle`, unless another database is shown by now. */
+  #update(handle: number, info: DbInfoDto): boolean {
+    if (this.info?.handle !== handle) return false;
+    this.info = info;
+    this.filterVersion++;
+    this.listVersion++;
+    return true;
   }
 
   /**
@@ -458,8 +506,10 @@ class DbStore {
     try {
       view = await api.dbView(handle);
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
       return;
+    } finally {
+      if (this.#unrestored === handle) this.#unrestored = null;
     }
     if (this.info?.handle !== handle) return;
     this.columns = view.columns;
@@ -480,13 +530,11 @@ class DbStore {
       const job = await api.restoreFilter(handle);
       if (job !== null) await jobs.waitFor(job);
       if (this.info?.handle !== handle) return;
-      this.info = await api.dbInfo(handle);
+      if (!this.#update(handle, await api.dbInfo(handle))) return;
       // It couldn't be made again (the job said why): nothing to show in the box.
       if (!this.info.filter && this.quickText === quickText) this.quickText = "";
-      this.filterVersion++;
-      this.listVersion++;
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
     } finally {
       if (this.info?.handle === handle) this.restoring = null;
     }
@@ -498,7 +546,7 @@ class DbStore {
    */
   saveLayout() {
     const handle = this.info?.handle;
-    if (handle === undefined) return;
+    if (handle === undefined || handle === this.#unrestored) return;
     const sort = { ...this.sort };
     const columns = { ...this.columns };
     this.#saving = this.#saving
@@ -548,7 +596,11 @@ class DbStore {
   }
 
   /** Closes the open database (the game on the board stays). */
-  async close() {
+  close(): Promise<void> {
+    return this.#inTurn(() => this.#close());
+  }
+
+  async #close() {
     const info = this.info;
     if (!info) return;
     try {
@@ -574,9 +626,9 @@ class DbStore {
     if (typeof path === "string") await this.openAt(path);
   }
 
-  /** Opens a database and shows it; throws if it can't be opened. */
-  async open(path: string) {
-    await this.#use(await api.openDb(path));
+  /** Opens a database and shows it, and resolves with its handle; throws if it can't be opened. */
+  open(path: string): Promise<number> {
+    return this.#switch(() => api.openDb(path));
   }
 
   async openAt(path: string) {
@@ -590,7 +642,7 @@ class DbStore {
   /** Opens the sample games (QOL-08), creating the database the first time. */
   async openSample(): Promise<boolean> {
     try {
-      await this.#use(await api.openSampleDb());
+      await this.#switch(() => api.openSampleDb());
       return true;
     } catch (e) {
       notices.error(e);
@@ -603,10 +655,17 @@ class DbStore {
     if (path) await this.createAt(path);
   }
 
-  /** Creates a database and shows it; throws if it can't be created. */
-  async create(path: string) {
-    await this.#use(await api.createDb(path));
-    notices.show(`Created ${this.info?.name}`);
+  /** Creates a database and shows it, and resolves with its handle; throws if it can't be created. */
+  async create(path: string): Promise<number> {
+    let name = "";
+    const handle = await this.#switch(async () => {
+      const made = await api.createDb(path);
+      name = made.name;
+      // Opened as well, which is what shows it in this window.
+      return api.openDb(made.path);
+    });
+    notices.show(`Created ${name}`);
+    return handle;
   }
 
   async createAt(path: string) {
@@ -732,7 +791,7 @@ class DbStore {
       this.listVersion++;
       if (save) this.saveLayout();
     } catch (e) {
-      notices.error(e);
+      this.failed(handle, e);
     } finally {
       if (seq === this.#sortSeq) this.sortingKey = null;
     }
@@ -768,11 +827,9 @@ class DbStore {
         if (done.state !== "done") return;
       }
       if (this.info?.handle !== info.handle) return;
-      this.info = await api.dbInfo(info.handle);
-      this.filterVersion++;
-      this.listVersion++;
+      this.#update(info.handle, await api.dbInfo(info.handle));
     } catch (e) {
-      notices.error(e);
+      this.failed(info.handle, e);
     } finally {
       this.searching = false;
     }
@@ -788,11 +845,9 @@ class DbStore {
     if (!info) return;
     this.quickText = "";
     try {
-      this.info = await api.clearFilter(info.handle);
-      this.filterVersion++;
-      this.listVersion++;
+      this.#update(info.handle, await api.clearFilter(info.handle));
     } catch (e) {
-      notices.error(e);
+      this.failed(info.handle, e);
     }
   }
 

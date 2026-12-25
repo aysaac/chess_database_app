@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use chess_db::{Database, NoProgress, import_reader};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Webview};
 
-use crate::commands::db::{info, open_for};
+use crate::commands::db::{info, open_in_window};
 use crate::dto::{DbInfoDto, OnboardingDto};
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::state::{AppState, DbUse};
+use crate::state::AppState;
 
 /// Famous games shipped with the app: public game scores with our own short
 /// notes. Built into a database the first time it's opened.
@@ -72,7 +72,7 @@ fn build_sample(path: &Path) -> AppResult<()> {
 /// Opens the sample database in the list, creating it in the app's data
 /// folder the first time.
 #[tauri::command]
-pub async fn open_sample_db(state: State<'_, AppState>) -> AppResult<DbInfoDto> {
+pub async fn open_sample_db(webview: Webview, state: State<'_, AppState>) -> AppResult<DbInfoDto> {
     let path = sample_path(&state)?;
     if !path.exists() {
         let p = path.clone();
@@ -80,7 +80,7 @@ pub async fn open_sample_db(state: State<'_, AppState>) -> AppResult<DbInfoDto> 
             .await
             .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))??;
     }
-    let handle = open_for(&state, &path, DbUse::List)?;
+    let handle = open_in_window(&state, &path, webview.label())?;
     info(&state, handle)
 }
 

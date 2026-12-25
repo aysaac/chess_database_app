@@ -33,6 +33,9 @@ import type { CheckResultDto } from "./bindings/CheckResultDto";
 import type { CommentSlotDto } from "./bindings/CommentSlotDto";
 import type { CopyModeDto } from "./bindings/CopyModeDto";
 import type { CrossTableDto } from "./bindings/CrossTableDto";
+import type { AddedCourseDto } from "./bindings/AddedCourseDto";
+import type { CourseDto } from "./bindings/CourseDto";
+import type { CourseInfoDto } from "./bindings/CourseInfoDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
@@ -412,6 +415,17 @@ export const api = {
   syncDatabase: (handle: number, way: SyncWayDto) => invoke<number>("sync_database", { handle, way }),
   /** What a push would send (asks nobody: by the last sync). */
   syncOutgoing: (handle: number) => invoke<OutgoingDto>("sync_outgoing", { handle }),
+
+  // Courses (TRN-07): their texts and games.
+  /** Adds the course in ChessBase's folder `path`, as a job; one added before is only found again. */
+  addCourse: (path: string) => invoke<AddedCourseDto>("add_course", { path }),
+  /** The courses added, by title. */
+  listCourses: () => invoke<CourseInfoDto[]>("list_courses"),
+  readCourse: (path: string) => invoke<CourseDto>("read_course", { path }),
+  /** The id, in the course's open database, of a game the course links to. */
+  courseGame: (handle: number, uid: string) => invoke<number>("course_game", { handle, uid }),
+  /** Opens a web page a course links to in the browser. */
+  openCoursePage: (url: string) => invoke<void>("open_course_page", { url }),
 };
 
 export function onAnalysis(cb: (update: AnalysisDto) => void): Promise<UnlistenFn> {

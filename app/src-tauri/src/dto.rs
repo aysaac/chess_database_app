@@ -5,6 +5,8 @@
 pub mod check;
 /// ChessBase's cloud (NET-15).
 pub mod chessbase;
+/// Courses (TRN-07).
+pub mod course;
 /// Files dropped on a window (IO-09).
 pub mod drop;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).

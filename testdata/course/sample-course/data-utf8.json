@@ -1,0 +1,205 @@
+﻿{
+ "trainer": {
+  "id": 7,
+  "title": "Sample course: the Alapin",
+  "authors": [
+   1
+  ],
+  "language": "en",
+  "sections": [
+   10,
+   11,
+   12
+  ]
+ },
+ "authors": {
+  "1": {
+   "id": 1,
+   "name": "Sample Author"
+  }
+ },
+ "sections": {
+  "10": {
+   "id": 10,
+   "title": "Introduction",
+   "chapters": [
+    100,
+    101
+   ]
+  },
+  "11": {
+   "id": 11,
+   "title": "Chapter 1 - 2...d5",
+   "chapters": [
+    102,
+    103,
+    104
+   ]
+  },
+  "12": {
+   "id": 12,
+   "title": "Practice",
+   "chapters": [
+    105,
+    106,
+    107,
+    108,
+    109
+   ]
+  }
+ },
+ "chapters": {
+  "100": {
+   "id": 100,
+   "type": "TEXT",
+   "title": "Description",
+   "text": "<div><strong>Welcome</strong> to the <em>sample</em> &amp; more<br><br></div><div>What&rsquo;s inside:</div><ul><li><strong>2...d5</strong> at once</li><li>Plans<ul><li>a deeper one</li></ul></li></ul><script>alert('no')</script>",
+   "link": null,
+   "file": "",
+   "attachments": []
+  },
+  "101": {
+   "id": 101,
+   "type": "VIDEO",
+   "title": "Introduction",
+   "text": null,
+   "link": null,
+   "file": "v/s1.mp4",
+   "attachments": []
+  },
+  "102": {
+   "id": 102,
+   "type": "TEXT",
+   "title": "Description",
+   "text": "<div>Black takes the centre at once.</div>",
+   "link": null,
+   "file": "",
+   "attachments": []
+  },
+  "103": {
+   "id": 103,
+   "type": "VIDEO",
+   "title": "The main line",
+   "text": null,
+   "link": null,
+   "file": "v/s2.mp4",
+   "attachments": [
+    200
+   ]
+  },
+  "104": {
+   "id": 104,
+   "type": "VIDEO",
+   "title": "Model game",
+   "text": null,
+   "link": null,
+   "file": "v/s3.mp4",
+   "attachments": [
+    201,
+    202
+   ]
+  },
+  "105": {
+   "id": 105,
+   "type": "TEST",
+   "title": "Exercise 1",
+   "text": null,
+   "link": null,
+   "file": "v/x1/",
+   "attachments": []
+  },
+  "106": {
+   "id": 106,
+   "type": "OPENING",
+   "title": "Repertoire",
+   "text": null,
+   "link": "https://openings.chessbase.com/?rep=1",
+   "file": "",
+   "attachments": []
+  },
+  "107": {
+   "id": 107,
+   "type": "FRITZ",
+   "title": "Play it out",
+   "text": null,
+   "link": "https://fritz.chessbase.com/en/Fritz?fen=6k1/5ppp/8/8/8/8/5PPP/3R2K1%20w%20-%20-%200%201",
+   "file": "",
+   "attachments": []
+  },
+  "108": {
+   "id": 108,
+   "type": "DB",
+   "title": "Tactics",
+   "text": null,
+   "link": null,
+   "file": "",
+   "attachments": [],
+   "database_id": 31
+  },
+  "109": {
+   "id": 109,
+   "type": "LINK",
+   "title": "Odd link",
+   "text": null,
+   "link": "javascript:alert(1)",
+   "file": "",
+   "attachments": []
+  }
+ },
+ "attachments": {
+  "200": {
+   "id": 200,
+   "type": "GAME",
+   "title": "Analysis",
+   "game_id": 50
+  },
+  "201": {
+   "id": 201,
+   "type": "GAME",
+   "title": "Analysis",
+   "game_id": 51
+  },
+  "202": {
+   "id": 202,
+   "type": "DB",
+   "title": "All games",
+   "database_id": 30
+  }
+ },
+ "databases": {
+  "30": {
+   "id": 30,
+   "title": "Analysis",
+   "pgn_file": "assets/dbs/db-1.pgn"
+  },
+  "31": {
+   "id": 31,
+   "title": "Tactics",
+   "pgn_file": "assets/dbs/db-2.pgn"
+  }
+ },
+ "games": {
+  "50": {
+   "id": 50,
+   "database_id": 30,
+   "event": "?",
+   "date": "????.??.??",
+   "round": "?",
+   "white_first_name": "",
+   "white_last_name": "01 Ideas",
+   "black_first_name": "",
+   "black_last_name": "2...d5"
+  },
+  "51": {
+   "id": 51,
+   "database_id": 30,
+   "event": "Sample Open",
+   "date": "2020.01.02",
+   "round": "4",
+   "white_first_name": "Anna",
+   "white_last_name": "Alpha",
+   "black_first_name": "Ben",
+   "black_last_name": "Beta"
+  }
+ }
+}

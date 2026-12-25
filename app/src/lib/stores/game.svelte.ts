@@ -397,6 +397,24 @@ class GameStore {
     }
   }
 
+  /**
+   * Asks again which open database each tab's game is in, after opening one.
+   * Only that is taken: the user may have played on before the answer.
+   */
+  async refreshSources() {
+    for (const t of this.tabs) {
+      if (!t.view.source) continue;
+      try {
+        const { source } = await api.gameView(t.session);
+        const old = t.view.source;
+        if (source?.db !== old?.db || source?.game !== old?.game) t.view = { ...t.view, source };
+      } catch (e) {
+        // A tab closed meanwhile has nothing to update.
+        if (this.tabs.some((o) => o.session === t.session)) notices.error(e);
+      }
+    }
+  }
+
   /** Cycles through the tabs (Ctrl+Tab / Ctrl+Shift+Tab). */
   cycleTab(step: number) {
     const i = this.tabs.findIndex((t) => t.session === this.activeSession);
@@ -599,13 +617,14 @@ class GameStore {
   choosingSave = $state(false);
 
   /**
-   * Saves over the game it came from, or as a new game into the open
+   * Saves over the game it came from, in its own database even if another
+   * one is open by now, or a game that has none as a new one into the open
    * database; with no database open, asks where to save it.
    */
   async save() {
     const view = this.view;
     if (!view) return;
-    if (view.source && [db.info?.handle, db.reference?.info?.handle].includes(view.source.db)) {
+    if (view.source) {
       await this.#saveAs("replace", view.source.db);
     } else if (db.info) {
       await this.#saveAs("new", db.info.handle);
@@ -631,11 +650,8 @@ class GameStore {
     try {
       let handle = [db.info, db.reference?.info].find((i) => i && i.path === path)?.handle;
       if (handle === undefined) {
-        if (create) await db.create(path);
-        else await db.open(path);
-        handle = db.info?.handle;
+        handle = await (create ? db.create(path) : db.open(path));
       }
-      if (handle === undefined) return;
       if (headers) await this.setHeaders(headers);
       await this.#saveAs("new", handle);
       // The reference database's tree and index have a game more.
@@ -660,7 +676,10 @@ class GameStore {
     try {
       this.#apply(await api.saveGame(session, mode, handle));
       await db.refresh();
-      notices.show(mode === "replace" ? "Saved changes" : "Saved as a new game");
+      const here = [db.info?.handle, db.reference?.info?.handle].includes(handle);
+      notices.show(
+        mode === "new" ? "Saved as a new game" : here ? "Saved changes" : "Saved changes in the game's own database",
+      );
     } catch (e) {
       notices.error(e);
     }

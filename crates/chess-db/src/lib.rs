@@ -10,6 +10,7 @@ pub mod bytes;
 pub mod cb;
 mod check;
 mod copy;
+pub mod course;
 pub mod cross;
 pub mod crosstable;
 mod database;

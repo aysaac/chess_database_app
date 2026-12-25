@@ -12,6 +12,9 @@ chess-jobs.workspace = true
 shakmaty.workspace = true
 thiserror.workspace = true
 log.workspace = true
+# Courses (TRN-07): their JSON index, and the copy kept with a course.
+serde.workspace = true
+serde_json.workspace = true
 # Permanent game ids (NET-13): 16 random bytes each, from the OS.
 getrandom = "0.4"
 # Study links (NET-13): base snapshots deflated (raw deflate, pure Rust; in the

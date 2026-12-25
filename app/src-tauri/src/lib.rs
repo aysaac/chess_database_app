@@ -90,13 +90,17 @@ pub fn run() {
             // a tab, R5-1), and so does any still on its way for it (R6-1).
             // wry sends Started once the new page commits (on Linux,
             // Windows and macOS), so the page before has stopped running.
-            PageLoadEvent::Started => webview.state::<AppState>().drop_window_sessions(webview.label()),
+            PageLoadEvent::Started => {
+                webview.state::<AppState>().drop_window_sessions(webview.label());
+                webview.state::<AppState>().forget_window(webview.label());
+            }
             PageLoadEvent::Finished => run_smoke_script(webview),
         })
         .on_window_event(|window, event| {
             // Its tabs went with it, and any still on its way.
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<AppState>().drop_window_sessions(window.label());
+                window.state::<AppState>().forget_window(window.label());
             }
         })
         .setup(|app| {
@@ -271,6 +275,12 @@ pub fn run() {
             commands::chessbase::chessbase_download,
             commands::chessbase::chessbase_unsent,
             commands::chessbase::chessbase_upload,
+            // Courses (TRN-07): their texts and games.
+            commands::course::add_course,
+            commands::course::list_courses,
+            commands::course::read_course,
+            commands::course::course_game,
+            commands::course::open_course_page,
             commands::sync::db_sync,
             commands::sync::set_db_sync,
             commands::sync::sync_database,
