@@ -81,11 +81,13 @@
   const marksOf = async (handle = db.info.handle) =>
     (await api.listGames(handle, { key: "id", descending: false }, 0, 100)).rows.map((r) => r.marks.join("+"));
   const same = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}, got ${JSON.stringify(a)}`);
+  /** A row not loaded yet has only its place in the list as its number. */
+  const filled = () => until(() => rows().every((r) => r.querySelectorAll(".cell").length > 3), "the rows filled in");
   const settled = async () => {
     // The index job refreshes the list: its rows are blank for a moment.
     await until(() => db.info.index.upToDate && !jobs.running.length, "the position index");
     await wait(500);
-    await until(() => rows().every((r) => r.querySelectorAll(".cell").length > 3), "the rows filled in");
+    await filled();
   };
   const sortByMarks = async () => {
     const was = db.sort.descending;
@@ -93,6 +95,7 @@
     column().querySelector("button").click();
     await until(() => db.sort.key === "marks" && (!again || db.sort.descending !== was), "sorted by marks");
     await wait(400);
+    await filled();
     return rows().map(number);
   };
 
@@ -145,6 +148,9 @@
     await shot("02-sorted");
     // In a filtered list too.
     await db.search({ marks: ["red", "blue"] });
+    await until(() => rows().length === 4, "four games");
+    await wait(400);
+    await filled();
     same(rows().map(number), [1, 5, 2, 4], "the filtered list by marks");
     await openPicker(rows()[2]);
     item("Red").click();
@@ -175,10 +181,23 @@
     button(header(), "Marks").click();
     await until(() => !picker(), "its button closes it");
     expect(!game.view.dirty, "no unsaved change");
-    const h = header().getBoundingClientRect();
-    for (const b of header().querySelectorAll(".buttons button")) {
-      expect(b.getBoundingClientRect().right <= h.right + 1, `the header's ${b.textContent.trim()} button inside it`);
+    // The header's buttons stay inside it, in a narrow window too.
+    const app = document.getElementById("app");
+    for (const width of ["", "760px", "620px"]) {
+      app.style.width = width;
+      window.dispatchEvent(new Event("resize"));
+      await wait(500);
+      const h = header().getBoundingClientRect();
+      for (const b of header().querySelectorAll(".buttons button")) {
+        const r = b.getBoundingClientRect();
+        expect(r.left >= h.left && r.right <= h.right + 1, `${b.textContent.trim()} inside the header at ${width || "full width"}`);
+      }
+      expect(rows()[3].classList.contains("marked"), "the row's colour at " + width);
+      if (width) await shot("03-narrow-" + width);
     }
+    app.style.width = "";
+    window.dispatchEvent(new Event("resize"));
+    await wait(500);
     await openPicker(rows()[1]);
     item("Favourite").click();
     await until(() => header().querySelectorAll(".mark").length === 2, "the header follows the list");

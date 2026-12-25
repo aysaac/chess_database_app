@@ -215,20 +215,24 @@
     border-bottom: 1px solid var(--rule);
   }
 
+  /* In a narrow panel the buttons go under the players, then wrap. */
   .title {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 0 12px;
   }
 
   .buttons {
     display: flex;
-    flex: none;
+    flex-wrap: wrap;
+    margin-left: auto;
     gap: 2px;
   }
 
   h1 {
+    flex: 1 1 180px;
     margin: 0;
     font-family: var(--font-book);
     font-size: 21px;
