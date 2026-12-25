@@ -3,6 +3,8 @@
   import { figurine, formatCount, formatEval, formatNps } from "../format";
   import { analysis } from "../stores/analysis.svelte";
   import { game } from "../stores/game.svelte";
+  import { positionAfter } from "../pvPosition";
+  import PvPreview from "./PvPreview.svelte";
 
   const current = $derived(analysis.current);
   const status = $derived(analysis.status);
@@ -11,6 +13,30 @@
   // Who would pass, and who gets the extra move (ENG-07).
   const mover = $derived(game.view?.turn === "black" ? "Black" : "White");
   const opponent = $derived(mover === "White" ? "Black" : "White");
+
+  // ENG-06: the move of a line the pointer or the keyboard focus is on. The
+  // preview is worked out from the line as it is now, so an engine update
+  // changes (or, when the line got shorter or is gone, removes) it.
+  let hover = $state<{ multipv: number; index: number; el: HTMLElement } | null>(null);
+  const preview = $derived.by(() => {
+    if (!hover || !current) return null;
+    const line = current.lines.find((l) => l.multipv === hover!.multipv);
+    if (!line) return null;
+    const step = positionAfter(
+      current.fen,
+      line.moves.map((m) => m.uci),
+      hover.index,
+    );
+    return step ? { step, el: hover.el, label: line.moves[hover.index].san } : null;
+  });
+
+  function showPreview(e: Event, multipv: number, index: number) {
+    hover = { multipv, index, el: e.currentTarget as HTMLElement };
+  }
+
+  function hidePreview() {
+    hover = null;
+  }
 
   function boundMark(line: PvLineDto): string {
     return line.bound === "lower" ? "≥" : line.bound === "upper" ? "≤" : "";
@@ -21,7 +47,7 @@
     line.eval.mate !== null ? line.eval.mate < 0 : (line.eval.cp ?? 0) < 0;
 </script>
 
-<section class="analysis" aria-label="Engine analysis">
+<section class="analysis" aria-label="Engine analysis" onscrollcapture={hidePreview}>
   <header>
     <strong>{status.engineName ?? "Engine"}</strong>
     <span class="stats">
@@ -66,6 +92,11 @@
               class="pvmove"
               title="Play up to this move"
               onclick={() => analysis.playLine(line, i)}
+              onpointerenter={(e) => showPreview(e, line.multipv, i)}
+              onpointerleave={hidePreview}
+              onfocus={(e) => showPreview(e, line.multipv, i)}
+              onblur={hidePreview}
+              onkeydown={(e) => e.key === "Escape" && hover && (hidePreview(), e.stopPropagation())}
               >{#if m.white || i === 0}<span class="num">{m.moveNumber}{m.white ? "." : "…"}</span>{/if}{figurine(
                 m.san,
               )}</button
@@ -114,6 +145,12 @@
     </p>
   {/if}
 </section>
+
+<!-- A scroll or a resize moves the move from under the preview. -->
+<svelte:window onresize={hidePreview} />
+{#if preview}
+  <PvPreview step={preview.step} anchor={preview.el} orientation={game.orientation} label={preview.label} />
+{/if}
 
 <style>
   /* Under its own tab (UI-04), filling its group. */
