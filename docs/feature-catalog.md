@@ -300,8 +300,9 @@ the main board, for White, Black or both. The rules are in
   opening.
 - **Analyse** tries moves on the board; **Calculate** does with the pieces
   standing still (part of TRN-08). **Read** steps through the comments.
-- **Repertoire** counts the game's variations as right too and goes through
-  every line (a start on OPEN-08; nothing is remembered between sessions).
+- **Repertoire** counts the game's variations as right too. Any other move
+  is taken back for another try, without the answer. It goes through every
+  line (a start on OPEN-08; nothing is remembered between sessions).
 - **Saving** adds other guesses and lines as variations. Unlike ChessBase
   it keeps the game's own comments, and Undo takes it out.
 - **Not built:** Talk (spoken comments; the user doesn't want it) and

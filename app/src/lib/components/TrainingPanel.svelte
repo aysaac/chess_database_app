@@ -181,7 +181,7 @@
             {:else if s.yourTurn}
               <div class="actions">
                 <button
-                  title={s.retry ? "Go on with the game's move" : "Go on without guessing: no points for this move"}
+                  title={s.retry ? "Go on with the right move" : "Go on without guessing: no points for this move"}
                   disabled={training.busy}
                   onclick={() => training.showMove()}>Show the move</button
                 >

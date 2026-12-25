@@ -52,7 +52,7 @@ export function guessText(g: GuessDto, repertoire = false): string {
     case "inaccurate":
       return `${yours} is playable, but not best. ${played} ${say(g.game)}.`;
     case "offRepertoire":
-      return `${yours} isn't in your repertoire, which has ${say(g.game)}.`;
+      return `${yours} isn't in your repertoire.`;
     case "unjudged":
       return `${played} ${say(g.game)}. There's no engine to judge ${yours}.`;
     case "mistake":

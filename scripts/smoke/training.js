@@ -227,6 +227,13 @@
     expect(game.orientation === "black" &&  s().progress.total === 14, "from Black's side, 14 moves: " + JSON.stringify(s().progress));
     const replies = { "Nc3": ["b8c6", "g7g6", "f8g7"], "c3": ["g8f6", "f6d5"], "Nf3": ["d7d6"] };
     const lines = [];
+    // A move outside it goes back for another try, without the right one.
+    const start = game.view.cursor;
+    f = await play("e7e5");
+    expect(f.verdict === "offRepertoire" && s().retry && game.view.cursor === start && !f.game && !f.best,
+      "e5 isn't in it: " + JSON.stringify(f));
+    await until(() => text().includes("isn't in your repertoire. Try again.") && !text().includes("c5"), "another try: " + text());
+    await shot("t10-off-repertoire");
     for (let i = 0; i < 3; i++) {
       await play("c7c5");
       await myTurn();
@@ -238,7 +245,7 @@
     }
     expect(new Set(lines).size === 3 && lines[0] === "Nc3", "every line, the longest first: " + lines);
     expect(s().progress.seen === 14, "all trained: " + JSON.stringify(s().progress));
-    await shot("t10-repertoire");
+    await shot("t11-repertoire");
 
     // ---- A game standing at its end is guessed from the start.
     panels.show("notation");

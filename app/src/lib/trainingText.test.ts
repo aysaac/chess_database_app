@@ -21,8 +21,8 @@ test("a guess that isn't the game's names both moves", () => {
   assert.equal(guessText(guess({})), "13.b4 is a good move. The game went 13.♘bd2.");
   assert.equal(guessText(guess({ white: false, verdict: "inaccurate" })).startsWith("13…b4 is playable"), true);
   assert.equal(
-    guessText(guess({ verdict: "offRepertoire" }), true),
-    "13.b4 isn't in your repertoire, which has 13.♘bd2.",
+    guessText(guess({ verdict: "offRepertoire", game: null, best: null }), true),
+    "13.b4 isn't in your repertoire.",
   );
 });
 

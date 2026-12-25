@@ -448,8 +448,14 @@ mod tests {
         play(&state, id, "e2e4");
         let t = reply(&state, id);
         assert!(t.fen.starts_with("rnbqkbnr/pp1ppppp/8/2p5"), "the longer line first: {}", t.fen);
+        // A move outside it is tried again, without saying what's in it.
+        let at = t.cursor;
         let t = play(&state, id, "b1c3");
-        assert_eq!(t.feedback.unwrap().verdict, VerdictDto::OffRepertoire);
+        let f = t.feedback.unwrap();
+        assert_eq!(f.verdict, VerdictDto::OffRepertoire);
+        assert!(t.retry && t.your_turn && t.cursor == at && f.game.is_none() && f.best.is_none());
+        let t = play(&state, id, "g1f3");
+        assert!(!t.retry && t.score.points == 10 && t.score.max == 20);
         reply(&state, id);
         let t = play(&state, id, "d2d4");
         assert!(t.finished);

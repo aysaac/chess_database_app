@@ -51,9 +51,15 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    /// Whether training stays at the position for another try.
-    pub fn stops(self) -> bool {
+    /// Whether the move is bad, not just another one.
+    pub fn is_mistake(self) -> bool {
         matches!(self, Verdict::Mistake | Verdict::Blunder)
+    }
+
+    /// Whether the board goes back for another try: after a mistake, and in
+    /// a repertoire after any move that isn't in it.
+    pub fn stops(self) -> bool {
+        self.is_mistake() || self == Verdict::OffRepertoire
     }
 
     /// The move symbol for the guess in the notation.

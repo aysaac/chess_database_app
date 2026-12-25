@@ -400,7 +400,7 @@ impl Training {
         Played::Guess(Box::new(Attempt { spot: Spot::new(game, at), mv, game_move, matches }))
     }
 
-    /// Records a guess and, unless it was a mistake, plays the game's move.
+    /// Records a guess and plays the game's move, unless it's to be tried again.
     /// Nothing happens if the game moved on while it was compared.
     pub fn record(&mut self, editor: &mut GameEditor, attempt: &Attempt, compared: Option<Comparison>) {
         let at = attempt.spot.node;
@@ -412,7 +412,7 @@ impl Training {
             (Verdict::Game, FULL_POINTS)
         } else {
             match compared.as_ref().map(|c| rules::judge(&c.evals)) {
-                Some((v, _)) if self.options.repertoire && !v.stops() => (Verdict::OffRepertoire, 0),
+                Some((v, _)) if self.options.repertoire && !v.is_mistake() => (Verdict::OffRepertoire, 0),
                 Some(judged) => judged,
                 None if self.options.repertoire => (Verdict::OffRepertoire, 0),
                 None => (Verdict::Unjudged, 0),
@@ -598,7 +598,7 @@ impl Training {
                 let evals = t.compared.as_ref().map(|c| &c.evals);
                 let best = t.compared.as_ref().map(|c| c.best).filter(|&b| b != t.mv);
                 let refutation = match &t.compared {
-                    Some(c) if t.verdict.stops() => c.refutation.clone(),
+                    Some(c) if t.verdict.is_mistake() => c.refutation.clone(),
                     _ => Vec::new(),
                 };
                 let comment = rules::saved_comment(&pos, evals, best);
@@ -662,7 +662,7 @@ impl Training {
         };
         let compared = which.and_then(|t| t.compared.as_ref());
         let refutation = match (which, compared) {
-            (Some(t), Some(c)) if t.verdict.stops() => {
+            (Some(t), Some(c)) if t.verdict.is_mistake() => {
                 let mut after = pos.clone();
                 after.play_unchecked(t.mv);
                 pv_dto(after, &c.refutation)

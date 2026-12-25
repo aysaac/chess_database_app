@@ -140,7 +140,9 @@
       // a calculated move; no threats, which help too much.
       const s = training.state;
       const marks: DrawShape[] = (s?.hintSquares ?? []).map((k) => ({ orig: k as Key, brush: "green" }));
-      if (s?.retry && s.feedback?.yours && !training.busy) marks.push(arrow(s.feedback.yours, "red"));
+      if (s?.retry && s.feedback?.yours && !training.busy) {
+        marks.push(arrow(s.feedback.yours, s.feedback.verdict === "offRepertoire" ? "yellow" : "red"));
+      }
       if (training.board) marks.length = 0;
       if (training.selected) marks.push({ orig: training.selected as Key, brush: "blue" });
       cg.setAutoShapes(marks);
