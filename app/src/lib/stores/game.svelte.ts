@@ -397,6 +397,24 @@ class GameStore {
     }
   }
 
+  /**
+   * Asks again which open database each tab's game is in, after opening one.
+   * Only that is taken: the user may have played on before the answer.
+   */
+  async refreshSources() {
+    for (const t of this.tabs) {
+      if (!t.view.source) continue;
+      try {
+        const { source } = await api.gameView(t.session);
+        const old = t.view.source;
+        if (source?.db !== old?.db || source?.game !== old?.game) t.view = { ...t.view, source };
+      } catch (e) {
+        // A tab closed meanwhile has nothing to update.
+        if (this.tabs.some((o) => o.session === t.session)) notices.error(e);
+      }
+    }
+  }
+
   /** Cycles through the tabs (Ctrl+Tab / Ctrl+Shift+Tab). */
   cycleTab(step: number) {
     const i = this.tabs.findIndex((t) => t.session === this.activeSession);

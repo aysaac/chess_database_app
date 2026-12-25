@@ -450,8 +450,8 @@ class DbStore {
    */
   async #switch(get: () => Promise<DbInfoDto>): Promise<number> {
     const { handle, restored } = await this.#inTurn(async () => {
-      await this.#saving;
       const info = await get();
+      await this.#saving;
       const old = this.info;
       this.#show(info);
       // Not waited for here: closing the other one can take a while.
@@ -459,7 +459,7 @@ class DbStore {
       // Closed only once nothing shows it, or the list would still ask for its games.
       if (old && old.handle !== info.handle) await api.closeDb(old.handle).catch(() => {});
       // Games opened from it before are its games again.
-      if (game.tabs.some((t) => t.view.source)) await game.refreshAll();
+      if (game.tabs.some((t) => t.view.source)) await game.refreshSources();
       return { handle: info.handle, restored };
     });
     void this.loadRecent();

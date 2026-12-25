@@ -162,8 +162,6 @@ impl ActiveFilter {
     }
 }
 
-/// An editing session for one game shown in the UI: a tab of an editor
-/// window (UI-05, DB-07).
 /// A game's database and its permanent id there: unlike a handle and a game
 /// id, they still find it after the database was closed or compacted.
 #[derive(Debug, Clone)]
@@ -172,6 +170,8 @@ pub struct GameHome {
     pub uid: GameUid,
 }
 
+/// An editing session for one game shown in the UI: a tab of an editor
+/// window (UI-05, DB-07).
 pub struct Session {
     pub editor: GameEditor,
     /// Database handle and game id the game was loaded from / saved to.
@@ -417,22 +417,34 @@ impl AppState {
     /// Leaving the list drops its filter, import report and searches for
     /// duplicates either way. False if `handle` isn't open.
     pub fn release_db(&self, handle: u32, usage: DbUse) -> bool {
+        self.release_if(handle, usage, |_| true)
+    }
+
+    /// [`release_db`](Self::release_db) if `free` says so, asked under the
+    /// lock: nothing can start using the database in between. False only if
+    /// `handle` isn't open.
+    fn release_if(&self, handle: u32, usage: DbUse, free: impl FnOnce(&mut OpenDb) -> bool) -> bool {
+        {
+            let mut dbs = self.dbs.lock().expect("dbs lock");
+            let Some(open) = dbs.get_mut(&handle) else { return false };
+            if !free(open) {
+                return true;
+            }
+            *open.flag(usage) = false;
+            if !open.listed
+                && !open.reference
+                && let Some(open) = dbs.remove(&handle)
+                && Arc::strong_count(&open.db) > 1
+            {
+                let mut released = self.released.lock().expect("released lock");
+                released.retain(|(_, weak)| weak.strong_count() > 0);
+                released.push((open.path, Arc::downgrade(&open.db)));
+            }
+        }
         if usage == DbUse::List {
             self.filters.lock().expect("filters lock").remove(&handle);
             self.import_reports.lock().expect("import reports lock").remove(&handle);
             self.duplicates.lock().expect("duplicates lock").remove(&handle);
-        }
-        let mut dbs = self.dbs.lock().expect("dbs lock");
-        let Some(open) = dbs.get_mut(&handle) else { return false };
-        *open.flag(usage) = false;
-        if !open.listed
-            && !open.reference
-            && let Some(open) = dbs.remove(&handle)
-            && Arc::strong_count(&open.db) > 1
-        {
-            let mut released = self.released.lock().expect("released lock");
-            released.retain(|(_, weak)| weak.strong_count() > 0);
-            released.push((open.path, Arc::downgrade(&open.db)));
         }
         true
     }
@@ -450,15 +462,10 @@ impl AppState {
     /// The window `label` stops showing a database; it leaves the list
     /// unless another window shows it. False if `handle` isn't open.
     pub fn close_in_window(&self, handle: u32, label: &str) -> bool {
-        {
-            let mut dbs = self.dbs.lock().expect("dbs lock");
-            let Some(open) = dbs.get_mut(&handle) else { return false };
+        self.release_if(handle, DbUse::List, |open| {
             open.windows.remove(label);
-            if !open.windows.is_empty() {
-                return true;
-            }
-        }
-        self.release_db(handle, DbUse::List)
+            open.windows.is_empty()
+        })
     }
 
     /// Forgets a window that closed. What only it showed stays open for its

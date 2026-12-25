@@ -168,6 +168,23 @@
     await api.dbInfo(db.info.handle);
     Object.assign(api, { closeDb, openDb });
 
+    // A move made while the tabs' databases are looked up isn't taken back.
+    const { gameView } = api;
+    let asked = false;
+    api.gameView = async (s) => {
+      const view = await gameView(s);
+      asked = true;
+      await wait(400);
+      return view;
+    };
+    const first = game.notation.moves[0].id;
+    const switched = db.open(t);
+    await until(() => asked, "the tab looked up");
+    await game.goto(first);
+    await switched;
+    expect(game.view.cursor === first, "still at the move gone to, got " + game.view.cursor);
+    api.gameView = gameView;
+
     await section("Practice");
     link("Tactics").click();
     await until(() => db.info?.name === "Tactics" && !course.busy, "Tactics in the list");
