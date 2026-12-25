@@ -341,15 +341,7 @@
   </div>
   <!-- NET-16: the same three for every place a database is connected to.
        Pull and Push keep their labels in the compact form: Push has the count. -->
-  <RibbonButton
-    size="large"
-    icon="refresh-cw"
-    label="Update"
-    title={syncBtn.title}
-    disabled={!db.info || db.syncing}
-    onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
-  />
-  <div class="col">
+  <div class="sync">
     <RibbonButton
       icon="arrow-down-left"
       label="Pull"
@@ -364,6 +356,14 @@
       primary={syncBtn.waiting > 0}
       disabled={!db.info || !syncBtn.canPush || db.syncing}
       onclick={() => db.sync("push")}
+    />
+    <RibbonButton
+      size="large"
+      icon="refresh-cw"
+      label="Update"
+      title={syncBtn.title}
+      disabled={!db.info || db.syncing}
+      onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
     />
   </div>
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
@@ -596,5 +596,30 @@
 
   .measure .groups {
     width: max-content;
+  }
+
+  /* Pull over Push over Update, in the height of three small buttons (76px):
+     the two a little lower than elsewhere, Update's icon a little smaller. */
+  .sync {
+    display: flex;
+    flex-direction: column;
+    height: 76px;
+  }
+
+  .sync > :global(.rb.small) {
+    height: 19px;
+  }
+
+  .sync > :global(.rb.large) {
+    height: 38px;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 0 5px;
+  }
+
+  .sync > :global(.rb.large svg) {
+    width: 20px;
+    height: 20px;
   }
 </style>
