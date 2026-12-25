@@ -89,6 +89,9 @@ async function exposeStores() {
   // The opening book (IO-06).
   const { book } = await import("./lib/stores/book.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { book });
+  // The online tablebase (NET-07).
+  const { tablebase } = await import("./lib/stores/tablebase.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { tablebase });
   // Files dropped on the window (IO-09).
   const { fileDrop } = await import("./lib/stores/fileDrop.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { fileDrop });

@@ -27,6 +27,7 @@ mod lichess;
 pub mod oauth;
 pub mod server;
 pub mod study;
+pub mod tablebase;
 pub mod time;
 pub mod twic;
 
