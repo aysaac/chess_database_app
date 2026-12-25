@@ -90,7 +90,10 @@ pub fn run() {
             // a tab, R5-1), and so does any still on its way for it (R6-1).
             // wry sends Started once the new page commits (on Linux,
             // Windows and macOS), so the page before has stopped running.
-            PageLoadEvent::Started => webview.state::<AppState>().drop_window_sessions(webview.label()),
+            PageLoadEvent::Started => {
+                webview.state::<AppState>().drop_window_sessions(webview.label());
+                webview.state::<AppState>().forget_window(webview.label());
+            }
             PageLoadEvent::Finished => run_smoke_script(webview),
         })
         .on_window_event(|window, event| {

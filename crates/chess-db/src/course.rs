@@ -213,7 +213,8 @@ pub fn locate(source: &Path, courses: &Path) -> Result<(String, PathBuf, bool), 
         // Another course with the same title keeps its own folder. One that
         // can't be read is an error: a second copy would hide the user's own.
         if path.join(COURSE_FILE).exists() {
-            let course = read(&path)?;
+            let course = read(&path)
+                .map_err(|e| invalid(format!("“{title}” was added before, but can't be read ({e})")))?;
             if course.source_id == id && course.title == title {
                 return Ok((title, path, true));
             }
@@ -825,7 +826,8 @@ mod tests {
     fn names_are_file_names_everywhere() {
         let long = file_name(&"Ж".repeat(125));
         assert!(long.len() <= 120 && long.starts_with('Ж'), "{long}");
-        for (title, name) in [("aux", "_aux"), ("Con.x", "_Con.x"), ("COM1", "_COM1"), ("Comb", "Comb"), (" . ", "Course")]
+        for (title, name) in
+            [("aux", "_aux"), ("Con.x", "_Con.x"), ("COM1", "_COM1"), ("Comb", "Comb"), (" . ", "Course")]
         {
             assert_eq!(file_name(title), name);
         }
@@ -841,7 +843,8 @@ mod tests {
         let file = dest.join(COURSE_FILE);
         let json = fs::read_to_string(&file).unwrap();
         fs::write(&file, json.replacen("\"version\": 1", "\"version\": 99", 1)).unwrap();
-        assert!(matches!(locate(&sample(), dir.path()), Err(DbError::UnsupportedVersion(99))));
+        let err = locate(&sample(), dir.path()).unwrap_err().to_string();
+        assert!(err.contains("Sample course: the Alapin") && err.contains("99"), "{err}");
     }
 
     #[test]
