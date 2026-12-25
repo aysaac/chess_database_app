@@ -281,6 +281,11 @@ The Replay training tab, after ChessBase's: guess the moves of the game on
 the main board, for White, Black or both. The rules are in
 `crates/chess-engine/src/training.rs`.
 
+- **It starts by itself:** showing the tab with a game on the board is
+  training; there's no button. A game whose moves are being entered with
+  the tab showing is left alone.
+- **No evaluation bar** while the tab shows. A guess's evaluations are
+  shown once it's made.
 - **Points:** 10 a move. ChessBase doesn't publish its formula, so this one
   is ours, on winning chances (the scale of the blunder check): the game's
   move, or one that loses hardly more than it, gets 10; a worse one 1–9; a

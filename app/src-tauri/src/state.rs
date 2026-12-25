@@ -11,8 +11,8 @@ use crate::commands::duplicates::DbDuplicates;
 use crate::dto::{ImportReportDto, LinesDto};
 use crate::engines::Analysis;
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::settings::{DbView, FilterStep, SavedFilter, Settings};
-use crate::training::Training;
+use crate::settings::{DbView, EngineConfig, FilterStep, SavedFilter, Settings};
+use crate::training::{Trainer, Training};
 
 pub type SharedDb = Arc<Mutex<Database>>;
 
@@ -706,6 +706,13 @@ impl AppState {
                 session.source = mapping.get(id as usize).copied().flatten().map(|new| (h, new));
             }
         }
+    }
+
+    /// The engine of a training under way (TRN-03), for another to share.
+    pub fn trainer(&self, config: &EngineConfig) -> Option<Arc<Trainer>> {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let mut trainers = sessions.by_id.values().filter_map(|s| s.training.as_ref()?.trainer());
+        trainers.find(|t| t.config == *config && t.failure().is_none())
     }
 
     /// Runs `f` on a session while holding the sessions lock. Afterwards a

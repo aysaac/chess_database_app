@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { api } from "../api";
 import type { StepDto } from "../bindings/StepDto";
 import type { TrainingBoardDto } from "../bindings/TrainingBoardDto";
@@ -25,7 +26,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Replay training (TRN-03): guessing the moves of the game on the board.
  * Rust keeps each game's training; this has the last state of each and
  * takes the board's moves and the arrow keys while the tab shows
- * (`game.trainer`). With another tab in its place the training waits, and
+ * (`game.trainer`). It starts by itself with a game that has moves. With
+ * another tab in its place the training waits, and
  * the board and the notation work as always.
  */
 class TrainingStore {
@@ -34,8 +36,11 @@ class TrainingStore {
   starting = $state(false);
   /** A guess is being compared: the board keeps the piece where it was put. */
   busy = $state(false);
-  /** The user looked behind a cover: training waits until they go on. */
-  paused = $state(false);
+  /** The game whose moves the user is entering, with the tab showing: not one to guess. */
+  entering = $state<number | null>(null);
+  /** Games seen without moves, or that couldn't start, while the tab showed. */
+  #empty: number | null = null;
+  #failed: number | null = null;
   /** While calculating: the position the moves lead to shows on the board. */
   peek = $state(false);
   /** While calculating: the first of a move's two squares. */
@@ -51,9 +56,9 @@ class TrainingStore {
     return session === null ? null : (this.#states[session] ?? null);
   }
 
-  /** Whether the board and the keys work for the training. */
+  /** Whether the board and the keys work for the training, or will once it has started. */
   get active(): boolean {
-    return this.state !== null && !this.paused && panels.isShowing("training");
+    return (this.state !== null || this.starting) && panels.isShowing("training");
   }
 
   /** The analysis's board, which replaces the game's position. */
@@ -96,6 +101,12 @@ class TrainingStore {
     if (change.hints !== undefined) prefs.set("trainingHints", change.hints);
     if (!this.state) this.#draft = { session, options };
     else await this.#run((s) => api.trainingOptions(s, options));
+    if (change.white !== undefined || change.black !== undefined) this.#turnBoard(options);
+  }
+
+  /** Seen from the guessed side; the saved orientation stays. */
+  #turnBoard({ white, black }: TrainingOptionsDto) {
+    if (white !== black) game.orientation = white ? "white" : "black";
   }
 
   get radarOn(): boolean {
@@ -133,30 +144,25 @@ class TrainingStore {
     }
   }
 
-  async start() {
-    const session = game.session;
-    if (session === null || this.starting) return;
+  /** Starts training the game on the board, where it stands; from the start if that's its end. */
+  async #start(session: number) {
     this.starting = true;
     const options = this.options;
     try {
-      const step = await api.trainingStart(session, options);
+      let step = await api.trainingStart(session, options);
+      if (step.training?.finished) step = await api.trainingRestart(session);
       // A new training counts from the start again.
       const { [session]: _, ...others } = this.#states;
       this.#states = others;
       this.#take(session, step);
-      this.paused = false;
       this.#radar = null;
-      // Seen from the guessed side; the saved orientation stays.
-      if (options.white !== options.black) game.orientation = options.white ? "white" : "black";
+      if (session === game.session) this.#turnBoard(options);
     } catch (e) {
+      this.#failed = session;
       notices.error(e);
     } finally {
       this.starting = false;
     }
-  }
-
-  stop() {
-    return this.#run((s) => api.trainingStop(s));
   }
 
   restart() {
@@ -277,6 +283,25 @@ class TrainingStore {
    * are played. The panel calls it as it's set up.
    */
   run() {
+    // Being on the tab is training: there's no button to start it.
+    $effect(() => {
+      const session = game.session;
+      const showing = panels.isShowing("training");
+      const hasMoves = !!game.notation?.moves.length;
+      const canUndo = !!game.view?.canUndo;
+      if (this.state || this.starting) return;
+      untrack(() => {
+        if (!showing || session === null) {
+          this.entering = this.#empty = this.#failed = null;
+          return;
+        }
+        // A bare board that got its moves one by one is a game being
+        // entered. A pasted or opened one has nothing to undo.
+        if (!hasMoves) this.#empty = session;
+        this.entering = hasMoves && canUndo && this.#empty === session ? session : null;
+        if (hasMoves && this.entering === null && this.#failed !== session) void this.#start(session);
+      });
+    });
     $effect(() => {
       if (!this.#situation) return;
       const session = game.session!;

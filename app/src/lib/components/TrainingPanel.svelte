@@ -4,7 +4,6 @@
   import type { TrainingModeDto } from "../bindings/TrainingModeDto";
   import { figurine, formatEval, isMoveNag, nagSymbol, playerLabel, resultLabel } from "../format";
   import type { IconName } from "../icons/lucide";
-  import { whiteChance } from "../stores/analysis.svelte";
   import { game } from "../stores/game.svelte";
   import { training } from "../stores/training.svelte";
   import { guessText, numbered, percent, tone } from "../trainingText";
@@ -21,7 +20,6 @@
   const h = $derived(view?.headers);
   const s = $derived(training.state);
   const options = $derived(training.options);
-  const hasMoves = $derived(!!game.notation?.moves.length);
   const f = $derived(s?.feedback ?? null);
   const score = $derived(s ? percent(s.score) : null);
   const missed = $derived(s?.guesses.filter((g) => tone(g) !== "good" && g.verdict !== "unjudged") ?? []);
@@ -109,21 +107,15 @@
   </div>
 
   {#if !s}
-    <div class="start">
-      {#if hasMoves}
-        <p>Find the moves of this game yourself. Each guess is compared with the game's move and the engine's.</p>
-        <button class="primary" disabled={training.starting} onclick={() => training.start()}>
-          {training.starting ? "Starting…" : "Start training"}
-        </button>
+    <p class="note">
+      {#if training.starting}
+        Starting the engine…
+      {:else if training.entering !== null}
+        You're entering this game's moves. To guess them, open another tab and come back.
       {:else}
-        <p>Open a game to guess its moves.</p>
+        Open a game to guess its moves.
       {/if}
-    </div>
-  {:else if training.paused}
-    <div class="start">
-      <p>Training is paused while you look at the moves.</p>
-      <button class="primary" onclick={() => (training.paused = false)}>Resume training</button>
-    </div>
+    </p>
   {:else}
     <div class="body">
       <div class="main">
@@ -196,19 +188,6 @@
               </div>
             {/if}
           {/if}
-        </div>
-
-        <div
-          class="eval"
-          role="meter"
-          aria-label="Evaluation"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round((s.eval ? whiteChance(s.eval) : 0.5) * 100)}
-          aria-valuetext={s.eval ? formatEval(s.eval) : "No evaluation"}
-        >
-          {#if s.eval}<div class="white" style:width="{whiteChance(s.eval) * 100}%"></div>{/if}
-          <span>{s.eval ? `${formatEval(s.eval)} · depth ${s.depth}` : "–"}</span>
         </div>
 
         {#if training.radarOn && s.radar && s.mode === "guess"}<RadarBoard fen={s.radar} />{/if}
@@ -302,8 +281,11 @@
           disabled={!s.canSave || training.busy}
           onclick={() => training.save()}><Icon name="save" size={20} /></button
         >
-        <button aria-label="Stop training" title="Stop training" onclick={() => training.stop()}
-          ><Icon name="x" size={20} /></button
+        <button
+          aria-label="Start again"
+          title="Start again from the first move, with a new score"
+          disabled={training.busy}
+          onclick={() => training.restart()}><Icon name="rotate-ccw" size={20} /></button
         >
       </div>
     </div>
@@ -363,13 +345,6 @@
     align-items: center;
     gap: 5px;
     white-space: nowrap;
-  }
-
-  .start {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
   }
 
   .body {
@@ -450,35 +425,6 @@
   .actions button {
     padding-block: 2px;
     border-color: var(--rule);
-  }
-
-  .eval {
-    position: relative;
-    height: 22px;
-    overflow: hidden;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius);
-    background: var(--eval-black);
-  }
-
-  .eval .white {
-    height: 100%;
-    background: var(--eval-white);
-    transition: width 0.25s ease-out;
-  }
-
-  /* Readable over either side's part. */
-  .eval span {
-    position: absolute;
-    inset: 2px auto auto 50%;
-    padding: 0 8px;
-    transform: translateX(-50%);
-    border-radius: 8px;
-    background: var(--panel);
-    font-size: 12px;
-    line-height: 16px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
 
   .compare {

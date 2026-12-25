@@ -256,7 +256,6 @@ export const api = {
   // Replay training (TRN-03).
   trainingStart: (session: number, options: TrainingOptionsDto | null) =>
     invoke<TrainingStepDto>("training_start", { session, options }),
-  trainingStop: (session: number) => invoke<TrainingStepDto>("training_stop", { session }),
   trainingState: (session: number) => invoke<TrainingDto | null>("training_state", { session }),
   trainingOptions: (session: number, options: TrainingOptionsDto) =>
     invoke<TrainingStepDto>("training_options", { session, options }),

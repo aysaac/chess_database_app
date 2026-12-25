@@ -12,7 +12,7 @@
 //! [`THINK_AT_LEAST`]. Searches run outside the sessions lock.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,13 +46,14 @@ const THOUGHTS_KEPT: usize = 64;
 
 // ---- the engine --------------------------------------------------------------
 
-/// The engine that judges guesses, shared by the commands of one training.
+/// The engine that judges guesses. The trainings of all games share one
+/// (`AppState::trainer`), as a training starts by itself with every game
+/// opened beside the tab. It quits with the last of them.
 pub struct Trainer {
-    pub name: String,
+    pub config: EngineConfig,
     engine: Mutex<Option<Engine>>,
     /// Commands waiting for the engine: a search that can give way does.
     waiting: AtomicU32,
-    closed: AtomicBool,
     failure: Mutex<Option<String>>,
 }
 
@@ -65,33 +66,26 @@ impl Trainer {
         }
         engine.new_game()?;
         Ok(Trainer {
-            name: config.name.clone(),
+            config: config.clone(),
             engine: Mutex::new(Some(engine)),
             waiting: AtomicU32::new(0),
-            closed: AtomicBool::new(false),
             failure: Mutex::new(None),
         })
     }
 
-    fn failure(&self) -> Option<String> {
+    pub fn failure(&self) -> Option<String> {
         self.failure.lock().expect("trainer failure lock").clone()
     }
 
-    /// Searches a position; None if the engine failed (now or before) or
-    /// the training is over. With `yields` it stops early for another search.
+    /// Searches a position; None if the engine failed (now or before). With `yields` it stops early for another search.
     fn search(&self, at: &SearchPosition, lines: u32, ms: u64, yields: bool) -> Option<SearchResult> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let mut slot = self.engine.lock().expect("trainer engine lock");
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         let engine = slot.as_mut()?;
         let started = Instant::now();
-        let stop = || {
-            self.closed.load(Ordering::SeqCst)
-                || (yields && self.waiting.load(Ordering::SeqCst) > 0 && started.elapsed() >= THINK_AT_LEAST)
-        };
-        if self.closed.load(Ordering::SeqCst) {
-            return None;
-        }
+        let stop =
+            || yields && self.waiting.load(Ordering::SeqCst) > 0 && started.elapsed() >= THINK_AT_LEAST;
         let run = |engine: &mut Engine| {
             if engine.has_option("MultiPV") {
                 engine.set_option("MultiPV", &lines.to_string())?;
@@ -265,7 +259,6 @@ impl Drop for Training {
     /// The engine takes a moment to quit; whoever drops this may hold locks.
     fn drop(&mut self) {
         if let Some(trainer) = self.trainer.take() {
-            trainer.closed.store(true, Ordering::SeqCst);
             std::thread::spawn(move || drop(trainer));
         }
     }
@@ -757,7 +750,7 @@ impl Training {
             finished: self.mode == Mode::Guess && next.is_none(),
             retry,
             in_theory: self.theory(editor),
-            engine: self.trainer.as_ref().filter(|t| t.failure().is_none()).map(|t| t.name.clone()),
+            engine: self.trainer.as_ref().filter(|t| t.failure().is_none()).map(|t| t.config.name.clone()),
             engine_error: self.engine_error(),
             eval: thought.as_ref().map(|t| eval_dto(t.lines[0].1.for_white(pos.turn() == Color::White))),
             depth: thought.as_ref().map(|t| t.depth),

@@ -3,7 +3,7 @@
 // opera game and a small repertoire. In an editor window (DB-07): the main
 // window only opens it.
 //
-// The tab before and after Start, the radar board in the opening, the game's
+// Starting by itself, a game being entered, the radar board in the opening, the game's
 // move, another good move, a blunder with its refutation, trying again,
 // hints up to the marked squares, the covers over panels that would give
 // moves away, the arrow keys, analysis on the board and in the head, saving
@@ -71,18 +71,20 @@
     await analysis.loadEngines();
     expect(analysis.engines.some((e) => e.name.startsWith("Stockfish")), "Stockfish detected");
 
-    // ---- Before a game, and before Start.
+    // ---- Before a game; one being entered isn't guessed.
     panels.show("training");
     await until(() => text().includes("Open a game to guess its moves"), "nothing to train without a game");
+    await game.playUci("e2e4");
+    await until(() => text().includes("You're entering this game's moves"), "a game being entered");
+    await game.playUci("e7e5");
+    expect(!training.active && game.view.cursorPath.length === 2, "the board enters moves as always");
     await game.open(db.info.handle, 0, 0);
-    await until(() => button("Start training"), "Start training");
-    expect(text().includes("Morphy, Paul") && !text().includes("1–0"), "the players, without the result");
-    expect(!training.active, "the board works as always before Start");
-    await shot("t01-start");
 
     // ---- The opening: the radar board, the game's move, the reply.
-    await click("Start training");
-    await until(() => s()?.yourTurn, "training started", 15000);
+    await until(() => s()?.yourTurn, "training started by itself", 15000);
+    expect(text().includes("Morphy, Paul") && !text().includes("1–0"), "the players, without the result");
+    const evalBar = () => getComputedStyle($(".eval-bar [role='meter']")).visibility;
+    expect(evalBar() === "hidden" && !panel().querySelector("[role='meter']"), "no evaluation bar");
     expect(s().options.white && !s().options.black && game.orientation === "white", "the winner's side");
     expect(s().engine?.startsWith("Stockfish"), "the engine that judges: " + s().engineError);
     expect(s().inTheory && training.radarOn && panel().querySelector(".board.chessboard piece"), "the radar board");
@@ -133,11 +135,6 @@
     await until(() => document.querySelectorAll(".covered").length === 2, "the notation and the engine's lines covered");
     expect(!$("[data-notation] [data-node]"), "no moves in the page");
     await shot("t05-covered");
-    $("#panel-notation .covered button").click();
-    await until(() => training.paused && $("#panel-notation [data-node]"), "Show pauses and shows it");
-    await until(() => button("Resume training"), "Resume training");
-    await click("Resume training");
-    await until(() => training.active && document.querySelectorAll(".covered").length === 2, "covered again");
     await analysis.stop();
     panels.reset();
     panels.show("training");
@@ -201,6 +198,7 @@
     expect(/Qxf6 \$4 \{My move/.test(pgn.replace(/\s+/g, " ")) && pgn.includes("Two threats at once"), "saved:\n" + pgn);
     panels.show("notation");
     await until(() => $("#panel-notation [data-node]"), "the notation");
+    expect(evalBar() === "visible", "the evaluation bar back with another tab");
     await shot("t08-saved");
     await game.undo();
     expect(!game.view.dirty, "one undo takes it out");
@@ -221,13 +219,12 @@
 
     // ---- A repertoire: Black's moves, each of White's second moves.
     await game.open(db.info.handle, 1, 1);
-    expect(!training.active, "each game has its own training");
-    await until(() => button("Start training"), "Start training for the second game");
+    await until(() => s()?.guesses.length === 0 && s().yourTurn, "the second game's own training", 15000);
     await training.setOptions({ black: true });
     await training.setOptions({ white: false, repertoire: true });
-    await click("Start training");
+    await click("Start again");
     await until(() => s()?.yourTurn, "White's first move played", 15000);
-    expect(game.orientation === "black" && s().progress.total === 14, "from Black's side, 14 moves: " + JSON.stringify(s().progress));
+    expect(game.orientation === "black" &&  s().progress.total === 14, "from Black's side, 14 moves: " + JSON.stringify(s().progress));
     const replies = { "Nc3": ["b8c6", "g7g6", "f8g7"], "c3": ["g8f6", "f6d5"], "Nf3": ["d7d6"] };
     const lines = [];
     for (let i = 0; i < 3; i++) {
@@ -243,8 +240,12 @@
     expect(s().progress.seen === 14, "all trained: " + JSON.stringify(s().progress));
     await shot("t10-repertoire");
 
-    await click("Stop training");
-    await until(() => !training.state && button("Start training"), "stopped");
+    // ---- A game standing at its end is guessed from the start.
+    panels.show("notation");
+    await game.open(db.info.handle, 0, 0);
+    await game.stepGame("end");
+    panels.show("training");
+    await until(() => s()?.yourTurn && game.view.cursorPath.length === 0, "from the start", 15000);
     await log("done");
   } catch (e) {
     await log("FAILED: " + (e?.stack ?? JSON.stringify(e)) + " " + (e?.message ?? ""));

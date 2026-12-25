@@ -17,8 +17,7 @@
 {#if training.covers(id)}
   <!-- It would give the moves to guess away (TRN-03). -->
   <p class="engine-off covered">
-    <span>Hidden while you guess the moves.</span>
-    <button title="Pause the training and show it" onclick={() => (training.paused = true)}>Show</button>
+    Hidden while you guess the moves.
   </p>
 {:else if id === "notation"}
   <NotationPanel />

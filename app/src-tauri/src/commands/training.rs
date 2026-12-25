@@ -75,12 +75,16 @@ async fn start(
         false => Ok(()),
     })?;
     let config = state.settings.lock().expect("settings lock").preferred_engine().cloned();
+    let shared = config.as_ref().and_then(|config| state.trainer(config));
     let started = match config {
-        Some(config) => Some(blocking(move || Trainer::start(&config).map_err(|e| e.to_string())).await?),
+        Some(_) if shared.is_some() => shared.map(Ok),
+        Some(config) => {
+            Some(blocking(move || Trainer::start(&config).map(Arc::new).map_err(|e| e.to_string())).await?)
+        }
         None => None,
     };
     let (trainer, error) = match started {
-        Some(Ok(t)) => (Some(Arc::new(t)), None),
+        Some(Ok(t)) => (Some(t), None),
         Some(Err(e)) => (None, Some(e)),
         None => (None, None),
     };
@@ -89,11 +93,6 @@ async fn start(
         s.training = Some(Training::new(options, trainer, error));
         Ok(step(session, s))
     })
-}
-
-#[tauri::command]
-pub async fn training_stop(state: State<'_, AppState>, session: u32) -> AppResult<TrainingStepDto> {
-    change(&state, session, |s| s.training = None)
 }
 
 /// How the training stands, after the board moved some other way.
@@ -522,5 +521,18 @@ mod tests {
         let t = begin(&state, id, None);
         assert!(t.engine.is_none() && t.engine_error.is_some());
         assert_eq!(play(&state, id, "e2e4").score.points, 10);
+    }
+
+    #[test]
+    fn trainings_share_an_engine() {
+        let (state, a) = app(GAME, true);
+        let b = state.add_session(Session::new(GameEditor::new(read_pgn_str(GAME).remove(0)), None)).unwrap();
+        begin(&state, a, None);
+        begin(&state, b, None);
+        let trainer = |id| state.with_session(id, |s| Ok(s.training.as_ref().unwrap().trainer().unwrap()));
+        assert!(Arc::ptr_eq(&trainer(a).unwrap(), &trainer(b).unwrap()));
+        // It outlives the training that started it.
+        drop(state.with_session(a, |s| Ok(s.training.take())).unwrap());
+        assert_eq!(play(&state, b, "e2e4").score.points, 10);
     }
 }

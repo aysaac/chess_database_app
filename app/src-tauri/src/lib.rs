@@ -167,7 +167,6 @@ pub fn run() {
             commands::dbview::restore_filter,
             // Replay training (TRN-03).
             commands::training::training_start,
-            commands::training::training_stop,
             commands::training::training_state,
             commands::training::training_options,
             commands::training::training_think,
