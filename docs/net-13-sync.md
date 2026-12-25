@@ -379,11 +379,14 @@ were removed and the study is left to delete on the site.
     the account until deleted on the site.
 11. **Cloud and server databases** (NET-03) can't be linked to a study yet.
 
-## Update on a linked database
+## Update, Pull and Push on a linked database
 
-The ribbon's **Update** is enabled for a database linked to a study (and for one with sources, as
-before). On a linked database it brings in what changed on Lichess: changed chapters, new
-chapters, chapters removed there. It sends nothing and needs no write access (`Options.pull_only`,
-`sync::update_from_study`). Games changed here, new games here and games changed on both sides
-are left for **Sync**; the notice says how many wait. With nothing new it says so, so pressing
-Update is always a safe way to check.
+The ribbon's **Update** (NET-16) syncs a linked database both ways without a preview
+(`sync::sync_linked`), as its link's mode allows: a database that only follows its study just gets
+what's new. **Pull** (`Options.pull_only`; what opening a database with sources does too)
+brings in changed, new and removed chapters and sends nothing. **Push** (`Options.push_only`)
+sends games changed and new here and brings nothing in; a game that also changed on Lichess is left
+alone. The notice says how many games a one-way sync left on the other side. In every case a game
+whose two versions don't merge waits for **Sync**, nothing is overwritten, and a chapter is only
+deleted from the Sync dialog, which still shows the preview first. `sync::unsent` counts what a push
+would send, for the number on the button, without asking Lichess.

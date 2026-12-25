@@ -20,7 +20,7 @@
 //! blob bytes, and origins and links of ids no game has, are harmless
 //! garbage.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1467,6 +1467,35 @@ impl Database {
         Ok(out)
     }
 
+    /// Notes that game `id` is now also the game `origin` of another
+    /// database: one made here and sent there (NET-03).
+    pub fn set_origin(&mut self, id: GameId, origin: GameUid) -> Result<(), DbError> {
+        let uid = self.uid(id)?;
+        self.origins.append(&[(uid, origin)])
+    }
+
+    /// The games of a copy that its source doesn't have, by their permanent
+    /// ids here, in game order: live ones with no origin. Games before the
+    /// first one with an origin were here before the database was a copy,
+    /// or came before origins were kept, and are left out unless `all`.
+    pub fn games_without_origin(&self, all: bool) -> Result<Vec<GameUid>, DbError> {
+        let known: HashSet<GameUid> = self.origins.all()?.into_iter().map(|(id, _)| id).collect();
+        let (mut out, mut copied) = (Vec::new(), all);
+        let mut start = 0;
+        while start < self.count {
+            let n = (self.count - start).min(64 * 1024);
+            for (uid, rec) in self.ids.range(start, n)?.into_iter().zip(self.records(start, n)?) {
+                if known.contains(&uid) {
+                    copied = true;
+                } else if copied && !rec.is_deleted() {
+                    out.push(uid);
+                }
+            }
+            start += n;
+        }
+        Ok(out)
+    }
+
     /// Every game copied in with an origin ([`origin`](Self::origin)), by
     /// that origin: where a copy of another database (NET-03: a server's)
     /// has each of its games. Reads every game's permanent id and the
@@ -1981,6 +2010,31 @@ mod tests {
         assert!(db.uid_index.is_some(), "it had been built: it follows");
         assert_eq!(db.game_by_uid(copy).unwrap(), Some(1));
         assert_eq!(db.origin(1).unwrap(), Some(origin));
+    }
+
+    /// What a copy has that its source doesn't: live games with no origin,
+    /// after the first with one; a game sent there gets its origin.
+    #[test]
+    fn games_without_an_origin_are_the_ones_made_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::create(&dir.path().join("Copy")).unwrap();
+        let game = Game::default();
+        let there = mint(2).unwrap();
+        db.append(&game).unwrap(); // here before it was a copy
+        db.append_prepared(&[PreparedGame::new(&game).with_origin(there[0])]).unwrap();
+        db.append(&game).unwrap();
+        db.append(&game).unwrap();
+        db.set_deleted(3, true).unwrap();
+        let (first, made) = (db.uid(0).unwrap(), db.uid(2).unwrap());
+        assert_eq!(db.games_without_origin(false).unwrap(), [made]);
+        assert_eq!(db.games_without_origin(true).unwrap(), [first, made]);
+        db.set_origin(2, there[1]).unwrap();
+        assert_eq!(db.origin(2).unwrap(), Some(there[1]));
+        assert!(db.games_without_origin(false).unwrap().is_empty());
+        let path = db.path().to_path_buf();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.games_by_origin().unwrap()[&there[1]], 2, "kept");
     }
 
     /// A copy's games by their origin: only those copied in, at their slots,

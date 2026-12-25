@@ -258,11 +258,11 @@ pub fn run() {
             commands::chessbase::chessbase_databases,
             commands::chessbase::chessbase_download,
             commands::chessbase::chessbase_unsent,
-            commands::chessbase::chessbase_send,
             commands::chessbase::chessbase_upload,
             commands::sync::db_sync,
             commands::sync::set_db_sync,
             commands::sync::sync_database,
+            commands::sync::sync_outgoing,
             dev_log,
         ])
         .run(tauri::generate_context!())

@@ -31,7 +31,7 @@ pub struct CloudDbDto {
 }
 
 /// Games of a copy that aren't in ChessBase as they are here.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ChessBaseUnsentDto {

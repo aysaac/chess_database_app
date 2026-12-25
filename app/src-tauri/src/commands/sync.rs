@@ -14,8 +14,10 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::commands::db::{thousands, to_job_error};
 use crate::commands::online::claim_download;
-use crate::dto::sync::{DbSyncDto, LimitPolicyDto, ServerAccountDto, ServerDbDto, SyncSourceDto};
-use crate::error::{AppError, AppResult};
+use crate::dto::sync::{
+    DbSyncDto, LimitPolicyDto, OutgoingDto, ServerAccountDto, ServerDbDto, SyncSourceDto, SyncWayDto,
+};
+use crate::error::{AppError, AppResult, ErrorCode};
 use crate::state::AppState;
 
 fn internal(e: impl ToString) -> AppError {
@@ -317,14 +319,68 @@ fn counted(n: u64, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{} {many}", thousands(n)) }
 }
 
-/// Sends the games edited here back to a server database, then brings the
-/// games changed and added there in. What else happened, besides the new
-/// games, goes in `notes`.
+/// The games made in the copy of a server database at `path` that the
+/// server doesn't have. (Added before the copy took its first game, they
+/// are only new there if the server's database was empty.)
+fn new_for_server(db: &Mutex<Database>, next: Option<u32>) -> Result<Vec<chess_db::GameUid>, NetError> {
+    Ok(db.lock().expect("db lock").games_without_origin(next == Some(0))?)
+}
+
+/// Sends the games made here to a server database (the last step of an
+/// update, so that what was edited on both sides, now kept here as a new
+/// game, goes too).
+fn send_new_to_server(
+    state: &AppState,
+    db: &Mutex<Database>,
+    path: &Path,
+    src: CopySource<'_>,
+    next: Option<u32>,
+    ctx: &JobContext,
+    notes: &mut Vec<String>,
+) -> Result<(), NetError> {
+    let new = new_for_server(db, next)?;
+    if new.is_empty() {
+        return Ok(());
+    }
+    // Noted before the first goes: a crash leaves the note.
+    state.update_settings(|s| s.note_server_copy(path, |d| d.adding = true));
+    let pushed = server::push_new(state.server.client(), src, db, &new, ctx);
+    let unsure = pushed.as_ref().map_or(true, |p| p.unsure);
+    let read_only = pushed.as_ref().is_ok_and(|p| p.read_only);
+    state.update_settings(|s| {
+        s.note_server_copy(path, |d| (d.adding, d.read_only) = (unsure, read_only));
+        if let Ok(p) = &pushed {
+            let edited: Vec<String> = p.edited.iter().map(|u| u.to_string()).collect();
+            s.note_local_edits(path, &edited);
+        }
+    });
+    let pushed = pushed?;
+    if pushed.sent > 0 {
+        notes.push(format!("{} sent", counted(pushed.sent, "game made here", "games made here")));
+    }
+    if pushed.read_only {
+        let n = counted(new.len() as u64, "game made here", "games made here");
+        notes.push(format!("{n} not sent: you may only read this database"));
+    }
+    if let Some(first) = pushed.refused.first() {
+        let n = counted(pushed.refused.len() as u64, "game", "games");
+        notes.push(format!("{n} not taken by the server ({first})"));
+    }
+    if pushed.cancelled {
+        return Err(NetError::Cancelled);
+    }
+    pushed.stopped.map_or(Ok(()), Err)
+}
+
+/// Sends the games edited here back to a server database, brings the games
+/// changed and added there in, and sends the games made here, as `way`
+/// says. What else happened, besides the new games, goes in `notes`.
 fn update_server(
     state: &AppState,
     db: &Mutex<Database>,
     path: &Path,
     source: &SyncSourceDto,
+    way: SyncWayDto,
     ctx: &JobContext,
     notes: &mut Vec<String>,
 ) -> Result<(SyncSourceDto, u64), NetError> {
@@ -352,7 +408,7 @@ fn update_server(
         .into_iter()
         .filter_map(|e| Some(LocalEdit { uid: e.uid.parse().ok()?, base_seq: e.base_seq }))
         .collect();
-    if !edits.is_empty() {
+    if !edits.is_empty() && way != SyncWayDto::Pull {
         let pushed = server::push_edits(state.server.client(), src, db, &edits)?;
         let done: Vec<String> = pushed.done.iter().map(|u| u.to_string()).collect();
         state.update_settings(|s| s.drop_pending(path, url, database, &done));
@@ -379,6 +435,31 @@ fn update_server(
         (Some(next), Some(epoch)) => Some(CopyMark { next: *next, epoch: *epoch, seq: *seq }),
         _ => None,
     };
+    // Edits and new games go back only from a copy of just one database.
+    let copy_of_one = {
+        let settings = state.settings.lock().expect("settings lock");
+        settings.synced(path).is_some_and(|s| s.sources.len() == 1)
+    };
+    let adding = |state: &AppState| {
+        state.settings.lock().expect("settings lock").synced_db(path).is_some_and(|d| d.adding)
+    };
+    if let Some(mark) = from
+        && adding(state)
+    {
+        let new = new_for_server(db, *next)?;
+        server::find_lost(state.server.client(), src, mark, db, &new).inspect_err(&rejected)?;
+        state.update_settings(|s| s.note_server_copy(path, |d| d.adding = false));
+    }
+    if !way.pulls() {
+        if from.is_none() {
+            notes.push("nothing sent: the copy isn't made yet, use Update".to_owned());
+            return Ok((source.clone(), 0));
+        }
+        if copy_of_one {
+            send_new_to_server(state, db, path, src, *next, ctx, notes).inspect_err(&rejected)?;
+        }
+        return Ok((source.clone(), 0));
+    }
     let mut latest = source.clone();
     let waiting = |uid: chess_db::GameUid| {
         let uid = uid.to_string();
@@ -415,6 +496,10 @@ fn update_server(
     if copy.cancelled {
         return Err(NetError::Cancelled);
     }
+    if way.pushes() && copy_of_one {
+        let next = Some(copy.reached.next);
+        send_new_to_server(state, db, path, src, next, ctx, notes).inspect_err(&rejected)?;
+    }
     Ok((latest, copy.import.imported))
 }
 
@@ -425,6 +510,7 @@ fn run_update(
     db: &Mutex<Database>,
     path: &Path,
     sync: &DbSyncDto,
+    way: SyncWayDto,
     ctx: &JobContext,
 ) -> Result<Vec<Outcome>, JobError> {
     let mut out = Vec::new();
@@ -433,6 +519,9 @@ fn run_update(
     let limit = sync.limit.filter(|_| sync.sources.iter().any(|s| matches!(s, SyncSourceDto::Player { .. })));
     for source in &sync.sources {
         ctx.check_cancelled()?;
+        if !way.pulls() && !source.takes_changes() {
+            continue;
+        }
         let what = source.describe();
         let mut room = None;
         // Over a limit that keeps the latest, no source needs more than that many.
@@ -455,8 +544,14 @@ fn run_update(
         }
         if let SyncSourceDto::ChessBase { .. } = source {
             // It also changes games, so it says more than how many are new.
-            out.push(match crate::commands::chessbase::update_source(state, db, source, ctx) {
-                Ok(text) => Outcome { text, failed: false },
+            use crate::commands::chessbase::{send_source, update_source};
+            let done = if way.pushes() {
+                send_source(state, db, source, sync.sources.len() == 1, ctx)
+            } else {
+                update_source(state, db, source, ctx).map(|text| (text, true))
+            };
+            out.push(match done {
+                Ok((text, all_went)) => Outcome { text, failed: !all_went },
                 Err(NetError::Cancelled) => return Err(JobError::Cancelled),
                 Err(NetError::Db(e)) => return Err(to_job_error(e)),
                 Err(e) => Outcome { text: format!("{what}: {e}"), failed: true },
@@ -467,11 +562,15 @@ fn run_update(
         let result = match source {
             SyncSourceDto::Player { .. } => update_player(state, db, path, source, room, newest, ctx),
             SyncSourceDto::Study { .. } => update_study(state, db, path, source, ctx),
-            SyncSourceDto::Server { .. } => update_server(state, db, path, source, ctx, &mut notes),
+            SyncSourceDto::Server { .. } => update_server(state, db, path, source, way, ctx, &mut notes),
             SyncSourceDto::ChessBase { .. } => unreachable!("done above"),
         };
         let notes: String = notes.iter().map(|n| format!(", {n}")).collect();
         out.push(match result {
+            Ok(_) if !way.pulls() => {
+                let sent = if notes.is_empty() { "nothing to send" } else { &notes[2..] };
+                Outcome { text: format!("{what}: {sent}"), failed: false }
+            }
             Ok((_, 0)) => Outcome { text: format!("no new games from {what}{notes}"), failed: false },
             Ok((_, n)) => Outcome { text: format!("{} from {what}{notes}", games(n)), failed: false },
             Err(NetError::Cancelled) => return Err(JobError::Cancelled),
@@ -479,7 +578,7 @@ fn run_update(
             Err(e) => Outcome { text: format!("{what}: {e}{notes}"), failed: true },
         });
     }
-    if let Some(limit) = limit {
+    if let Some(limit) = limit.filter(|_| way.pulls()) {
         let thousands = |n: u32| thousands(n.into());
         match sync.limit_policy {
             LimitPolicyDto::KeepLatest => {
@@ -534,11 +633,59 @@ fn trim_oldest(
     Ok(over as u32)
 }
 
-/// Updates the database from its sources as a job, one download at a time.
-/// Returns the job; its message says what came. A database with no sources
-/// is an error.
+/// What a push would send, over the database's sources and the study it's
+/// linked to, by the last sync.
 #[tauri::command]
-pub async fn sync_database(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
+pub async fn sync_outgoing(app: AppHandle, handle: u32) -> AppResult<OutgoingDto> {
+    tauri::async_runtime::spawn_blocking(move || outgoing(&app.state::<AppState>(), handle))
+        .await
+        .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?
+}
+
+fn outgoing(state: &AppState, handle: u32) -> AppResult<OutgoingDto> {
+    let db = state.db(handle)?;
+    let mut out = OutgoingDto::default();
+    let mut add = |new: u32, edited: u32| {
+        out.can_push = true;
+        out.new += new;
+        out.edited += edited;
+    };
+    if let Some(path) = state.list_path(handle) {
+        // Copied out: nothing takes a database's lock holding the settings'.
+        let copy = {
+            let settings = state.settings.lock().expect("settings lock");
+            settings.server_copy_of(&path).and_then(|(url, database, _)| {
+                let d = settings.synced_db(&path).filter(|d| !d.read_only && d.sync.sources.len() == 1)?;
+                let next = d.sync.sources.iter().find_map(|s| match s {
+                    SyncSourceDto::Server { next, .. } => *next,
+                    _ => None,
+                });
+                Some((next, settings.pending_edits(&path, &url, &database).len()))
+            })
+        };
+        if let Some((next, edits)) = copy {
+            add(new_for_server(&db, next)?.len() as u32, edits as u32);
+        }
+    }
+    if let Some(u) = crate::commands::chessbase::unsent(state, handle)? {
+        add(u.new.unwrap_or(0), u.edited);
+    }
+    if let Some((new, edited)) = chess_net::study::sync::unsent(&mut db.lock().expect("db lock"))? {
+        add(new as u32, edited as u32);
+    }
+    Ok(out)
+}
+
+/// Updates the database from its sources as a job, one download at a time,
+/// and sends them what changed here, as `way` says. Returns the job; its
+/// message says what came and went. A database with no sources is an error.
+#[tauri::command]
+pub async fn sync_database(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    handle: u32,
+    way: SyncWayDto,
+) -> AppResult<u64> {
     let db = state.db(handle)?;
     let path = state.list_path(handle).ok_or_else(|| AppError::not_found(format!("database {handle}")))?;
     let sync = state
@@ -549,13 +696,16 @@ pub async fn sync_database(app: AppHandle, state: State<'_, AppState>, handle: u
         .cloned()
         .filter(|d| !d.sources.is_empty())
         .ok_or_else(|| AppError::invalid("This database has no sources to update from"))?;
-    let label = "Updating the database".to_owned();
+    if !way.pulls() && !sync.sources.iter().any(SyncSourceDto::takes_changes) {
+        return Err(AppError::invalid("This database's sources can't be sent changes"));
+    }
+    let label = if way.pulls() { "Updating the database" } else { "Sending changes" }.to_owned();
     let slot = claim_download(&app, &label)?;
     state.import_reports.lock().expect("import reports lock").remove(&handle);
     Ok(state.jobs.spawn("sync", label, move |ctx| {
         let _slot = slot;
         let state = app.state::<AppState>();
-        let result = run_update(&state, &db, &path, &sync, ctx);
+        let result = run_update(&state, &db, &path, &sync, way, ctx);
         let (message, failed) = match &result {
             Ok(outcomes) => {
                 let failed = outcomes.iter().any(|o| o.failed);

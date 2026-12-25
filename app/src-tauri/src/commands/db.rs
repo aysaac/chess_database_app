@@ -9,6 +9,7 @@ use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::reference::{positions, year_of};
+use crate::dto::sync::SyncSourceDto;
 use crate::dto::{
     CopyModeDto, DbInfoDto, FilterDto, GameLineDto, GamePage, GameRowDto, HeaderQueryDto, ImportReportDto,
     IndexStatusDto, ListSelectionDto, ReferenceDbDto, SortSpecDto,
@@ -632,11 +633,21 @@ pub async fn copy_games(
             s.forget_db_view(&path);
         });
     }
+    let into_server_copy = {
+        let path = dest.lock().expect("db lock").path().to_path_buf();
+        let path = dunce::canonicalize(&path).unwrap_or(path);
+        let settings = state.settings.lock().expect("settings lock");
+        settings
+            .synced(&path)
+            .is_some_and(|s| s.sources.iter().any(|s| matches!(s, SyncSourceDto::Server { .. })))
+    };
     let moving = mode == CopyModeDto::Move;
     let label =
         format!("{} {} to {name}", if moving { "Moving" } else { "Copying" }, games(ids.len() as u64));
     Ok(state.jobs.spawn("copy", label, move |ctx| {
-        let summary = chess_db::copy_games(&source, &ids, &dest, ctx).map_err(to_job_error)?;
+        // In a server copy an origin is the game's id on the server.
+        let copy = if into_server_copy { chess_db::copy_games_as_new } else { chess_db::copy_games };
+        let summary = copy(&source, &ids, &dest, ctx).map_err(to_job_error)?;
         if moving && !summary.copied.is_empty() {
             source.lock().expect("db lock").set_deleted_many(&summary.copied, true).map_err(to_job_error)?;
         }

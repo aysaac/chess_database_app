@@ -36,6 +36,28 @@ pub fn copy_games(
     target: &Mutex<Database>,
     progress: &dyn Progress,
 ) -> Result<CopySummary, DbError> {
+    copy(source, ids, target, true, progress)
+}
+
+/// [`copy_games`] into a copy of a server's database (NET-03), where an
+/// origin is the game's id on the server: these games have none, being new
+/// there.
+pub fn copy_games_as_new(
+    source: &Mutex<Database>,
+    ids: &[GameId],
+    target: &Mutex<Database>,
+    progress: &dyn Progress,
+) -> Result<CopySummary, DbError> {
+    copy(source, ids, target, false, progress)
+}
+
+fn copy(
+    source: &Mutex<Database>,
+    ids: &[GameId],
+    target: &Mutex<Database>,
+    name_origin: bool,
+    progress: &dyn Progress,
+) -> Result<CopySummary, DbError> {
     if std::ptr::eq(source, target) {
         return Err(DbError::Invalid("the games are already in this database".into()));
     }
@@ -56,7 +78,8 @@ pub fn copy_games(
                 if rec.is_deleted() {
                     summary.skipped_deleted += 1;
                 } else {
-                    batch.push(db.prepared_from(&rec)?.with_origin(db.uid(id)?));
+                    let game = db.prepared_from(&rec)?;
+                    batch.push(if name_origin { game.with_origin(db.uid(id)?) } else { game });
                     batch_ids.push(id);
                 }
             }

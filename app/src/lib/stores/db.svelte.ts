@@ -1,6 +1,6 @@
 import type { DbSyncDto } from "../bindings/DbSyncDto";
 import { documentDir, join } from "@tauri-apps/api/path";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { api, isAppError } from "../api";
 import type { CopyModeDto } from "../bindings/CopyModeDto";
 import type { DbInfoDto } from "../bindings/DbInfoDto";
@@ -10,6 +10,8 @@ import type { GameRowDto } from "../bindings/GameRowDto";
 import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
 import type { ImportReportDto } from "../bindings/ImportReportDto";
 import type { JobDto } from "../bindings/JobDto";
+import type { OutgoingDto } from "../bindings/OutgoingDto";
+import type { SyncWayDto } from "../bindings/SyncWayDto";
 import type { ListSelectionDto } from "../bindings/ListSelectionDto";
 import type { NameKindDto } from "../bindings/NameKindDto";
 import type { RecentDbDto } from "../bindings/RecentDbDto";
@@ -21,6 +23,7 @@ import { count, type Ranges } from "../selection";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
 import { notices } from "./notify.svelte";
+import { askBeforeSending, takesChanges } from "../sync";
 import { studySync } from "./studySync.svelte";
 
 export const PGN_FILTER = [{ name: "PGN games", extensions: ["pgn"] }];
@@ -337,27 +340,69 @@ class DbStore {
     }
   }
 
-  /** Brings the new games from the database's sources in, as a job. */
-  async update(): Promise<JobDto | null> {
-    let done: JobDto | null = null;
-    if (this.syncInfo?.sources.length) {
-      done = await this.#addGames((handle) => api.syncDatabase(handle));
-      // The job noted how it went when it ended.
-      await this.loadSync();
+  /** What a push would send (NET-16); null until counted. */
+  outgoing = $state<OutgoingDto | null>(null);
+  #outgoingTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Counts it again, once the changes stop coming; at once for another database. */
+  countOutgoing(handle: number | null, wait: number) {
+    clearTimeout(this.#outgoingTimer);
+    if (handle === null) {
+      this.outgoing = null;
+      return;
     }
-    // A database linked to a study (NET-13) brings in what changed there too.
-    if (studySync.linked) {
-      done = (await this.#addGames((handle) => api.studySyncUpdate(handle))) ?? done;
-      await studySync.reload();
-    }
-    return done;
+    this.#outgoingTimer = setTimeout(async () => {
+      try {
+        const outgoing = await api.syncOutgoing(handle);
+        if (this.info?.handle === handle) this.outgoing = outgoing;
+      } catch (e) {
+        // Only a number on a button: an update says what's wrong.
+        console.error("couldn't count the changes to send", e);
+        if (this.info?.handle === handle) this.outgoing = null;
+      }
+    }, wait);
   }
 
-  /** Sends a ChessBase cloud copy's changes there (NET-15): only ever on request. */
-  async sendToChessBase(): Promise<JobDto | null> {
-    const done = await this.#addGames((handle) => api.chessbaseSend(handle));
-    await this.loadSync();
-    return done;
+  /** An update, pull or push is running. */
+  syncing = $state(false);
+
+  /**
+   * Update (`both`), Pull or Push (NET-16), as jobs: with the database's
+   * sources, then with the study it's linked to (NET-13). Many games are
+   * only sent once the user says so.
+   */
+  async sync(way: SyncWayDto = "both"): Promise<JobDto | null> {
+    const handle = this.info?.handle;
+    if (handle === undefined || this.syncing) return null;
+    this.syncing = true;
+    try {
+      if (way === "both" || way === "push") {
+        const outgoing = await api.syncOutgoing(handle);
+        const question = askBeforeSending(outgoing);
+        if (question) {
+          const yes = await ask(question, { title: "Send the changes?", okLabel: "Send", cancelLabel: "Cancel" });
+          if (!yes || this.info?.handle !== handle) return null;
+        }
+      }
+      let done: JobDto | null = null;
+      const sources = this.syncInfo?.sources ?? [];
+      if (way === "push" ? sources.some(takesChanges) : sources.length) {
+        done = await this.#addGames((h) => api.syncDatabase(h, way));
+        // The job noted how it went when it ended.
+        await this.loadSync();
+      }
+      const study = studySync.linked;
+      if (this.info?.handle === handle && study && (way !== "push" || study.mode === "twoWay")) {
+        done = (await this.#addGames((h) => api.studySyncUpdate(h, way))) ?? done;
+        await studySync.reload();
+      }
+      return done;
+    } catch (e) {
+      notices.error(e);
+      return null;
+    } finally {
+      this.syncing = false;
+    }
   }
 
   /** Makes a new cloud database of this one, which is its copy from then on. */
@@ -375,7 +420,7 @@ class DbStore {
     await this.loadSync();
     const sync = this.syncInfo;
     if (this.info?.handle !== handle || !sync || sync.sources.length === 0) return;
-    if (sync.auto || sync.lastUpdate === null) void this.update();
+    if (sync.auto || sync.lastUpdate === null) void this.sync("opened");
   }
 
   async #use(info: DbInfoDto) {
@@ -393,6 +438,7 @@ class DbStore {
     this.filterVersion++;
     this.listVersion++;
     this.syncInfo = null;
+    this.outgoing = null;
     void this.loadRecent();
     void this.ensureIndex();
     await this.#restoreView(info.handle);

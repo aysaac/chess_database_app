@@ -28,7 +28,7 @@ mod uid;
 use std::path::PathBuf;
 
 pub use cb::import::{import_cb, import_cb_resumable};
-pub use copy::{CopySummary, copy_games};
+pub use copy::{CopySummary, copy_games, copy_games_as_new};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};
 pub use database::{
     CompactSummary, Database, DbInfo, DbSummary, EXTENSION, GameRow, GameStat, NameKind, PreparedGame,

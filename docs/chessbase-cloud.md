@@ -118,7 +118,9 @@ the id (u64), a time (u64) and a date (u32): shared 1, may view `0x20000`, load
 
 `chess_net::chessbase::sync`; `chessbase.json` in the database's folder notes
 which game here is which cloud game (permanent id, number, stamp, a digest of
-both sides at the last update). An update sends nothing.
+both sides at the last update). It sends nothing by itself: the ribbon's Update
+(NET-16) goes on with the sending below, Pull and opening the database
+don't.
 
 | In ChessBase | Here | What happens |
 |---|---|---|
@@ -150,9 +152,10 @@ asked for again next time; the others come in.
 ## Sending games (NET-15)
 
 `chess_net::chessbase::send` and `write`. In the app it only happens on
-request, in Keep up to date…: Send to ChessBase for a copy (new games only if
-it's a copy of one cloud database), and Make it in ChessBase and send for a
-database with no sources.
+request: the ribbon's Update and Push (NET-16) or, in Keep up to date…,
+Send to ChessBase, for a copy (new games only if it's a copy of one cloud
+database), and Make it in ChessBase and send for a database with no sources.
+From a database the account may only read nothing goes, and the notice says so.
 
 1. An update first, so a game changed on both sides is two games before
    anything is sent, and ChessBase's version isn't written over.

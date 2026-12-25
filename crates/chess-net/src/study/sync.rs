@@ -248,6 +248,9 @@ pub struct Options {
     /// and a game changed on both sides is left for Sync. Needs no write
     /// access, whatever the links' mode.
     pub pull_only: bool,
+    /// Only send what changed and is new here (Push): nothing of Lichess's
+    /// comes in, and a game changed there too is left as it is.
+    pub push_only: bool,
 }
 
 /// What a sync would do: the preview.
@@ -780,30 +783,94 @@ pub fn link_to_new_study(
     apply(client, token, db, &plan, Options::default(), open, progress)
 }
 
-/// What Update does for a linked database: brings in what changed on Lichess
-/// (changed and new chapters, removed ones) and sends nothing. Games changed
-/// here, new games and games changed on both sides stay for Sync; the second
-/// number is how many of those wait.
-pub fn update_from_study(
+/// Which way [`sync_linked`] goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Both,
+    /// Brings in what changed on Lichess (changed and new chapters, removed
+    /// ones) and sends nothing: games changed here, new games and games
+    /// changed on both sides stay.
+    Pull,
+    /// Sends the games changed and new here, and brings nothing in.
+    Push,
+}
+
+/// Syncs a linked database with its study without a preview (Update, Pull
+/// and Push), as its link's mode allows. What needs a decision is left for
+/// Sync, as always, and no chapter is deleted. The second number is how
+/// many games the way it went left on the other side.
+pub fn sync_linked(
     client: &Client,
     token: Option<&Token>,
     db: &Mutex<Database>,
+    way: Way,
     open: &dyn Fn() -> Vec<GameId>,
     progress: &dyn Progress,
 ) -> Result<(Outcome, usize), NetError> {
     let linked = linked_studies(&mut db.lock().expect("db lock"))?;
     let Some(study) = linked.into_iter().next() else { return Err(NetError::NotLinked) };
+    if way == Way::Push && study.mode == SyncMode::Follow {
+        return Err(NetError::OnlyFollows);
+    }
     let target = Target::Study { study: study.study, mode: study.mode };
     let plan = plan(client, token, db, &target, open, progress)?;
-    let waiting = [Step::Push, Step::NewHere, Step::KeptHere, Step::Merge, Step::Conflict]
-        .into_iter()
-        .map(|s| plan.count(s))
-        .sum();
+    let left: &[Step] = match way {
+        Way::Both => &[],
+        Way::Pull => &[Step::Push, Step::NewHere, Step::KeptHere, Step::Merge, Step::Conflict],
+        Way::Push => &[Step::Pull, Step::NewThere, Step::RemovedThere, Step::Merge, Step::Conflict],
+    };
+    let waiting = left.iter().map(|s| plan.count(*s)).sum();
     if progress.is_cancelled() {
         return Err(NetError::Cancelled);
     }
-    let options = Options { pull_only: true, ..Options::default() };
-    Ok((apply(client, token, db, &plan, options, open, progress)?, waiting))
+    let options = Options { pull_only: way == Way::Pull, push_only: way == Way::Push, ..Options::default() };
+    let mut o = apply(client, token, db, &plan, options, open, progress)?;
+    // No preview showed these.
+    if way != Way::Push {
+        for i in plan.items.iter().filter(|i| i.step == Step::Open) {
+            o.skip(&i.name, "it's open in a tab: close it and sync again");
+        }
+    }
+    Ok((o, waiting))
+}
+
+/// How many games [`Way::Push`] would send, by the last sync (asks nobody):
+/// new here, and changed here. None for a database that only follows.
+pub fn unsent(db: &mut Database) -> Result<Option<(usize, usize)>, NetError> {
+    let links = db.links()?;
+    let Some(first) = links.first() else { return Ok(None) };
+    if links.iter().all(|l| l.mode == SyncMode::Follow) {
+        return Ok(None);
+    }
+    let mut changed = 0;
+    for l in links.iter().filter(|l| l.mode == SyncMode::TwoWay) {
+        let Some(link) = db.link(l.uid)? else { continue };
+        if db.record(l.game)?.is_deleted() || link_state(&link)?.1.is_some() {
+            continue;
+        }
+        let base = read_pgn_str(&link.base).into_iter().next().unwrap_or_default();
+        changed += usize::from(changed_here(&db.read_game(l.game)?, &base));
+    }
+    // New games go to the one study there is, while it has room.
+    let one = links.iter().all(|l| l.study == first.study);
+    let room = if one { MAX_CHAPTERS.saturating_sub(links.len()) } else { 0 };
+    let linked: HashSet<GameUid> = links.iter().map(|l| l.uid).collect();
+    let (mut new, mut start) = (0, 0);
+    while new < room && start < db.count() {
+        let n = (db.count() - start).min(1 << 16);
+        let uids = db.uids(start, n)?;
+        for (i, rec) in db.records(start, n)?.iter().enumerate() {
+            if new < room
+                && !rec.is_deleted()
+                && !linked.contains(&uids[i])
+                && db.read_game(start + i as GameId)?.headers.get_extra(CONFLICT_COPY_TAG).is_none()
+            {
+                new += 1;
+            }
+        }
+        start += n;
+    }
+    Ok(Some((new, changed)))
 }
 
 // ---- Writes -------------------------------------------------------------------------
@@ -1023,7 +1090,11 @@ pub fn apply(
     let decisions = {
         let mut guard = db.lock().expect("db lock");
         let open_now = open();
-        decide(&mut guard, Some(&study), Some(&export), target, made, options, &open_now)?.0
+        let mut d = decide(&mut guard, Some(&study), Some(&export), target, made, options, &open_now)?.0;
+        if options.push_only {
+            d.retain(|d| matches!(d.item.step, Step::Push | Step::NewHere));
+        }
+        d
     };
     let total = decisions.iter().filter(|d| !matches!(d.act, Act::None)).count() as u64 + 1;
     let mut done = 0u64;

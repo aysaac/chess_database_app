@@ -40,6 +40,63 @@ export function describeUnsent(unsent: { new: number | null; edited: number }): 
   return `Not in ChessBase yet: ${parts.join(" and ")}.`;
 }
 
+/** Whether changes made here can be sent to a source (a study's go through its link, NET-13). */
+export function takesChanges(source: SyncSourceDto): boolean {
+  return source.kind === "server" || source.kind === "chessBase";
+}
+
+type Outgoing = { canPush: boolean; new: number; edited: number };
+
+function outgoingText(o: Outgoing): string {
+  const n = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+  return [
+    ...(o.new ? [n(o.new, "new game", "new games")] : []),
+    ...(o.edited ? [n(o.edited, "changed game", "changed games")] : []),
+  ].join(" and ");
+}
+
+/** More games than this aren't sent without asking. */
+const MANY = 200;
+
+/** What to ask before an update or push sends many games, or null to just go. */
+export function askBeforeSending(o: Outgoing): string | null {
+  if (!o.canPush || o.new + o.edited <= MANY) return null;
+  return `This sends ${outgoingText(o)} from this database. They go one by one, so it can take a while.`;
+}
+
+/**
+ * The Update, Pull and Push buttons (NET-16) for the open database: what each
+ * way does, and whether it can. `study`: the Lichess study it's linked to.
+ */
+export function syncButton(
+  sync: DbSyncDto | null,
+  study: { name: string | null; mode: string } | null,
+  outgoing: Outgoing | null,
+  now: number,
+) {
+  const sources = sync?.sources ?? [];
+  const canPull = sources.length > 0 || study !== null;
+  const canPush = outgoing?.canPush ?? (sources.some(takesChanges) || study?.mode === "twoWay");
+  const waiting = outgoing?.canPush ? outgoing.new + outgoing.edited : 0;
+  const count = waiting.toLocaleString("en-US");
+  const toSend = !canPush ? "" : waiting ? ` To send: ${outgoingText(outgoing!)}.` : " Nothing to send.";
+  return {
+    canPull,
+    canPush,
+    waiting,
+    title: !canPull
+      ? "This database isn't connected to anything yet: choose where it gets its games"
+      : `${canPush ? "Bring in what's new, and send what changed here" : "Bring in what's new"}.${toSend}${sources.length ? ` ${lastUpdate(sync, now)}` : ""}`,
+    pullTitle: canPull
+      ? "Bring in what's new, and send nothing"
+      : "This database isn't connected to anything yet: choose where it gets its games with Keep up to date…",
+    push: waiting ? `Push (${count})` : "Push",
+    pushTitle: canPush
+      ? `Send what changed here.${toSend}${sources.some((s) => s.kind === "chessBase") ? " ChessBase's changes come in first, so that none is written over." : ""}`
+      : "Nothing this database is connected to takes changes from here",
+  };
+}
+
 /** What a source is, in a few words. */
 export function describeSource(source: SyncSourceDto): string {
   switch (source.kind) {

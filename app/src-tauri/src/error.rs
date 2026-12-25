@@ -117,6 +117,7 @@ impl From<chess_net::NetError> for AppError {
             | NetError::TooManyToLink { .. }
             | NetError::AlreadyLinked
             | NetError::NotLinked
+            | NetError::OnlyFollows
             | NetError::NothingToSend => ErrorCode::InvalidInput,
             // NET-03: the self-hosted server.
             NetError::NotAServerAddress(_)

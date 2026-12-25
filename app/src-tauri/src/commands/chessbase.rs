@@ -147,12 +147,17 @@ fn describe_sent(s: &Sent) -> String {
     if s.changed > 0 {
         parts.push(format!("sent {} edited here", thousands(s.changed)));
     }
-    if s.added + s.changed == 0 {
-        parts.push("nothing sent".to_owned());
-    }
     let came = describe(&s.update);
-    if came != "nothing new" {
+    if s.added + s.changed == 0 {
+        parts.push(came);
+    } else if came != "nothing new" {
         parts.push(format!("from ChessBase: {came}"));
+    }
+    if s.kept > 0 {
+        parts.push(format!(
+            "{} here not sent: you may only read this database",
+            count(s.kept, if s.kept == 1 { "change" } else { "changes" })
+        ));
     }
     if !s.problems.is_empty() {
         let n = s.problems.len();
@@ -211,7 +216,7 @@ pub(crate) fn update_source(
 
 /// Sends one cloud database what is edited and new here; in words what it
 /// did, and whether all went.
-fn send_source(
+pub(crate) fn send_source(
     state: &AppState,
     db: &Mutex<Database>,
     source: &SyncSourceDto,
@@ -246,39 +251,26 @@ fn cloud_sources(state: &AppState, handle: u32) -> AppResult<(PathBuf, Vec<SyncS
 /// How many games here aren't in ChessBase as they are, by the last update.
 #[tauri::command]
 pub async fn chessbase_unsent(app: AppHandle, handle: u32) -> AppResult<ChessBaseUnsentDto> {
-    blocking(move || {
-        let state = app.state::<AppState>();
-        let db = state.db(handle)?;
-        let (_, sources) = cloud_sources(&state, handle)?;
-        let one = sources.len() == 1;
-        let mut unsent = ChessBaseUnsentDto { new: one.then_some(0), edited: 0 };
-        for source in &sources {
-            let SyncSourceDto::ChessBase { database, .. } = source else { continue };
-            let id = database.parse().map_err(|_| NetError::NoSuchCloudDb)?;
-            let (new, edited) = send::count(id, &db, one)?;
-            unsent.new = unsent.new.map(|n| n + new as u32);
-            unsent.edited += edited as u32;
-        }
-        Ok(unsent)
-    })
-    .await
+    blocking(move || unsent(&app.state::<AppState>(), handle).map(Option::unwrap_or_default)).await
 }
 
-/// Sends the open database's changes to its cloud databases, as a job: the
-/// games edited here, and the new ones if it's a copy of just one.
-#[tauri::command]
-pub async fn chessbase_send(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
+/// The same; none for a database that isn't a cloud copy.
+pub(crate) fn unsent(state: &AppState, handle: u32) -> AppResult<Option<ChessBaseUnsentDto>> {
     let db = state.db(handle)?;
-    let (path, sources) = cloud_sources(&state, handle)?;
+    let (_, sources) = cloud_sources(state, handle)?;
     if sources.is_empty() {
-        return Err(AppError::invalid("This database isn't a copy of a ChessBase cloud database"));
+        return Ok(None);
     }
-    let label = "Sending to ChessBase".to_owned();
-    let slot = claim_download(&app, &label)?;
-    Ok(state.jobs.spawn("chessbase", label, move |ctx| {
-        let _slot = slot;
-        send_all(&app.state::<AppState>(), &db, &path, &sources, ctx)
-    }))
+    let one = sources.len() == 1;
+    let mut unsent = ChessBaseUnsentDto { new: one.then_some(0), edited: 0 };
+    for source in &sources {
+        let SyncSourceDto::ChessBase { database, .. } = source else { continue };
+        let id = database.parse().map_err(|_| NetError::NoSuchCloudDb)?;
+        let (new, edited) = send::count(id, &db, one)?;
+        unsent.new = unsent.new.map(|n| n + new as u32);
+        unsent.edited += edited as u32;
+    }
+    Ok(Some(unsent))
 }
 
 /// Makes a new cloud database of the open one, which is its copy from then
@@ -554,6 +546,6 @@ mod tests {
         assert_eq!(describe_sent(&s), "sent 2 new games, sent 1 edited here");
         (s.added, s.changed) = (0, 0);
         s.problems = vec!["A – B: why".into(), "C – D: why".into(), "E – F: why".into()];
-        assert_eq!(describe_sent(&s), "nothing sent, not sent: A – B: why | C – D: why (and 1 more)");
+        assert_eq!(describe_sent(&s), "nothing new, not sent: A – B: why | C – D: why (and 1 more)");
     }
 }
