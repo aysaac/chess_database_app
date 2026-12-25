@@ -339,32 +339,35 @@
       onclick={() => db.exportDialog()}
     />
   </div>
-  <!-- NET-16: the same three for every place a database is connected to. -->
-  <RibbonButton
-    size="large"
-    icon="refresh-cw"
-    label="Update"
-    title={syncBtn.title}
-    disabled={!db.info || db.syncing}
-    onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
-  />
-  <RibbonButton
-    size="large"
-    icon="arrow-down-to-line"
-    label="Pull"
-    title={syncBtn.pullTitle}
-    disabled={!db.info || !syncBtn.canPull || db.syncing}
-    onclick={() => db.sync("pull")}
-  />
-  <RibbonButton
-    size="large"
-    icon="arrow-up-from-line"
-    label={syncBtn.push}
-    title={syncBtn.pushTitle}
-    primary={syncBtn.waiting > 0}
-    disabled={!db.info || !syncBtn.canPush || db.syncing}
-    onclick={() => db.sync("push")}
-  />
+  <!-- NET-16: the same three for every place a database is connected to.
+       Pull and Push keep their labels in the compact form: Push has the count. -->
+  <div class="sync">
+    <div class="row">
+      <RibbonButton
+        icon="arrow-down-left"
+        label="Pull"
+        title={syncBtn.pullTitle}
+        disabled={!db.info || !syncBtn.canPull || db.syncing}
+        onclick={() => db.sync("pull")}
+      />
+      <RibbonButton
+        icon="arrow-up-right"
+        label={syncBtn.push}
+        title={syncBtn.pushTitle}
+        primary={syncBtn.waiting > 0}
+        disabled={!db.info || !syncBtn.canPush || db.syncing}
+        onclick={() => db.sync("push")}
+      />
+    </div>
+    <RibbonButton
+      size="large"
+      icon="refresh-cw"
+      label="Update"
+      title={syncBtn.title}
+      disabled={!db.info || db.syncing}
+      onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
+    />
+  </div>
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
   <div class="col">
     <RibbonButton
@@ -595,5 +598,26 @@
 
   .measure .groups {
     width: max-content;
+  }
+
+  /* Pull and Push as high as the other small buttons, Update in the rest. */
+  .sync {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .sync .row {
+    display: flex;
+    gap: 2px;
+    justify-content: center;
+  }
+
+  .sync > :global(.rb.large) {
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 5px;
   }
 </style>
