@@ -197,6 +197,8 @@ pub enum NetError {
     AlreadyLinked,
     #[error("this database isn't linked to a study. Use Link to a study… to link it")]
     NotLinked,
+    #[error("this database only follows its study, so nothing is sent. Sync… can change that")]
+    OnlyFollows,
     #[error("there are no games to send")]
     NothingToSend,
     /// NET-03: the self-hosted server.

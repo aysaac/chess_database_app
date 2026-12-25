@@ -13,13 +13,14 @@
 //!
 //! An update after it finds the games that were sent.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use chess_core::game::Game;
 use chess_db::{Database, GameId, Progress};
 
-use super::sync::{Sending, Update, digest, file_of, read_links, update, write_links};
+use super::sync::{Link, Sending, Update, digest, file_of, read_links, update, write_links};
 use super::{CloudDb, Session, write};
 use crate::NetError;
 
@@ -37,6 +38,8 @@ pub struct Sent {
     pub changed: u64,
     /// Games that weren't sent, or weren't seen there, in words.
     pub problems: Vec<String>,
+    /// The account may only read the database: this many stay here.
+    pub kept: u64,
     pub cancelled: bool,
 }
 
@@ -61,6 +64,14 @@ impl Job {
 fn jobs(id: u64, db: &Mutex<Database>, add_new: bool) -> Result<Vec<Job>, NetError> {
     let mut db = db.lock().expect("db lock");
     let links = read_links(&file_of(&db))?;
+    // By game: its link to this database, and whether another has it.
+    let mut known: HashMap<&str, (Option<&Link>, bool)> = HashMap::new();
+    for (of, its) in &links.databases {
+        for l in its {
+            let k = known.entry(l.uid.as_str()).or_default();
+            if *of == id { k.0 = Some(l) } else { k.1 = true }
+        }
+    }
     let deleted: Vec<bool> = db.game_stats()?.iter().map(|g| g.deleted).collect();
     let mut jobs = Vec::new();
     for at in 0..db.count() {
@@ -68,12 +79,7 @@ fn jobs(id: u64, db: &Mutex<Database>, add_new: bool) -> Result<Vec<Job>, NetErr
             continue;
         }
         let uid = db.uid(at)?.to_string();
-        let (mut mine, mut elsewhere) = (None, false);
-        for (of, its) in &links.databases {
-            if let Some(l) = its.iter().find(|l| l.uid == uid) {
-                if *of == id { mine = Some(l) } else { elsewhere = true }
-            }
-        }
+        let (mine, elsewhere) = known.get(uid.as_str()).copied().unwrap_or_default();
         let game = match mine {
             Some(l) if l.gone || l.behind => continue,
             // Another cloud database's.
@@ -215,7 +221,8 @@ pub fn send(
         return Ok(s.done);
     }
     if !s.database()?.may_write {
-        return Err(NetError::ChessBaseRefused("the account may only read this database".into()));
+        s.done.kept = jobs(id, db, add_new)?.len() as u64;
+        return Ok(s.done);
     }
     // Sent before and still not there: they are sent again.
     if !s.waiting()?.is_empty() {

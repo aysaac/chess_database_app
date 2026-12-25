@@ -22,7 +22,7 @@
   import BoardImageMenu from "./BoardImageMenu.svelte";
   import DownloadGamesDialog from "./DownloadGamesDialog.svelte";
   import SyncDialog from "./SyncDialog.svelte";
-  import { lastUpdate } from "../sync";
+  import { syncButton } from "../sync";
   import DuplicatesDialog from "./DuplicatesDialog.svelte";
   import EngineDialog from "./EngineDialog.svelte";
   import FenDialog from "./FenDialog.svelte";
@@ -108,6 +108,19 @@
     const handle = db.info?.handle ?? null;
     untrack(() => void studySync.load(handle));
   });
+
+  // What a push would send (NET-16): counted again after anything that may
+  // have changed it.
+  let counted: number | null = null;
+  $effect(() => {
+    const handle = db.info?.handle ?? null;
+    void [db.listVersion, db.syncInfo, studySync.status, db.syncing];
+    untrack(() => {
+      db.countOutgoing(handle, handle === counted ? 700 : 100);
+      counted = handle;
+    });
+  });
+  const syncBtn = $derived(syncButton(db.syncInfo, studySync.linked, db.outgoing, Date.now()));
 
   /** Find games in the reference database, or the open one when none is set. */
   const findTarget = $derived(tree.referenceTarget);
@@ -292,6 +305,14 @@
       disabled={!db.info || db.info.games === 0}
       onclick={() => (duplicatesDialog = true)}
     />
+    <RibbonButton
+      icon="cloud-download"
+      label="Keep up to date…"
+      title="Choose what this database is connected to (a player on Lichess or Chess.com, a Lichess study, your server, ChessBase's cloud) and whether it updates when opened"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (syncDialog = true)}
+    />
   </div>
   <div class="col">
     <RibbonButton
@@ -310,30 +331,6 @@
       onclick={() => (online.dialog = true)}
     />
     <RibbonButton
-      icon="refresh-cw"
-      label="Update"
-      title={db.syncInfo?.sources.length
-        ? `Bring the new games in from this database's sources${studySync.linked ? " and what changed in its study" : ""}. ${lastUpdate(db.syncInfo, Date.now())}`
-        : studySync.linked
-          ? "Bring in what changed in the Lichess study this database is linked to. Nothing is sent: Sync does that"
-          : "This database has no sources to update from: set them with Keep up to date… or link it to a study"}
-      {compact}
-      disabled={!db.info || (!db.syncInfo?.sources.length && !studySync.linked)}
-      onclick={() => db.update()}
-    />
-  </div>
-  <!-- A column holds three small buttons (the body is 76px tall); a fourth
-       spilled over the group's caption. -->
-  <div class="col">
-    <RibbonButton
-      icon="cloud-download"
-      label="Keep up to date…"
-      title="Choose where this database gets its games (a player on Lichess or Chess.com, a Lichess study, your server, ChessBase's cloud) and whether it updates when opened, or send its changes to ChessBase's cloud"
-      {compact}
-      disabled={!db.info}
-      onclick={() => (syncDialog = true)}
-    />
-    <RibbonButton
       icon="file-up"
       label="Export PGN"
       title="Save the games of the list (filtered or all) as a PGN file"
@@ -342,6 +339,38 @@
       onclick={() => db.exportDialog()}
     />
   </div>
+  <!-- NET-16: one button for every place a database is connected to. -->
+  <RibbonDropdown
+    class="sync"
+    icon="refresh-cw"
+    label="Pull, push and sources"
+    title="Pull or push only, or choose what this database is connected to"
+    menuLabel="Update"
+    mainLabel={syncBtn.label}
+    mainTitle={syncBtn.title}
+    disabled={!db.info}
+    onmain={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
+  >
+    <button role="menuitem" title={syncBtn.title} disabled={!syncBtn.canPull || db.syncing} onclick={() => db.sync()}
+      >Update{syncBtn.canPush ? " (pull and push)" : ""}</button
+    >
+    <button
+      role="menuitem"
+      title="Bring in what's new, and send nothing"
+      disabled={!syncBtn.canPull || db.syncing}
+      onclick={() => db.sync("pull")}>Pull only</button
+    >
+    <button
+      role="menuitem"
+      title={syncBtn.pushTitle}
+      disabled={!syncBtn.canPush || db.syncing}
+      onclick={() => db.sync("push")}>{syncBtn.push}</button
+    >
+    {#if studySync.linked}
+      <button role="menuitem" onclick={() => studySync.open()}>Preview the Lichess sync…</button>
+    {/if}
+    <button role="menuitem" onclick={() => (syncDialog = true)}>Keep up to date…</button>
+  </RibbonDropdown>
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
   <div class="col">
     <RibbonButton

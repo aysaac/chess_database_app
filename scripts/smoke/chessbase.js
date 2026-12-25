@@ -95,7 +95,7 @@
     expect(db.syncInfo.lastResult === "Repertoire: 1 new game, 1 updated", db.syncInfo.lastResult);
     await shot("updated");
     // Nothing more there: another update says so.
-    await db.update();
+    await db.sync();
     expect(db.syncInfo.lastResult === "Repertoire: nothing new", db.syncInfo.lastResult);
     const keep = document.querySelector(".ribbon > .groups [aria-label^='Keep up to date']");
     expect(keep, "the ribbon's Keep up to date…");
@@ -151,7 +151,7 @@
     button("Make it in ChessBase and send", dialog()).click();
     await until(() => db.syncInfo?.lastResult === "Mine: sent 1 new game", () => "uploaded: " + db.syncInfo?.lastResult, 400);
     await shot("uploaded");
-    await db.update();
+    await db.sync();
     expect(db.syncInfo.lastResult === "Mine: nothing new" && db.info.games === 1, db.syncInfo.lastResult);
     const again = await api.chessbaseDatabases();
     expect(again.filter((d) => d.name === "Mine").length === 1, "one Mine in the cloud");

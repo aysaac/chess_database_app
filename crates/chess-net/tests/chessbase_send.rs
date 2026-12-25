@@ -283,6 +283,7 @@ fn a_database_is_made_and_one_only_shared_isnt_written_to() {
 
     b.append(&pgn(RICH));
     b.s.state.lock().unwrap().read_only = vec![ID];
-    assert!(matches!(b.try_send(), Err(NetError::ChessBaseRefused(_))));
+    let sent = b.try_send().unwrap();
+    assert_eq!((sent.added, sent.kept), (0, 1), "{sent:?}");
     assert_eq!(b.s.state.lock().unwrap().writes, [1616, 1616]);
 }

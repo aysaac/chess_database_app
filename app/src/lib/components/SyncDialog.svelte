@@ -4,7 +4,8 @@
   // study, or a database on your own server. `mode` "open" sets the open
   // database's sources; "new" (from the library) makes a database from them
   // and opens it, where its first update starts. Updates bring only the new
-  // games, when the database is opened (if it's set to) or on Update.
+  // games, when the database is opened (if it's set to) or on Update (the
+  // ribbon's, which also sends what changed here: NET-16).
   import { save } from "@tauri-apps/plugin-dialog";
   import { onMount } from "svelte";
   import { api, errorMessage } from "../api";
@@ -134,7 +135,7 @@
 
   function sendToCloud() {
     onClose();
-    void db.sendToChessBase();
+    void db.sync("push");
   }
 
   /** Makes a cloud database of the open one. */
@@ -316,7 +317,7 @@
       await api.setDbSync(handle, sources, auto, max, policy);
       await db.loadSync();
       onClose();
-      if (updateNow && sources.length) void db.update();
+      if (updateNow && sources.length) void db.sync();
     } catch (e) {
       error = errorMessage(e);
     } finally {
@@ -364,8 +365,8 @@
     {mode === "new"
       ? "Make a database that fills itself from where your games are, then keeps up with them."
       : allowed[0] === "chessBase"
-        ? "Games come from ChessBase's cloud. An update brings in the new ones and the ones changed there."
-        : "Games come from the sources below. An update brings only the new ones."}
+        ? "This database is a copy of one in ChessBase's cloud."
+        : "Games come from the sources below. Update, in the ribbon, brings in what's new."}
   </p>
 
   <fieldset>
@@ -390,8 +391,8 @@
       <legend>ChessBase</legend>
       <ChessBaseAccount bind:account={cloudAccount} />
       <p class="soft">
-        An update brings in what changed in ChessBase and sends nothing: Send does that. For your other cloud databases, use New
-        database, From ChessBase cloud.
+        Update brings in what changed in ChessBase and sends what changed here; on opening, it only brings in. For your other
+        cloud databases, use New database, From ChessBase cloud.
       </p>
     </fieldset>
     <fieldset>
@@ -556,9 +557,9 @@
           </select>
         </label>
         <p class="soft">
-          A copy on this computer. Each update also brings the games edited or deleted on the server, and sends back the
-          games you save, delete or restore here (with write access there; an edit the server can't take is kept as a new
-          game).
+          A copy on this computer. Update brings in what's new, edited or deleted on the server, and sends what you add,
+          save, delete or restore here (with write access there; an edit the server can't take is kept as a new game).
+          On opening, new games made here aren't sent.
         </p>
       {/if}
     {:else}

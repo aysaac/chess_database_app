@@ -185,6 +185,11 @@ pub struct SyncedDb {
     pub sync: DbSyncDto,
     /// Games of a server copy edited here, to send back at the next update.
     pub pending_edits: Vec<PendingEdit>,
+    /// Games made here were on their way to the server when something went
+    /// wrong, so it may have some that this copy doesn't know it has.
+    pub adding: bool,
+    /// The account may only read the server database (as of the last push).
+    pub read_only: bool,
 }
 
 /// A game of a copy of a server database (NET-03) edited here (saved,
@@ -440,6 +445,9 @@ impl Settings {
                     matches!(s, SyncSourceDto::Server { url, database, .. } if *url == e.url && *database == e.database)
                 })
             });
+            if !sources.iter().any(|s| matches!(s, SyncSourceDto::Server { .. })) {
+                (d.adding, d.read_only) = (false, false);
+            }
         }
     }
 
@@ -473,6 +481,18 @@ impl Settings {
                 let (url, database, uid) = (url.clone(), database.clone(), uid.clone());
                 d.pending_edits.push(PendingEdit { url, database, uid, base_seq: seq });
             }
+        }
+    }
+
+    /// The kept-up-to-date database at `path`, with all that's noted of it.
+    pub fn synced_db(&self, path: &Path) -> Option<&SyncedDb> {
+        self.synced_databases.iter().find(|d| d.path == path)
+    }
+
+    /// Changes what's noted of the server copy at `path`, if it's one.
+    pub fn note_server_copy(&mut self, path: &Path, change: impl FnOnce(&mut SyncedDb)) {
+        if let Some(d) = self.synced_databases.iter_mut().find(|d| d.path == path) {
+            change(d);
         }
     }
 

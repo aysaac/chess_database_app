@@ -15,6 +15,8 @@ import type { SyncModeDto } from "./bindings/SyncModeDto";
 import type { SyncPreviewDto } from "./bindings/SyncPreviewDto";
 import type { SyncReportDto } from "./bindings/SyncReportDto";
 import type { SyncTargetDto } from "./bindings/SyncTargetDto";
+import type { SyncWayDto } from "./bindings/SyncWayDto";
+import type { OutgoingDto } from "./bindings/OutgoingDto";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AnalysisDto } from "./bindings/AnalysisDto";
@@ -304,8 +306,8 @@ export const api = {
   /** Sends the database's games to a new study and links them both ways, as one job; `studySyncReport` says what it did. */
   studySyncSendNew: (handle: number, name: string, visibility: StudyVisibilityDto) =>
     invoke<number>("study_sync_send_new", { handle, name, visibility }),
-  /** Update for a linked database: brings in what changed on Lichess, as one job; sends nothing. */
-  studySyncUpdate: (handle: number) => invoke<number>("study_sync_update", { handle }),
+  /** Update, Pull or Push for a linked database, as one job without a preview. */
+  studySyncUpdate: (handle: number, way: SyncWayDto) => invoke<number>("study_sync_update", { handle, way }),
   /** What the last sync of the database did. */
   studySyncReport: (handle: number) => invoke<SyncReportDto | null>("study_sync_report", { handle }),
   /** How the database follows a study from now on. */
@@ -335,8 +337,6 @@ export const api = {
     invoke<number>("chessbase_download", { picks, folder, together, auto }),
   /** How many games of a cloud copy aren't in ChessBase as they are here (asks nobody: by the last update). */
   chessbaseUnsent: (handle: number) => invoke<ChessBaseUnsentDto>("chessbase_unsent", { handle }),
-  /** Updates a cloud copy, then sends what is edited and new here, as a job. */
-  chessbaseSend: (handle: number) => invoke<number>("chessbase_send", { handle }),
   /** Makes a new cloud database of an open one, which is its copy from then on, as a job. */
   chessbaseUpload: (handle: number, name: string, auto: boolean) =>
     invoke<number>("chessbase_upload", { handle, name, auto }),
@@ -360,8 +360,10 @@ export const api = {
     limit: number | null,
     limitPolicy: LimitPolicyDto,
   ) => invoke<DbSyncDto | null>("set_db_sync", { handle, sources, auto, limit, limitPolicy }),
-  /** Updates the database from its sources as a job; the job's message says what came. */
-  syncDatabase: (handle: number) => invoke<number>("sync_database", { handle }),
+  /** Updates the database from its sources, sends them what changed here, or both, as a job; its message says what came and went. */
+  syncDatabase: (handle: number, way: SyncWayDto) => invoke<number>("sync_database", { handle, way }),
+  /** What a push would send (asks nobody: by the last sync). */
+  syncOutgoing: (handle: number) => invoke<OutgoingDto>("sync_outgoing", { handle }),
 };
 
 export function onAnalysis(cb: (update: AnalysisDto) => void): Promise<UnlistenFn> {

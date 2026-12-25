@@ -705,7 +705,8 @@ fn update_brings_in_what_changed_on_lichess_and_sends_nothing() {
     let study = linked(&server, &db);
     let ch = chapter_of(&db, 0);
     let update = |db: &Mutex<Database>| {
-        sync::update_from_study(&client(&server), Some(&token()), db, &no_open, &NoProgress).unwrap()
+        sync::sync_linked(&client(&server), Some(&token()), db, sync::Way::Pull, &no_open, &NoProgress)
+            .unwrap()
     };
 
     // Nothing changed: it says so, and does nothing.
@@ -734,6 +735,66 @@ fn update_brings_in_what_changed_on_lichess_and_sends_nothing() {
     // A database that isn't linked says so.
     let (_d2, other) = new_db();
     add_games(&other, &[GAMES[0]]);
-    let r = sync::update_from_study(&client(&server), Some(&token()), &other, &no_open, &NoProgress);
+    let r =
+        sync::sync_linked(&client(&server), Some(&token()), &other, sync::Way::Pull, &no_open, &NoProgress);
     assert!(matches!(r, Err(chess_net::NetError::NotLinked)));
+}
+
+/// Update sends and brings in at once; Push only sends, and leaves what
+/// changed on Lichess, or on both sides, where it is.
+#[test]
+fn update_goes_both_ways_and_push_only_one() {
+    let server = server();
+    let (_dir, db) = new_db();
+    let study = linked(&server, &db);
+    let ch = chapter_of(&db, 0);
+    let go = |way| sync::sync_linked(&client(&server), Some(&token()), &db, way, &no_open, &NoProgress);
+    let unsent = || sync::unsent(&mut db.lock().unwrap()).unwrap();
+    let comment = |id, text: &str| {
+        let mut g = game(&db, id);
+        let first = g.root().children[0];
+        g.node_mut(first).comment_after = text.into();
+        db.lock().unwrap().replace(id, &g).unwrap();
+    };
+    assert_eq!(unsent(), Some((0, 0)));
+
+    server.edit_chapter(&study, &ch, |pgn| pgn.replace("2. Nf3", "2. Nf3 { Develops }"));
+    comment(1, "From here");
+    add_games(&db, &[GAMES[0]]);
+    assert_eq!(unsent(), Some((1, 1)));
+
+    let (o, left) = go(sync::Way::Push).unwrap();
+    assert_eq!((o.count(Step::Push), o.count(Step::NewHere), o.count(Step::Pull)), (1, 1, 0));
+    assert_eq!(left, 1, "the change on Lichess");
+    assert!(!write_game(&game(&db, 0)).contains("Develops"), "nothing came in");
+    assert_eq!(unsent(), Some((0, 0)));
+
+    comment(1, "Again from here");
+    let (o, left) = go(sync::Way::Both).unwrap();
+    assert_eq!((o.count(Step::Push), o.count(Step::Pull), left), (1, 1, 0));
+    assert!(write_game(&game(&db, 0)).contains("Develops"));
+    let (o, _) = go(sync::Way::Both).unwrap();
+    assert!(o.done.is_empty(), "in step: {:?}", o.done);
+
+    // Changed on Lichess but open in a tab here: left, and said so.
+    server.edit_chapter(&study, &ch, |pgn| pgn.replace("Develops", "Develops well"));
+    let open = || vec![0];
+    let (o, _) =
+        sync::sync_linked(&client(&server), Some(&token()), &db, sync::Way::Both, &open, &NoProgress)
+            .unwrap();
+    assert!(o.done.is_empty() && o.skipped.len() == 1, "{o:?}");
+    assert_eq!(go(sync::Way::Both).unwrap().0.count(Step::Pull), 1);
+
+    // Changed on both sides in the same place: Push doesn't touch it.
+    comment(0, "Mine");
+    server.edit_chapter(&study, &ch, |pgn| pgn.replace("1. e4", "1. e4 { Theirs }"));
+    let before = posts(&server).len();
+    let (o, left) = go(sync::Way::Push).unwrap();
+    assert!(o.done.is_empty() && left == 1, "{:?} {left}", o.done);
+    assert_eq!(posts(&server).len(), before);
+
+    // Following only: Push says so, and nothing counts as unsent.
+    sync::set_mode(&mut db.lock().unwrap(), &study, SyncMode::Follow).unwrap();
+    assert!(matches!(go(sync::Way::Push), Err(chess_net::NetError::OnlyFollows)));
+    assert_eq!(unsent(), None);
 }
