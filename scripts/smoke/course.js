@@ -3,6 +3,10 @@
 // a folder that isn't one, its row in the library; then in its editor window
 // the panel and a text, game links opening the right games with their
 // comments, a database link, a position set up on the board, and closing it.
+// Also what went wrong in review: following a link keeps the keyboard focus,
+// an edited game saves into its own database after a link went to another
+// one, and databases switched while one is slow to close or open end on the
+// last one asked for.
 // With a real ChessBase course linked at
 // testdata/large/courses/DemchenkoSilenceTheSicilian, every one of its links
 // into the app is followed in a window of its own.
@@ -44,6 +48,7 @@
     await until(() => b.getAttribute("aria-expanded") === "true", title + " unfolded");
   };
   const shown = (text) => $("#app").textContent.includes(text);
+  const noError = () => !shown("not found");
   const realDone = async () => (await api.uiPrefs()).values.smokeRealCourse === true;
 
   async function library() {
@@ -84,7 +89,7 @@
     }
   }
 
-  const noError = () => !shown("not found");
+
 
   async function realCourse() {
     let games = 0;
@@ -131,6 +136,38 @@
     await until(() => !course.busy, "the link followed");
     await shot("03-game");
 
+    // An edited game goes back to its own database.
+    analyses[0].focus();
+    analyses[0].click();
+    await until(() => shown("Black hits the centre.") && !course.busy, "the lesson's game again");
+    expect(document.activeElement === analyses[0], "the focus still on the link");
+    const edited = game.session;
+    await game.setHeaders({ ...game.view.headers, event: "Edited here" });
+    await section("Practice");
+    link("Tactics").click();
+    await until(() => db.info?.name === "Tactics" && !course.busy, "Tactics in the list");
+    expect(game.session === edited && game.view.dirty, "the edited game still on the board");
+    const tactics = db.info.games;
+    await game.save();
+    expect(!game.view.dirty && db.info.games === tactics, "saved, and not into Tactics");
+    await section("Chapter 1 - 2...d5");
+    $$(".course .link")[0].click();
+    await until(() => db.info?.name === "Analysis" && !course.busy, "Analysis back");
+    expect(game.session === edited && db.info.games === 3, "the same tab, and no copy of its game");
+    expect(game.view.source.db === db.info.handle, "the tab is the open database's game");
+    const { rows } = await api.listGames(db.info.handle, { key: "id", descending: false }, 0, 10);
+    expect(rows[game.view.source.game].event === "Edited here", "the edit in Analysis");
+
+    // Switching back and forth while one is slow to close, and to open.
+    const [a, t] = course.info.databases.map((d) => d.path);
+    const { closeDb, openDb } = api;
+    api.closeDb = (h) => wait(400).then(() => closeDb(h));
+    api.openDb = (p) => wait(p === a ? 300 : 0).then(() => openDb(p));
+    await Promise.all([db.open(t), db.open(a), db.open(t), db.open(a)]);
+    expect(db.info.path === a, "the last one asked for, got " + db.info.name);
+    await api.dbInfo(db.info.handle);
+    Object.assign(api, { closeDb, openDb });
+
     await section("Practice");
     link("Tactics").click();
     await until(() => db.info?.name === "Tactics" && !course.busy, "Tactics in the list");
@@ -142,12 +179,13 @@
     $(".course .close").click();
     await until(() => !$(".course"), "the course closed");
     expect(db.info?.name === "Tactics", "its database still open");
+    expect(noError(), "no error shown");
     await log("done");
   }
 
   try {
     if ($(".home")) return await library();
-    await until(() => course.info && db.info && $(".course"), "the course and a database open");
+    await until(() => course.info && db.info && !course.busy && $(".course"), "the course and a database open");
     await (course.info.title.startsWith("Sample") ? sampleCourse() : realCourse());
   } catch (e) {
     await log("FAILED: " + (e?.message ?? JSON.stringify(e)) + "\n" + (e?.stack ?? ""));

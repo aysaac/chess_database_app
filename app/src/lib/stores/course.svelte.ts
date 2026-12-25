@@ -24,6 +24,8 @@ class CourseStore {
    */
   async openTarget(path: string) {
     if (!isCoursePath(path)) return db.openAt(path);
+    // Its links wait for its database, or that would replace what they open.
+    this.busy = true;
     try {
       const info = await api.readCourse(path);
       this.info = info;
@@ -35,6 +37,8 @@ class CourseStore {
       if (start) await db.open(start.path);
     } catch (e) {
       notices.error(e);
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -68,9 +72,7 @@ class CourseStore {
 
   /** Shows a database of the course in the list, unless it's there already. */
   async #use(path: string): Promise<number> {
-    if (db.info?.path !== path) await db.open(path);
-    if (!db.info) throw new Error("The course's database didn't open.");
-    return db.info.handle;
+    return db.info?.path === path ? db.info.handle : db.open(path);
   }
 
   /** Puts the course away; its database and games stay open. */

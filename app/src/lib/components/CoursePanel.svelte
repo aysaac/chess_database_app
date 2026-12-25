@@ -31,7 +31,7 @@
     class:opened={course.opened === link}
     aria-current={course.opened === link ? "true" : undefined}
     title={HINTS[link.target.kind]}
-    disabled={course.busy}
+    aria-disabled={course.busy}
     onclick={() => course.follow(link)}
   >
     <Icon name={ICONS[link.target.kind]} size={14} />
@@ -268,8 +268,12 @@
     text-align: left;
   }
 
-  .link:hover:not(:disabled) {
+  .link:hover:not([aria-disabled="true"]) {
     border-color: var(--felt);
+  }
+
+  .link[aria-disabled="true"] {
+    cursor: progress;
   }
 
   .link.opened {

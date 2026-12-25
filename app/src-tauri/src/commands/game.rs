@@ -54,7 +54,8 @@ pub(crate) fn open(
                 break;
             }
         }
-        state.add_session(Session::new(editor, Some((handle, game))).in_page(page))?
+        let home = state.game_home(handle, &db, game);
+        state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })?
     };
     state.with_session(id, |s| Ok(game_view(id, s, true)))
 }
@@ -481,12 +482,27 @@ pub(crate) fn save(
     mode: SaveModeDto,
     handle: Option<u32>,
 ) -> AppResult<GameViewDto> {
-    let (game, source) = state.with_session(session, |s| Ok((s.editor.game().clone(), s.source)))?;
-    let new_source = match (mode, source) {
+    let (game, source, home) =
+        state.with_session(session, |s| Ok((s.editor.game().clone(), s.source, s.home.clone())))?;
+    let (new_source, home) = match (mode, source) {
+        // Its database isn't open any more: still saved there, never as
+        // another game in the one that is.
+        (SaveModeDto::Replace, Some((db_handle, id))) if state.db(db_handle).is_err() => {
+            let home = home.ok_or_else(|| AppError::not_found("the database this game came from"))?;
+            let (db, _) = state.db_at(&home.path, false)?;
+            let now = db.lock().expect("db lock").game_by_uid(home.uid)?.ok_or_else(|| {
+                AppError::invalid("this game isn't in its database any more; use Save as new to keep it")
+            })?;
+            crate::commands::sync::note_local_edits_at(state, &home.path, &db, &[now]);
+            db.lock().expect("db lock").replace(now, &game)?;
+            // Opened again meanwhile, it has a new handle.
+            let source = state.find_db(&home.path).map_or((db_handle, id), |h| (h, now));
+            (source, Some(home))
+        }
         (SaveModeDto::Replace, Some((db_handle, id))) => {
             crate::commands::sync::note_local_edits(state, db_handle, &[id]);
             state.db(db_handle)?.lock().expect("db lock").replace(id, &game)?;
-            (db_handle, id)
+            ((db_handle, id), home)
         }
         (SaveModeDto::Replace, None) => {
             return Err(AppError::invalid("this game has not been saved to a database yet"));
@@ -495,13 +511,16 @@ pub(crate) fn save(
             let db_handle = handle
                 .or(source.map(|(h, _)| h))
                 .ok_or_else(|| AppError::invalid("choose a database to save into"))?;
-            let id = state.db(db_handle)?.lock().expect("db lock").append(&game)?;
-            (db_handle, id)
+            let db = state.db(db_handle)?;
+            let mut db = db.lock().expect("db lock");
+            let id = db.append(&game)?;
+            ((db_handle, id), state.game_home(db_handle, &db, id))
         }
     };
     state.with_session(session, |s| {
         s.editor.mark_saved();
         s.source = Some(new_source);
+        s.home = home;
         Ok(game_view(session, s, true))
     })
 }
@@ -555,6 +574,51 @@ mod tests {
         assert!(view.source.is_none() && !view.dirty, "a new unsaved game");
         assert!(view.notation.is_some(), "the notation is sent");
         assert_eq!(main_line(&state, id), ["e4", "e5", "Nf3"]);
+    }
+
+    /// Following a course's links (TRN-07) leaves an edited game's database:
+    /// it's still saved there, and is that database's game when it's back.
+    #[test]
+    fn a_game_is_saved_where_it_came_from() {
+        use crate::commands::db::open_in_window;
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let path = dir.path().join("A.chessdb");
+        let mut db = chess_db::Database::create(&path).unwrap();
+        db.append(&Game::default()).unwrap();
+        db.append(&Game::default()).unwrap();
+        drop(db);
+        let event = |handle, id: u32| {
+            state.db(handle).unwrap().lock().unwrap().read_game(id).unwrap().headers.event.clone()
+        };
+        let edit = |id, event: &str| {
+            state
+                .with_session(id, |s| {
+                    s.editor.set_headers(Headers { event: event.into(), ..Headers::default() });
+                    Ok(())
+                })
+                .unwrap()
+        };
+
+        let first = open_in_window(&state, &path, "editor-1").unwrap();
+        let tab = open(&state, None, first, 1, None).unwrap().session;
+        edit(tab, "Edited");
+        state.close_in_window(first, "editor-1");
+        assert!(state.db(first).is_err());
+
+        // Closed: saved there all the same.
+        save(&state, tab, SaveModeDto::Replace, None).unwrap();
+        let again = open_in_window(&state, &path, "editor-1").unwrap();
+        assert_ne!(again, first);
+        assert_eq!((event(again, 0).as_str(), event(again, 1).as_str()), ("", "Edited"));
+        assert_eq!(state.db(again).unwrap().lock().unwrap().count(), 2, "no copy");
+
+        // Open again: the tab is its game, not a stranger's.
+        let source = state.with_session(tab, |s| Ok(s.source)).unwrap();
+        assert_eq!(source, Some((again, 1)));
+        edit(tab, "Again");
+        save(&state, tab, SaveModeDto::Replace, None).unwrap();
+        assert_eq!(event(again, 1), "Again");
     }
 
     #[test]

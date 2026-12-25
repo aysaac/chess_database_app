@@ -14,6 +14,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,6 +29,8 @@ const INDEX: &str = "data-utf8.json";
 pub const COURSE_EXTENSION: &str = "chesscourse";
 /// Our own copy of the index, in such a folder.
 const COURSE_FILE: &str = "course.json";
+/// What follows a course's name while it's being added, then the run's number.
+const BUILDING: &str = " (building) ";
 const VERSION: u32 = 1;
 
 /// A course added to the app: what `course.json` holds.
@@ -142,7 +146,14 @@ fn inside(dir: &Path, name: &str) -> Result<PathBuf, DbError> {
     if name.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(invalid(format!("the course names a file outside its folder: {name}")));
     }
-    Ok(dir.join(rel))
+    // A symbolic link in the course mustn't lead out of it either.
+    let path = dir.join(rel);
+    if let (Ok(real), Ok(dir)) = (fs::canonicalize(&path), fs::canonicalize(dir))
+        && !real.starts_with(dir)
+    {
+        return Err(invalid(format!("the course names a file outside its folder: {name}")));
+    }
+    Ok(path)
 }
 
 fn read_index(dir: &Path) -> Result<Value, DbError> {
@@ -167,8 +178,23 @@ fn read_index(dir: &Path) -> Result<Value, DbError> {
 fn file_name(title: &str) -> String {
     let clean: String =
         title.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
-    let clean = clean.trim().trim_end_matches(['.', ' ']);
-    if clean.is_empty() { "Course".to_owned() } else { clean.to_owned() }
+    // File systems allow 255 bytes, also with what's added to it.
+    let mut end = clean.len().min(120);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clean = clean[..end].trim().trim_end_matches(['.', ' ']);
+    // Windows keeps these for devices, whatever follows the first dot.
+    let stem = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    match clean {
+        "" => "Course".to_owned(),
+        _ if device => format!("_{clean}"),
+        _ => clean.to_owned(),
+    }
 }
 
 /// Where the course in `source` is, or would be, in the folder `courses`:
@@ -184,9 +210,13 @@ pub fn locate(source: &Path, courses: &Path) -> Result<(String, PathBuf, bool), 
         if !path.exists() {
             return Ok((title, path, false));
         }
-        // Another course with the same title keeps its own folder.
-        if read(&path).is_ok_and(|c| c.source_id == id && c.title == title) {
-            return Ok((title, path, true));
+        // Another course with the same title keeps its own folder. One that
+        // can't be read is an error: a second copy would hide the user's own.
+        if path.join(COURSE_FILE).exists() {
+            let course = read(&path)?;
+            if course.source_id == id && course.title == title {
+                return Ok((title, path, true));
+            }
         }
     }
     unreachable!("some name is free")
@@ -202,11 +232,12 @@ pub fn add(source: &Path, dest: &Path, progress: &dyn Progress) -> Result<Course
     let parent = dest.parent().ok_or_else(|| invalid("a course needs a folder"))?;
     let name = dest.file_name().ok_or_else(|| invalid("a course needs a name"))?.to_string_lossy();
     fs::create_dir_all(parent)?;
-    let building = parent.join(format!("{name} (building)"));
-    if building.exists() {
-        // Left by a run that didn't finish; it's ours.
-        fs::remove_dir_all(&building)?;
-    }
+    remove_abandoned(parent);
+    // Its own folder, so that two runs adding the same course can't mix
+    // theirs: the second one to finish finds `dest` taken.
+    static RUN: AtomicU32 = AtomicU32::new(0);
+    let run = RUN.fetch_add(1, Ordering::Relaxed);
+    let building = parent.join(format!("{name}{BUILDING}{}-{run}", std::process::id()));
     fs::create_dir(&building)?;
     let built = build(&index, source, &building, progress)
         .and_then(|course| fs::rename(&building, dest).map(|()| course).map_err(DbError::from));
@@ -216,6 +247,27 @@ pub fn add(source: &Path, dest: &Path, progress: &dyn Progress) -> Result<Course
         log::warn!("couldn't remove {}: {e}", building.display());
     }
     built
+}
+
+/// Removes what a run that never finished (a crash) left in `parent`: our
+/// own folders, untouched for a day, so not one another run is filling.
+fn remove_abandoned(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else { return };
+    let mark = format!(".{COURSE_EXTENSION}{BUILDING}");
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_dir())
+            .and_then(|m| m.modified().ok()?.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(24 * 60 * 60));
+        if old
+            && entry.file_name().to_string_lossy().contains(&mark)
+            && let Err(e) = fs::remove_dir_all(entry.path())
+        {
+            log::warn!("couldn't remove {}: {e}", entry.path().display());
+        }
+    }
 }
 
 /// Reads a course that [`add`] made.
@@ -386,7 +438,9 @@ fn find_game<'a>(rows: &'a [GameRow], game: &Value) -> Option<&'a GameRow> {
     };
     let (white, black) = (name("white"), name("black"));
     let date = pack_date(text(game, "date"));
-    let same = |a: &str, b: &str| a.trim_matches('?') == b.trim_matches('?');
+    // "Last,First" is "Last, First".
+    let tidy = |s: &str| s.trim_matches('?').split(',').map(str::trim).collect::<Vec<_>>().join(", ");
+    let same = |a: &str, b: &str| tidy(a) == tidy(b);
     rows.iter()
         .filter(|r| same(&r.white, &white) && same(&r.black, &black) && pack_date(&r.date) == date)
         // The first of equals: `max_by_key` takes the last.
@@ -429,7 +483,15 @@ fn parse_html(html: &str) -> Vec<Block> {
     let mut out = Text::default();
     let mut rest = html;
     while !rest.is_empty() {
-        if rest.starts_with('<') {
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.find("-->").map_or("", |at| &comment[at + 3..]);
+        } else if rest.starts_with('<')
+            && !rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+        {
+            // A "less than", not a tag.
+            out.push("<");
+            rest = &rest[1..];
+        } else if rest.starts_with('<') {
             let Some(end) = rest.find('>') else {
                 out.push(rest);
                 break;
@@ -446,7 +508,11 @@ fn parse_html(html: &str) -> Vec<Block> {
             if !closing && matches!(name.as_str(), "script" | "style") {
                 // Its content isn't text.
                 let close = format!("</{name}");
-                rest = rest.to_ascii_lowercase().find(&close).map_or("", |at| &rest[at..]);
+                rest = rest
+                    .as_bytes()
+                    .windows(close.len())
+                    .position(|w| w.eq_ignore_ascii_case(close.as_bytes()))
+                    .map_or("", |at| &rest[at..]);
                 continue;
             }
             out.tag(&name, closing);
@@ -535,7 +601,8 @@ fn unescape(s: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let known = rest.find(';').filter(|&end| end <= 10).and_then(|end| {
+        // Only as far as a name goes, or a text full of `&` takes forever.
+        let known = rest.bytes().take(11).position(|b| b == b';').and_then(|end| {
             let name = &rest[1..end];
             let c = match name {
                 "amp" => '&',
@@ -739,5 +806,76 @@ mod tests {
                 game(&course, &dest, &link.target);
             }
         }
+    }
+
+    #[test]
+    fn odd_texts_keep_their_words_and_take_no_time() {
+        let plain = |html: &str| {
+            parse_html(html).iter().flat_map(|b| &b.spans).map(|s| s.text.as_str()).collect::<String>()
+        };
+        assert_eq!(plain("if 1 < 2 then <b>bold</b> end"), "if 1 < 2 then bold end");
+        assert_eq!(plain("a<!-- x > y <b> -->b &unknown; &"), "ab &unknown; &");
+        let start = std::time::Instant::now();
+        assert_eq!(plain(&"&".repeat(1 << 20)).len(), 1 << 20);
+        assert_eq!(plain(&"<script></SCRIPT>".repeat(1 << 16)), "");
+        assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn names_are_file_names_everywhere() {
+        let long = file_name(&"Ж".repeat(125));
+        assert!(long.len() <= 120 && long.starts_with('Ж'), "{long}");
+        for (title, name) in [("aux", "_aux"), ("Con.x", "_Con.x"), ("COM1", "_COM1"), ("Comb", "Comb"), (" . ", "Course")]
+        {
+            assert_eq!(file_name(title), name);
+        }
+    }
+
+    /// The user's own copy isn't replaced by a second one because this
+    /// version can't read it.
+    #[test]
+    fn a_course_that_cant_be_read_is_not_added_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, dest, _) = locate(&sample(), dir.path()).unwrap();
+        add(&sample(), &dest, &NoProgress).unwrap();
+        let file = dest.join(COURSE_FILE);
+        let json = fs::read_to_string(&file).unwrap();
+        fs::write(&file, json.replacen("\"version\": 1", "\"version\": 99", 1)).unwrap();
+        assert!(matches!(locate(&sample(), dir.path()), Err(DbError::UnsupportedVersion(99))));
+    }
+
+    #[test]
+    fn adding_a_course_twice_at_once_makes_one_whole_course() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..20 {
+            let dest = dir.path().join(format!("{round}.{COURSE_EXTENSION}"));
+            let added = std::thread::scope(|s| {
+                let run = || s.spawn(|| add(&sample(), &dest, &NoProgress).is_ok());
+                let runs = [run(), run()];
+                runs.into_iter().map(|r| r.join().unwrap()).filter(|&ok| ok).count()
+            });
+            assert_eq!(added, 1);
+            let course = read(&dest).unwrap();
+            for link in course.sections.iter().flat_map(|s| &s.items).flat_map(|i| &i.links) {
+                if let Target::Game { database, uid } = &link.target {
+                    let mut db = Database::open(&dest.join(&course.databases[*database].file)).unwrap();
+                    assert!(db.game_by_uid(uid.parse().unwrap()).unwrap().is_some());
+                }
+            }
+        }
+        let left = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 20, "nothing left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_course_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let course = dir.path().join("course");
+        fs::create_dir(&course).unwrap();
+        fs::write(dir.path().join("secret.pgn"), "*").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret.pgn"), course.join("a.pgn")).unwrap();
+        assert!(inside(&course, "a.pgn").is_err());
+        assert!(inside(&course, "missing.pgn").is_ok(), "reading it says it's missing");
     }
 }

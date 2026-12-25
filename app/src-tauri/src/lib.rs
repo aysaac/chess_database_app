@@ -97,6 +97,7 @@ pub fn run() {
             // Its tabs went with it, and any still on its way.
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<AppState>().drop_window_sessions(window.label());
+                window.state::<AppState>().forget_window(window.label());
             }
         })
         .setup(|app| {

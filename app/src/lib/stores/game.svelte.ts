@@ -599,13 +599,14 @@ class GameStore {
   choosingSave = $state(false);
 
   /**
-   * Saves over the game it came from, or as a new game into the open
+   * Saves over the game it came from, in its own database even if another
+   * one is open by now, or a game that has none as a new one into the open
    * database; with no database open, asks where to save it.
    */
   async save() {
     const view = this.view;
     if (!view) return;
-    if (view.source && [db.info?.handle, db.reference?.info?.handle].includes(view.source.db)) {
+    if (view.source) {
       await this.#saveAs("replace", view.source.db);
     } else if (db.info) {
       await this.#saveAs("new", db.info.handle);
@@ -631,11 +632,8 @@ class GameStore {
     try {
       let handle = [db.info, db.reference?.info].find((i) => i && i.path === path)?.handle;
       if (handle === undefined) {
-        if (create) await db.create(path);
-        else await db.open(path);
-        handle = db.info?.handle;
+        handle = await (create ? db.create(path) : db.open(path));
       }
-      if (handle === undefined) return;
       if (headers) await this.setHeaders(headers);
       await this.#saveAs("new", handle);
       // The reference database's tree and index have a game more.
@@ -660,7 +658,10 @@ class GameStore {
     try {
       this.#apply(await api.saveGame(session, mode, handle));
       await db.refresh();
-      notices.show(mode === "replace" ? "Saved changes" : "Saved as a new game");
+      const here = [db.info?.handle, db.reference?.info?.handle].includes(handle);
+      notices.show(
+        mode === "new" ? "Saved as a new game" : here ? "Saved changes" : "Saved changes in the game's own database",
+      );
     } catch (e) {
       notices.error(e);
     }

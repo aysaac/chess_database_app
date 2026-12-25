@@ -76,7 +76,13 @@ pub async fn list_courses(app: AppHandle) -> AppResult<Vec<CourseInfoDto>> {
 
 #[tauri::command]
 pub async fn read_course(path: PathBuf) -> AppResult<CourseDto> {
-    blocking(move || Ok(CourseDto::new(&path, course::read(&path)?))).await
+    blocking(move || {
+        let course = course::read(&path)?;
+        // Canonical, as an open database's path is, to tell which one is shown.
+        let path = dunce::canonicalize(&path).unwrap_or(path);
+        Ok(CourseDto::new(&path, course))
+    })
+    .await
 }
 
 /// The current id of the game a course links to in the open database
