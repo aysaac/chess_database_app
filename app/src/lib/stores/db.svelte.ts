@@ -643,34 +643,48 @@ class DbStore {
   async compact() {
     const info = this.info;
     if (!info) return;
+    // Another database may be opened during any of the waits.
+    const gone = () => this.info?.handle !== info.handle;
     try {
       const done = await jobs.waitFor(await api.compactDb(info.handle));
-      if (this.info?.handle !== info.handle) return;
-      await this.renumbered(info.handle, done.state === "done");
+      if (gone()) return;
+      const after = await api.dbInfo(info.handle);
+      if (gone()) return;
+      this.quickText = "";
+      this.info = after;
+      this.order = null;
+      this.filterVersion++;
+      this.listVersion++;
+      await game.refreshSources();
+      // The warnings' game ids were renumbered too.
+      if (!gone() && this.importReport) {
+        const report = await api.importReport(info.handle);
+        if (!gone()) this.importReport = report;
+      }
+      if (!gone() && done.state === "done") void this.ensureIndex();
     } catch (e) {
       notices.error(e);
     }
   }
 
   /**
-   * After a job renumbered games (a compaction, DB-14's emptying of the
-   * clip): the list of `handle`, if it is the one shown, starts again, and
-   * the open games, in any database, follow their new ids.
+   * After a job renumbered games (DB-14's emptying of the clip): the list of
+   * `handle`, if it is the one shown, starts again, and the open games, in
+   * any database, follow their new ids.
    */
-  async renumbered(handle: number | null, indexAgain = true) {
-    if (handle !== null && this.info?.handle === handle) {
-      this.quickText = "";
-      this.info = await api.dbInfo(handle);
-      this.order = null;
-      this.filterVersion++;
-      this.listVersion++;
+  async renumbered(handle: number | null) {
+    if (handle === null || this.info?.handle !== handle) {
       await game.refreshSources();
-      // The warnings' game ids were renumbered too.
-      if (this.importReport) this.importReport = await api.importReport(handle);
-      if (indexAgain) void this.ensureIndex();
-    } else {
-      await game.refreshSources();
+      return;
     }
+    const after = await api.dbInfo(handle);
+    if (this.info?.handle !== handle) return;
+    this.quickText = "";
+    this.info = after;
+    this.order = null;
+    this.filterVersion++;
+    this.listVersion++;
+    await game.refreshSources();
   }
 
   /** Closes the open database (the game on the board stays). */
@@ -822,7 +836,8 @@ class DbStore {
       this.#importJobs.add(id);
       const done = await jobs.waitFor(id);
       this.#importJobs.delete(id);
-      if (this.info?.handle === handle) this.importReport = await api.importReport(handle);
+      const report = await api.importReport(handle);
+      if (this.info?.handle === handle) this.importReport = report;
       await this.refresh();
       if (this.sort.key !== "id") await this.setSort(this.sort, true);
       void this.ensureIndex();

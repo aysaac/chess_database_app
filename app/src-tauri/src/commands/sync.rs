@@ -299,20 +299,8 @@ fn update_study(
 /// Notes games of a database edited here (saved, deleted or restored), if
 /// it's a copy of a server database: the next update sends them back.
 /// Called before the change is written, so an update running meanwhile
-/// leaves the game as it is here rather than overwrite the edit.
-pub(crate) fn note_local_edits(state: &AppState, handle: u32, ids: &[GameId]) {
-    let Some(path) = state.list_path(handle) else { return };
-    let Ok(db) = state.db(handle) else { return };
-    note_local_edits_at(state, &path, &db, ids);
-}
-
-/// [`note_local_edits`] for a database that may not be in the list.
-pub(crate) fn note_local_edits_at(state: &AppState, path: &Path, db: &Mutex<Database>, ids: &[GameId]) {
-    note_local_edits_in(state, path, &mut db.lock().expect("db lock"), ids);
-}
-
-/// [`note_local_edits_at`] under the lock the change is then written in, so
-/// no compaction makes `ids` other games in between.
+/// leaves the game as it is here rather than overwrite the edit, and under
+/// the same lock, so no compaction makes `ids` other games in between.
 pub(crate) fn note_local_edits_in(state: &AppState, path: &Path, db: &mut Database, ids: &[GameId]) {
     if state.settings.lock().expect("settings lock").server_copy_of(path).is_none() {
         return;
