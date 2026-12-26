@@ -328,6 +328,8 @@ pub struct AppState {
     pub download: Mutex<Option<String>>,
     /// The Lichess login (NET-11), and what the study commands keep.
     pub lichess: crate::lichess::Lichess,
+    /// Lichess's opening explorer in the Reference tab (OPEN-02).
+    pub online_trees: crate::explorer::OnlineTrees,
     /// The sign-in to the self-hosted server (NET-03).
     pub server: crate::server_login::Server,
     /// The login to ChessBase's cloud (NET-15).
@@ -344,6 +346,9 @@ pub struct AppState {
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.
     pub lines: Mutex<LinesCache>,
+    /// The player dossiers made last (REF-01). Held only to read or store
+    /// them, never while taking a database lock.
+    pub dossiers: Mutex<crate::commands::dossier::Dossiers>,
     /// The Plan Explorer's counted plans (OPEN-16), held as `lines` is.
     pub plans: Mutex<PlansCache>,
     /// Searches across databases (SRCH-13) and their results. Held only to
@@ -834,6 +839,13 @@ impl AppState {
                 session.source = mapping.get(id as usize).copied().flatten().map(|new| (h, new));
             }
         }
+    }
+
+    /// The tab of `page` that shows game `id` of database `handle`.
+    pub fn session_of(&self, page: &Page, handle: u32, id: GameId) -> Option<u32> {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let shows = |s: &Session| s.source == Some((handle, id)) && s.page.as_ref() == Some(page);
+        sessions.by_id.iter().filter(|(_, s)| shows(s)).map(|(&id, _)| id).min()
     }
 
     /// The engine started last for a training (TRN-03), while it runs, for

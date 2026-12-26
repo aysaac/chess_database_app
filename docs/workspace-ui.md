@@ -664,7 +664,7 @@ at a time, most played first, whether they come on the next move or later.
 | T-2 | Reference tab sub-tabs Popularity and Endgames, as in ChessBase. Popularity likely shows how often lines were played over the years; Endgames, which endgames games from here reach. Ask the user what each should show before building them | OPEN-15 (new, P3) |
 | T-3 | Favourite databases: star a database; the reference dropdown lists favourites first, then recent | DB-07 |
 | T-4 | Opening tree vs Reference tab: decide what each is for (merge them, or give the tree another job). The user will clarify | Catalog §6, question 6 |
-| T-5 | More panel tabs from ChessBase (Replay training, TRN-03, and Plan explorer, OPEN-16, are built): Table (UI-13), Score sheet, LiveBook (OPEN-02), Openings book (IO-06: done, the Book tab; editing it is OPEN-03), Tablebase (NET-07: done, online lookup; ENG-08 adds local Syzygy), My moves (OPEN-05) | Several |
+| T-5 | More panel tabs from ChessBase (Replay training, TRN-03, and Plan explorer, OPEN-16, are built): Table (UI-13), Score sheet, LiveBook (OPEN-02: done, as sources of the Reference tab), Openings book (IO-06: done, the Book tab; editing it is OPEN-03), Tablebase (NET-07: done, online lookup; ENG-08 adds local Syzygy), My moves (OPEN-05) | Several |
 
 ## Checks for every step
 

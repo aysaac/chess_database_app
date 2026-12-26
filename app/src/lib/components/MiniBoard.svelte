@@ -4,46 +4,46 @@
   // steps through a game or a line on its own, starting from the
   // main board's position. It never changes the main board, and goes back
   // to its position whenever the main board moves. ←/→ (and Home/End) step
-  // while it has the focus.
+  // while it has the focus. The player dossier (REF-01) has one too, for the
+  // position of its own tree: the store's `home` says what it follows.
   import { onMount } from "svelte";
   import { Chessground } from "@lichess-org/chessground";
   import type { Api } from "@lichess-org/chessground/api";
   import type { Key } from "@lichess-org/chessground/types";
   import { figurine } from "../format";
-  import { game } from "../stores/game.svelte";
-  import { moveLabel, type MiniStore } from "../stores/mini.svelte";
+  import { moveLabel, type MiniSource } from "../stores/mini.svelte";
 
-  let { store }: { store: MiniStore } = $props();
+  let { store }: { store: MiniSource } = $props();
 
   // The board is the largest square that fits its area, between these, above
   // the caption and the buttons (keep CHROME in step with the CSS below).
   const MIN = 120;
   const MAX = 280;
   const CHROME = 8 + 6 + 20 + 6 + 30 + 8; // padding, gap, caption, gap, buttons, padding
-  const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
   let area: HTMLDivElement;
   let el: HTMLDivElement;
   let cg: Api | undefined = $state();
   let size = $state(MIN);
 
-  // A game or line loaded at another position of the main board is stale.
-  const mini = $derived(store.mini && store.mini.fen === game.view?.fen ? store.mini : null);
+  // A game or line loaded at another position than the one followed is stale.
+  const home = $derived(store.home);
+  const mini = $derived(store.mini && store.mini.fen === home.fen ? store.mini : null);
   const shown = $derived(mini ? mini.positions[mini.index] : null);
-  const fen = $derived(shown?.fen ?? game.view?.fen ?? START);
+  const fen = $derived(shown?.fen ?? home.fen);
   const lastMove = $derived(
-    shown ? (shown.uci ? [shown.uci.slice(0, 2), shown.uci.slice(2, 4)] : undefined) : (game.view?.lastMove ?? undefined),
+    shown ? (shown.uci ? [shown.uci.slice(0, 2), shown.uci.slice(2, 4)] : undefined) : (home.lastMove ?? undefined),
   );
   const atStart = $derived(!mini || mini.index === 0);
   const atEnd = $derived(!mini || mini.index === mini.positions.length - 1);
 
   const caption = $derived.by(() => {
-    if (!mini || !shown) return "The position on the board";
+    if (!mini || !shown) return home.caption;
     const where = shown.san
       ? figurine(moveLabel(shown))
       : mini.kind === "game" && mini.start > 0
         ? "Start"
-        : "The board's position";
+        : home.start;
     return `${where} · ${mini.title}`;
   });
 
@@ -77,7 +77,7 @@
   });
 
   $effect(() => {
-    cg?.set({ fen, orientation: game.orientation, lastMove: lastMove as Key[] | undefined });
+    cg?.set({ fen, orientation: home.orientation, lastMove: lastMove as Key[] | undefined });
   });
 
   function onKey(e: KeyboardEvent) {
@@ -121,8 +121,8 @@
         <svg viewBox="0 0 16 16"><path d="M3 3v10l7-5zM11 3h2v10h-2z" /></svg>
       </button>
       <button
-        aria-label="Back to the board's position"
-        title="Back to the main board's position"
+        aria-label={home.back}
+        title={home.backTitle}
         disabled={!mini}
         onclick={() => store.reset()}
       >

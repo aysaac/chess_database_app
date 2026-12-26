@@ -184,7 +184,7 @@ Two sides of one program:
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
 | OPEN-01 | Opening explorer/tree for current position from any DB: moves, #games, score %, draw %, avg Elo, performance, last played | CB+FR | P1 | SRCH-04, DB-13 | Most-used panel in practice |
-| OPEN-02 | Online trees (Lichess masters + Lichess players DB; CB "Live Book" / 6B Lichess games) | CB | P2 | NET-01 | Free replacement for Mega + Live Book |
+| OPEN-02 | Online trees (Lichess masters + Lichess players DB; CB "Live Book" / 6B Lichess games) | CB | P2 | NET-01 | Done (2026-12-25): sources of the Reference tab next to the database: Lichess's masters, and all its players by time control and rating (needs the Lichess login). Moves, top games, mini board, open a game. Free replacement for Mega + Live Book; ChessBase's own online database has no documented API, so it isn't used |
 | OPEN-03 | Opening-book authoring: create from DB, edit weights, mark moves main/good/bad/forbidden | CB+FR | P2 | IO-06, OPEN-01 | Needed for engine play & matches |
 | OPEN-04 | Book learning & tournament-book settings (variety, optimize) | FR | P4 | OPEN-03 | |
 | OPEN-05 | **Repertoire DB**: mark lines as mine (per color); highlight in tree/notation | CB | P2 | OPEN-01 | CB18 "My Moves" (cloud) |
@@ -239,7 +239,7 @@ Two sides of one program:
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| REF-01 | Player dossier: results, openings per color (tree), score by year, top opponents, best games | CB | P2 | DB-04, SRCH-04 | |
+| REF-01 | Player dossier: results, openings per color (tree), score by year, top opponents, best games | CB | P2 | DB-04, SRCH-04 | Built (2026-12-25): a dialog opened from a player's name in the game header, the game list's menu and the Players list. Overview: results with each colour with average opponent and FIDE performance (as in DB-16: forfeits and opponents without an Elo left out), score by year, the 100 opponents met most, each opening their own dossier. Openings: the player's tree with either colour, by any move order, with the strongest games and a mini board; the score is the player's whoever is to move. Best games: the 100 wins against the strongest opponents. Goes by the name as the database spells it: other spellings are other players until merged (DB-09). `chess-db` `dossier.rs` |
 | REF-02 | **Opponent preparation**: collect games (local + online), per-color repertoire tree, weak lines, recent changes | CB | P2 | REF-01, NET-01 | Main reason club players buy CB |
 | REF-03 | Rating-list import (FIDE) & Elo history graphs | CB | P3 | DB-04 | |
 | REF-04 | Player encyclopedia: photos, bios, titles, FIDE IDs | CB | P5 | REF-03 | Content/licensing problem, not code |

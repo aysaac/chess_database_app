@@ -5,7 +5,7 @@ use chess_core::notation;
 use chess_core::pgn::{PgnReader, PgnWarning, write_game};
 use chess_core::position;
 use chess_core::shakmaty::{Position, Role, Square};
-use chess_db::PreparedGame;
+use chess_db::{Database, PreparedGame};
 use tauri::{State, Webview};
 
 use crate::dto::{
@@ -41,24 +41,34 @@ pub(crate) fn open(
     ply: Option<u32>,
 ) -> AppResult<GameViewDto> {
     let db = state.db(handle)?;
-    let id = {
-        // The session is added before the database's lock is let go: a
-        // delete of duplicates (DB-08) leaves the groups whose kept game is
-        // open in a tab, looked up under that lock, so a kept game is
-        // either open by then (and left as it is) or read after it was
-        // filled in. Read before and opened after, saving the tab would
-        // write over what it took from its deleted copies (R5-1).
-        let db = db.lock().expect("db lock");
-        let mut editor = GameEditor::new(db.read_game(game)?);
-        for _ in 0..ply.unwrap_or(0) {
-            if !editor.forward() {
-                break;
-            }
-        }
-        let home = state.game_home(handle, &db, game);
-        state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })?
-    };
+    let id = open_in(state, page, handle, &db.lock().expect("db lock"), game, ply)?;
     state.with_session(id, |s| Ok(game_view(id, s, true)))
+}
+
+/// Adds the session of a game of `db`, which is `handle`, and returns its id.
+///
+/// The session is added before the database's lock is let go: a delete of
+/// duplicates (DB-08) leaves the groups whose kept game is open in a tab,
+/// looked up under that lock, so a kept game is either open by then (and
+/// left as it is) or read after it was filled in. Read before and opened
+/// after, saving the tab would write over what it took from its deleted
+/// copies (R5-1).
+pub(crate) fn open_in(
+    state: &AppState,
+    page: Option<Page>,
+    handle: u32,
+    db: &Database,
+    game: u32,
+    ply: Option<u32>,
+) -> AppResult<u32> {
+    let mut editor = GameEditor::new(db.read_game(game)?);
+    for _ in 0..ply.unwrap_or(0) {
+        if !editor.forward() {
+            break;
+        }
+    }
+    let home = state.game_home(handle, db, game);
+    state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })
 }
 
 /// Starts a new game, from `fen` if given, in a new session: a tab of the

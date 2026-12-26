@@ -3,13 +3,15 @@
 //! main line and lines (`reference_lines`, a job for common positions), and
 //! a game's main line for the mini board (`game_line`).
 
+use std::sync::MutexGuard;
+
 use chess_core::notation::{san, uci};
 use chess_core::openings;
 use chess_core::position;
 use chess_core::shakmaty::{Chess, Move, Position};
 use chess_db::reference::LINES_JOB_GAMES;
 use chess_db::{
-    Line, NoProgress, ReferenceLines, ReferenceOverview, TopGame, find_position, game_mainline,
+    Database, Line, NoProgress, ReferenceLines, ReferenceOverview, TopGame, find_position, game_mainline,
     reference_lines as count_lines, reference_overview,
 };
 use tauri::{AppHandle, Manager, State};
@@ -137,6 +139,19 @@ pub(crate) fn positions(start: &Chess, moves: &[Move]) -> Vec<LinePositionDto> {
     out
 }
 
+/// After how many of `moves` from `start` the position with the hash
+/// `target` is first on the board (compared as the index does).
+pub(crate) fn reaches(start: &Chess, moves: &[Move], target: u64) -> Option<u32> {
+    let mut pos = start.clone();
+    if position::hash(&pos) == target {
+        return Some(0);
+    }
+    moves.iter().zip(1..).find_map(|(&m, ply)| {
+        pos.play_unchecked(m);
+        (position::hash(&pos) == target).then_some(ply)
+    })
+}
+
 fn line_dto(pos: &Chess, line: &Line) -> ReferenceLineDto {
     let s = &line.stats;
     ReferenceLineDto {
@@ -243,25 +258,17 @@ pub async fn game_line(
 }
 
 fn line_of_game(state: &AppState, handle: u32, game: u32, session: u32) -> AppResult<GameLineDto> {
-    let target = position::hash(&position_of(state, session)?);
+    let pos = position_of(state, session)?;
     let db = state.db(handle)?;
-    let db = db.lock().expect("db lock");
+    line_to(db.lock().expect("db lock"), game, &pos)
+}
+
+/// A game's main line as positions, with where it reaches `pos`.
+pub(crate) fn line_to(db: MutexGuard<'_, Database>, game: u32, pos: &Chess) -> AppResult<GameLineDto> {
+    let target = position::hash(pos);
     let row = db.row(game)?;
     let (start, moves) = game_mainline(&db, game)?;
     drop(db);
-    let positions = positions(&start, &moves);
-    // The same position as the board's, as the index compares them.
-    let mut pos = start;
-    let mut at = (position::hash(&pos) == target).then_some(0);
-    for (i, &m) in moves.iter().enumerate() {
-        if at.is_some() {
-            break;
-        }
-        pos.play_unchecked(m);
-        if position::hash(&pos) == target {
-            at = Some(i as u32 + 1);
-        }
-    }
     Ok(GameLineDto {
         id: row.id,
         year: year_of(&row.date),
@@ -271,8 +278,8 @@ fn line_of_game(state: &AppState, handle: u32, game: u32, session: u32) -> AppRe
         black_elo: row.black_elo,
         result: row.result.as_str().to_owned(),
         event: row.event,
-        positions,
-        start: at.unwrap_or(0),
+        positions: positions(&start, &moves),
+        start: reaches(&start, &moves, target).unwrap_or(0),
     })
 }
 
@@ -282,7 +289,7 @@ mod tests {
     use crate::state::{DbUse, Session};
     use chess_core::game::{Game, GameEditor};
     use chess_core::pgn::read_pgn_str;
-    use chess_db::{Database, update_position_index};
+    use chess_db::update_position_index;
 
     #[test]
     fn surnames() {

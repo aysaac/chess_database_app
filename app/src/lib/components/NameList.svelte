@@ -3,8 +3,10 @@
   import type { NameListDto } from "../bindings/NameListDto";
   import type { NameRowDto } from "../bindings/NameRowDto";
   import { api } from "../api";
+  import { hasDossier } from "../dossier";
   import { formatCount } from "../format";
   import { db } from "../stores/db.svelte";
+  import { dossier } from "../stores/dossier.svelte";
   import { notices } from "../stores/notify.svelte";
   import CrossTableDialog from "./CrossTableDialog.svelte";
   import Modal from "./Modal.svelte";
@@ -107,6 +109,14 @@
     <span class="spacer"></span>
     <button disabled={!data?.rows.length} onclick={() => show(data?.rows[selected])}>Show games</button>
     <button disabled={!data?.rows.length} title="F2" onclick={() => startRename(data?.rows[selected])}>Rename…</button>
+    {#if kind === "player"}
+      {@const row = data?.rows[selected]}
+      <button
+        disabled={!row || !hasDossier(row.name)}
+        title="Results, openings, opponents and best games of the selected player"
+        onclick={() => row && db.info && dossier.show(db.info.handle, row.name)}>Dossier</button
+      >
+    {/if}
     {#if kind === "event"}
       <button
         disabled={!data?.rows.length}

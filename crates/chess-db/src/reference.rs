@@ -267,7 +267,7 @@ fn best_players(db: &Database, mut candidates: Vec<u64>, white: bool) -> Result<
 }
 
 /// The first [`TOP_GAMES`] of `keys` (see [`top_key`]), read.
-fn top_games(db: &Database, mut keys: Vec<u128>) -> Result<Vec<TopGame>, DbError> {
+pub(crate) fn top_games(db: &Database, mut keys: Vec<u128>) -> Result<Vec<TopGame>, DbError> {
     if keys.len() > TOP_GAMES {
         keys.select_nth_unstable_by(TOP_GAMES - 1, |a, b| b.cmp(a));
         keys.truncate(TOP_GAMES);

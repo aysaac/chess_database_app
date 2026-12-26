@@ -39,10 +39,16 @@ import type { CourseDto } from "./bindings/CourseDto";
 import type { CourseInfoDto } from "./bindings/CourseInfoDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
+import type { DossierGameDto } from "./bindings/DossierGameDto";
+import type { DossierReplyDto } from "./bindings/DossierReplyDto";
+import type { DossierTreeDto } from "./bindings/DossierTreeDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
 import type { DroppedFileDto } from "./bindings/DroppedFileDto";
 import type { DuplicatesDto } from "./bindings/DuplicatesDto";
 import type { EngineDto } from "./bindings/EngineDto";
+import type { ExplorerAnswerDto } from "./bindings/ExplorerAnswerDto";
+import type { ExplorerQueryDto } from "./bindings/ExplorerQueryDto";
+import type { ExplorerSourceDto } from "./bindings/ExplorerSourceDto";
 import type { FenCheckDto } from "./bindings/FenCheckDto";
 import type { GameLineDto } from "./bindings/GameLineDto";
 import type { GamePage } from "./bindings/GamePage";
@@ -212,6 +218,21 @@ export const api = {
   /** Limits the list to one edition of an event (DB-16's Show games). */
   showEditionGames: (handle: number, event: number, edition: number) =>
     invoke<DbInfoDto>("show_edition_games", { handle, event, edition }),
+  /** A player's dossier (REF-01), or the job making it; `fresh` off takes what that job made. */
+  playerDossier: (handle: number, name: string, fresh: boolean) =>
+    invoke<DossierReplyDto>("player_dossier", { handle, name, fresh }),
+  /**
+   * What a player plays with one colour after `moves` (UCI) from the usual
+   * start. This and the next two take the dossier's `compactions`, and fail
+   * with "changed" if its games were renumbered since.
+   */
+  dossierTree: (handle: number, name: string, compactions: number, white: boolean, moves: string[]) =>
+    invoke<DossierTreeDto>("dossier_tree", { handle, name, compactions, white, moves }),
+  dossierGameLine: (handle: number, game: number, compactions: number, moves: string[]) =>
+    invoke<GameLineDto>("dossier_game_line", { handle, game, compactions, moves }),
+  dossierOpenGame: async (handle: number, game: number, compactions: number, ply: number, newTab: boolean) =>
+    invoke<DossierGameDto>("dossier_open_game", { page: await pageNumber(), handle, game, compactions, ply, newTab }),
+  showPlayerGames: (handle: number, name: string) => invoke<DbInfoDto>("show_player_games", { handle, name }),
   updateIndex: (handle: number) => invoke<number | null>("update_index", { handle }),
   /** Checks that a file is a Polyglot opening book (IO-06). */
   openBook: (path: string) => invoke<BookInfoDto>("open_book", { path }),
@@ -238,6 +259,15 @@ export const api = {
     invoke<TopGameDto[]>("plan_games", { handle, session, moves, plan }),
   gameLine: (handle: number, game: number, session: number) =>
     invoke<GameLineDto>("game_line", { handle, game, session }),
+  /** What an online database has at the board's position (OPEN-02); gives up this window's lookup before. */
+  explorerTree: (session: number, query: ExplorerQueryDto) =>
+    invoke<ExplorerAnswerDto>("explorer_tree", { session, query }),
+  explorerStop: (treeOnly = false) => invoke<void>("explorer_stop", { treeOnly }),
+  /** Null when this window asked for another game meanwhile (so is the next one). */
+  explorerGamePgn: (source: ExplorerSourceDto, id: string) =>
+    invoke<string | null>("explorer_game_pgn", { source, id }),
+  explorerGameLine: (session: number, source: ExplorerSourceDto, id: string) =>
+    invoke<GameLineDto | null>("explorer_game_line", { session, source, id }),
 
   openGame: async (handle: number, game: number, ply: number | null = null) =>
     invoke<GameViewDto>("open_game", { page: await pageNumber(), handle, game, ply }),

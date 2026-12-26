@@ -3,6 +3,8 @@
   import { figurine, formatCount, formatEval, formatNps } from "../format";
   import { analysis } from "../stores/analysis.svelte";
   import { game } from "../stores/game.svelte";
+  import { positionAfter } from "../pvPosition";
+  import PvPreview from "./PvPreview.svelte";
 
   const current = $derived(analysis.current);
   const status = $derived(analysis.status);
@@ -11,6 +13,70 @@
   // Who would pass, and who gets the extra move (ENG-07).
   const mover = $derived(game.view?.turn === "black" ? "Black" : "White");
   const opponent = $derived(mover === "White" ? "Black" : "White");
+
+  // ENG-06: the move of a line the pointer or the keyboard focus is on. The
+  // preview is worked out from the line as it is now, so an engine update
+  // changes (or, when the line got shorter or is gone, removes) it.
+  let hover = $state<{ multipv: number; index: number; el: HTMLElement } | null>(null);
+  const preview = $derived.by(() => {
+    if (!hover || !current) return null;
+    const line = current.lines.find((l) => l.multipv === hover!.multipv);
+    if (!line) return null;
+    const step = positionAfter(
+      current.fen,
+      line.moves.map((m) => m.uci),
+      hover.index,
+    );
+    return step ? { step, el: hover.el, label: line.moves[hover.index].san } : null;
+  });
+
+  function showPreview(e: Event, multipv: number, index: number) {
+    hover = { multipv, index, el: e.currentTarget as HTMLElement };
+  }
+
+  function hidePreview() {
+    hover = null;
+  }
+
+  // Bumped when a scroll moved a move the preview is still on.
+  let tick = $state(0);
+
+  // Any scroll (the line's own, when focus brings a cut-off move into view,
+  // or the panel's): the preview follows a move that's still hovered or
+  // focused, and goes when the pointer is no longer on it.
+  function onScroll() {
+    if (!hover) return;
+    const el = hover.el;
+    if (el.isConnected && (el === document.activeElement || el.matches(":hover")) && visibleInClips(el)) tick++;
+    else hidePreview();
+  }
+
+  // Whether the move is inside what its line and its panel show of it: the
+  // preview is fixed, so it would float over other panels once the move was
+  // scrolled out of sight.
+  function visibleInClips(el: HTMLElement): boolean {
+    const r = el.getBoundingClientRect();
+    for (const clip of [el.closest(".pv"), el.closest(".panel")]) {
+      if (!clip) continue;
+      const c = clip.getBoundingClientRect();
+      if (r.right <= c.left || r.left >= c.right || r.bottom <= c.top || r.top >= c.bottom) return false;
+    }
+    return true;
+  }
+
+  // The pointer left a move: the preview goes back to the focused move, if any.
+  function leavePreview() {
+    const f = document.activeElement;
+    if (f instanceof HTMLElement && f.dataset.pvIndex !== undefined) {
+      hover = { multipv: Number(f.dataset.pvLine), index: Number(f.dataset.pvIndex), el: f };
+    } else hidePreview();
+  }
+
+  // A line that was redrawn without its move leaves nothing to follow.
+  $effect(() => {
+    void current;
+    if (hover && !hover.el.isConnected) hover = null;
+  });
 
   function boundMark(line: PvLineDto): string {
     return line.bound === "lower" ? "≥" : line.bound === "upper" ? "≤" : "";
@@ -64,8 +130,14 @@
         <span class="pv"
           >{#each line.moves as m, i (i)}<button
               class="pvmove"
-              title="Play up to this move"
+              data-pv-line={line.multipv}
+              data-pv-index={i}
+              title={hover ? undefined : "Play up to this move"}
               onclick={() => analysis.playLine(line, i)}
+              onpointerenter={(e) => showPreview(e, line.multipv, i)}
+              onpointerleave={leavePreview}
+              onfocus={(e) => showPreview(e, line.multipv, i)}
+              onblur={hidePreview}
               >{#if m.white || i === 0}<span class="num">{m.moveNumber}{m.white ? "." : "…"}</span>{/if}{figurine(
                 m.san,
               )}</button
@@ -114,6 +186,22 @@
     </p>
   {/if}
 </section>
+
+<!-- A scroll moves the preview with its move; a resize or Escape closes it. -->
+<svelte:window
+  onresize={hidePreview}
+  onscrollcapture={onScroll}
+  onkeydown={(e) => e.key === "Escape" && hover && hidePreview()}
+/>
+{#if preview}
+  <PvPreview
+    step={preview.step}
+    anchor={preview.el}
+    orientation={game.orientation}
+    label={preview.label}
+    {tick}
+  />
+{/if}
 
 <style>
   /* Under its own tab (UI-04), filling its group. */

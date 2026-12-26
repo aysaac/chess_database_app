@@ -9,6 +9,8 @@ pub mod chessbase;
 pub mod course;
 /// Files dropped on a window (IO-09).
 pub mod drop;
+/// Lichess's opening explorer (OPEN-02).
+pub mod explorer;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
 /// Material search (SRCH-06).
@@ -1470,6 +1472,129 @@ pub struct GameLineDto {
     /// The first of `positions` that is the position on the board (0 when
     /// the game's main line doesn't reach it).
     pub start: u32,
+}
+
+/// A score from one player's side (REF-01).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierScoreDto {
+    pub games: u32,
+    pub wins: u32,
+    pub draws: u32,
+    pub losses: u32,
+    /// Games without a result: they don't count for the score.
+    pub unfinished: u32,
+    /// Points per game with a result, 0…1.
+    pub score: Option<f64>,
+    /// Over `rated_games`, like the performance (FIDE).
+    pub avg_opponent: Option<u16>,
+    pub performance: Option<i32>,
+    /// Games with a result against an opponent with an Elo, without forfeits.
+    pub rated_games: u32,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierYearDto {
+    /// None: the games without a year.
+    pub year: Option<u16>,
+    pub score: DossierScoreDto,
+    /// The player's average Elo in the year's games.
+    pub elo: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierOpponentDto {
+    pub name: String,
+    pub score: DossierScoreDto,
+    pub last_year: Option<u16>,
+}
+
+/// An Elo and the year of the game it's from.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierEloDto {
+    pub elo: u16,
+    pub year: Option<u16>,
+}
+
+/// A player's dossier (REF-01), without the openings (`DossierTreeDto`).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierDto {
+    pub name: String,
+    /// The database's number of compactions: another number means other
+    /// games have these ids. Sent back with every id from here or the tree.
+    #[ts(type = "number")]
+    pub compactions: u64,
+    /// The database's state: the same number means nothing changed.
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub all: DossierScoreDto,
+    pub white: DossierScoreDto,
+    pub black: DossierScoreDto,
+    /// Newest first; the games without a year last.
+    pub years: Vec<DossierYearDto>,
+    /// Most games first; `opponent_count` says how many there are in all.
+    pub opponents: Vec<DossierOpponentDto>,
+    pub opponent_count: u32,
+    /// Wins, against the strongest opponent first; `win_count` in all.
+    pub best_games: Vec<TopGameDto>,
+    pub win_count: u32,
+    /// In their latest game with an Elo.
+    pub elo: Option<DossierEloDto>,
+    pub peak_elo: Option<DossierEloDto>,
+}
+
+/// The dossier, or the job making it (ask again when it's done).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum DossierReplyDto {
+    Ready {
+        dossier: Box<DossierDto>,
+    },
+    Job {
+        #[ts(type = "number")]
+        job: u64,
+    },
+}
+
+/// A game opened from a dossier.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum DossierGameDto {
+    /// It's open in this tab already.
+    Tab {
+        session: u32,
+    },
+    Opened {
+        view: Box<GameViewDto>,
+    },
+}
+
+/// What a player plays and meets at a position with one colour (REF-01).
+/// In the rows the score is the player's, and `avgElo` their opponents',
+/// whoever is to move.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierTreeDto {
+    /// The start position, then one per move that leads to this one.
+    pub path: Vec<LinePositionDto>,
+    pub opening: Option<OpeningDto>,
+    pub total: TreeRowDto,
+    pub moves: Vec<TreeRowDto>,
+    pub top_games: Vec<TopGameDto>,
+    /// Some games couldn't be checked for the position.
+    pub partial: bool,
 }
 
 /// Which name table: players, events (tournaments), sites or annotators.
