@@ -398,8 +398,14 @@ pub(crate) fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
 /// The format version and id in `dir`'s `db.meta`, if it's a database this
 /// version can open.
 pub(crate) fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
-    let meta =
-        std::fs::read_to_string(dir.join(META_FILE)).map_err(|_| DbError::NotADatabase(dir.to_path_buf()))?;
+    // Only a missing or unreadable-as-text `db.meta` says it isn't a
+    // database; a permission or sharing error is an error to report.
+    let meta = std::fs::read_to_string(dir.join(META_FILE)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData => {
+            DbError::NotADatabase(dir.to_path_buf())
+        }
+        _ => DbError::Io(e),
+    })?;
     let mut lines = meta.lines();
     let version = lines
         .next()

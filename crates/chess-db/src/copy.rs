@@ -9,7 +9,7 @@
 
 use std::sync::Mutex;
 
-use crate::{Database, DbError, GameId, Progress};
+use crate::{Database, DbError, GameId, GameRow, Progress};
 
 /// Games per commit to the target, and per read lock on the source.
 const CHUNK: usize = 2_000;
@@ -63,6 +63,28 @@ pub struct OnceSummary {
     pub differ: u64,
 }
 
+/// Passes cancellation on and nothing else: [`copy_games_once`] reports its
+/// own progress.
+struct CancelOnly<'a>(&'a dyn Progress);
+
+impl Progress for CancelOnly<'_> {
+    fn report(&self, _: u64, _: u64) {}
+    fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
+/// Whether `source`'s game `id` and `target`'s game `there` differ: the
+/// stored bytes or what the list shows (medals and the deleted mark aside).
+fn differs(source: &Database, id: GameId, target: &Database, there: GameId) -> Result<bool, DbError> {
+    if source.read_blob(id)? != target.read_blob(there)? {
+        return Ok(true);
+    }
+    let (a, b) = (source.row(id)?, target.row(there)?);
+    Ok(GameRow { id: 0, deleted: false, medals: Default::default(), ..a }
+        != GameRow { id: 0, deleted: false, medals: Default::default(), ..b })
+}
+
 /// [`copy_games`] for a collecting database (DB-14's clip): a game that
 /// `target` already holds a live copy of, which names the game's permanent
 /// id as its origin, isn't copied again, nor is one asked for twice. A copy
@@ -70,9 +92,15 @@ pub struct OnceSummary {
 /// says which side changed. A copy marked as deleted in `target` doesn't
 /// count, so the game can be added again. The caller must keep other
 /// writers to `target` out meanwhile.
+///
+/// `ids` were chosen when `source` had been compacted `compactions` times
+/// ([`Database::compactions`]); if it was since, they may name other games,
+/// and nothing is copied. Works in chunks, with the databases unlocked and
+/// cancellation checked between them.
 pub fn copy_games_once(
     source: &Mutex<Database>,
     ids: &[GameId],
+    compactions: u64,
     target: &Mutex<Database>,
     progress: &dyn Progress,
 ) -> Result<OnceSummary, DbError> {
@@ -81,33 +109,55 @@ pub fn copy_games_once(
     }
     let present = target.lock().expect("db lock").live_games_by_origin()?;
     let mut seen = std::collections::HashSet::new();
-    let mut fresh = Vec::with_capacity(ids.len());
-    let mut differ = 0;
-    {
-        let db = source.lock().expect("db lock");
-        for &id in ids {
-            // A game marked as deleted is left to `copy`, which counts it.
-            if db.record(id)?.is_deleted() {
-                fresh.push(id);
-                continue;
+    let mut out = OnceSummary::default();
+    let total = ids.len() as u64;
+    let mut done = 0;
+    for chunk in ids.chunks(CHUNK) {
+        if progress.is_cancelled() {
+            out.copy.cancelled = true;
+            break;
+        }
+        let mut fresh = Vec::with_capacity(chunk.len());
+        {
+            let db = source.lock().expect("db lock");
+            if db.compactions() != compactions {
+                return Err(DbError::Invalid(
+                    "the games were renumbered meanwhile: select them again".into(),
+                ));
             }
-            let uid = db.uid(id)?;
-            if !seen.insert(uid) {
-                continue;
-            }
-            match present.get(&uid) {
-                None => fresh.push(id),
-                Some(&there) => {
-                    if db.read_game(id)? != target.lock().expect("db lock").read_game(there)? {
-                        differ += 1;
+            for &id in chunk {
+                // A game marked as deleted is left to `copy`, which counts it.
+                if db.record(id)?.is_deleted() {
+                    fresh.push(id);
+                    continue;
+                }
+                let uid = db.uid(id)?;
+                if !seen.insert(uid) {
+                    out.already_there += 1;
+                    continue;
+                }
+                match present.get(&uid) {
+                    None => fresh.push(id),
+                    Some(&there) => {
+                        out.already_there += 1;
+                        if differs(&db, id, &target.lock().expect("db lock"), there)? {
+                            out.differ += 1;
+                        }
                     }
                 }
             }
         }
+        let part = copy(source, &fresh, target, true, &CancelOnly(progress))?;
+        out.copy.copied.extend(part.copied);
+        out.copy.skipped_deleted += part.skipped_deleted;
+        out.copy.cancelled |= part.cancelled;
+        if part.cancelled {
+            break;
+        }
+        done += chunk.len() as u64;
+        progress.report(done, total);
     }
-    let already_there = (ids.len() - fresh.len()) as u64;
-    let copy = copy(source, &fresh, target, true, progress)?;
-    Ok(OnceSummary { copy, already_there, differ })
+    Ok(out)
 }
 
 fn copy(
@@ -209,7 +259,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = fixture_db(dir.path(), "Source");
         let target = Mutex::new(Database::create(&dir.path().join("Clip")).unwrap());
-        let once = |ids: &[GameId]| copy_games_once(&source, ids, &target, &NoProgress).unwrap();
+        let once = |ids: &[GameId]| {
+            copy_games_once(&source, ids, source.lock().unwrap().compactions(), &target, &NoProgress).unwrap()
+        };
 
         let first = once(&[0, 1, 1, 2]);
         assert_eq!((first.copy.copied, first.already_there), (vec![0, 1, 2], 1), "asked for twice");
@@ -237,7 +289,22 @@ mod tests {
         source.lock().unwrap().set_deleted(4, true).unwrap();
         let gone = once(&[4]);
         assert_eq!((gone.copy.skipped_deleted, gone.already_there), (1, 0));
-        assert!(copy_games_once(&target, &[0], &target, &NoProgress).is_err());
+        assert!(copy_games_once(&target, &[0], 0, &target, &NoProgress).is_err());
+        // Ids chosen before a compaction of the source aren't used.
+        let before = source.lock().unwrap().compactions();
+        assert!(copy_games_once(&source, &[0], before + 1, &target, &NoProgress).is_err());
+        // Cancelled before the first chunk: nothing happens.
+        struct Stop;
+        impl Progress for Stop {
+            fn report(&self, _: u64, _: u64) {}
+            fn is_cancelled(&self) -> bool {
+                true
+            }
+        }
+        let n = target.lock().unwrap().count();
+        let stopped = copy_games_once(&source, &[3], before, &target, &Stop).unwrap();
+        assert!(stopped.copy.cancelled && stopped.copy.copied.is_empty());
+        assert_eq!(target.lock().unwrap().count(), n);
     }
 
     #[test]

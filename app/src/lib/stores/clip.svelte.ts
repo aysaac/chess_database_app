@@ -68,15 +68,22 @@ class ClipStore {
   /** Removes every game, after asking what that loses. */
   async empty() {
     const info = await this.refresh();
-    if (!info || info.games === 0) {
+    // The notice about a set-aside clip is showing: don't replace it.
+    if (!info || info.setAside) return;
+    if (info.games === 0) {
       notices.show("The clip is empty already");
       return;
     }
     const n = info.games === 1 ? "the game" : `all ${info.games} games`;
-    const lost =
-      info.onlyHere === 0
-        ? "The others were copied or moved from other databases, which may no longer have them, and changes made to them in the clip are lost."
-        : `${info.onlyHere === 1 ? "1 game was" : `${info.onlyHere} games were`} never in another database. The others were copied or moved from databases that may no longer have them, and changes made to them in the clip are lost.`;
+    const one = info.games === 1;
+    let lost: string;
+    if (info.onlyHere >= info.games) {
+      lost = `${one ? "It is" : "They are"} not known to be in any other database, and will be lost.`;
+    } else if (info.onlyHere === 0) {
+      lost = `${one ? "It was" : "They were"} copied or moved from other databases, which may no longer have them. Changes made to ${one ? "it" : "them"} here are lost.`;
+    } else {
+      lost = `${info.onlyHere} of them ${info.onlyHere === 1 ? "is" : "are"} not known to be in any other database, and will be lost. The others were copied or moved from databases that may no longer have them, and changes made to them here are lost.`;
+    }
     if (!(await ask(`Remove ${n} in the clip? ${lost} This can't be undone.`, {
       title: "Empty the clip",
       okLabel: "Empty",
@@ -93,7 +100,8 @@ class ClipStore {
   /** Asks for a name, then saves the clip's games as a new database. */
   async saveAs() {
     const info = await this.refresh();
-    if (!info || info.games === 0) {
+    if (!info || info.setAside) return;
+    if (info.games === 0) {
       notices.show("The clip is empty");
       return;
     }

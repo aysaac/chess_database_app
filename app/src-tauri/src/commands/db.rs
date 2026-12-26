@@ -581,6 +581,9 @@ pub async fn export_pgn(
     ids: Option<Vec<u32>>,
 ) -> AppResult<u64> {
     let db = state.db(handle)?;
+    // The ids are those of the database as it is now; a compaction while the
+    // job waits for the clip (DB-14) would renumber them.
+    let compactions = db.lock().expect("db lock").compactions();
     let ids = match ids {
         Some(ids) => Some(ids),
         None => {
@@ -606,6 +609,9 @@ pub async fn export_pgn(
     Ok(state.jobs.spawn("export", label, move |ctx| {
         // Reading the clip: not while it is being emptied (DB-14).
         let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
+        if clip_writing.is_some() && db.lock().expect("db lock").compactions() != compactions {
+            return Err(JobError::failed("the games were renumbered meanwhile: select them again"));
+        }
         let n = export_db(&db, ids, &path, ctx).map_err(to_job_error)?;
         Ok(format!("Exported {} games to {}", thousands(n), file_label(&path)))
     }))

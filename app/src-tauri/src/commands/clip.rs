@@ -81,7 +81,16 @@ impl AppState {
                 ));
                 self.db_at(&path, true)?.0
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                return Err(AppError::new(
+                    e.code,
+                    format!(
+                        "the clip database {} can't be opened: {}. Check it with Check database (DB-12), or move the folder away to start a new clip",
+                        path.display(),
+                        e.message
+                    ),
+                ));
+            }
         };
         *held = Some(db.clone());
         Ok(db)
@@ -164,10 +173,14 @@ fn add_ids(state: &AppState, source: SharedDb, ids: Vec<GameId>) -> AppResult<u6
     }
     let label = format!("Adding {} to the clip", games(ids.len() as u64));
     let writing = state.clip.writing.clone();
+    // The ids are those of the source as it is now: if it is compacted while
+    // the job waits for the clip, they name other games.
+    let compactions = source.lock().expect("db lock").compactions();
     Ok(state.jobs.spawn("clip", label, move |ctx| {
         // One writer at a time, so two adds can't both miss the same game.
         let _writing = writing.lock().expect("clip writing lock");
-        let summary = chess_db::copy_games_once(&source, &ids, &clip, ctx).map_err(to_job_error)?;
+        let summary =
+            chess_db::copy_games_once(&source, &ids, compactions, &clip, ctx).map_err(to_job_error)?;
         if summary.copy.cancelled {
             return Err(JobError::Cancelled);
         }
@@ -263,7 +276,7 @@ pub async fn clip_empty(app: AppHandle, state: State<'_, AppState>, expected: u3
     if let Some(handle) = path.as_deref().and_then(|p| state.find_db(p)) {
         state.clear_filter(handle);
     }
-    Ok(state.jobs.spawn("clip", "Emptying the clip", move |ctx| {
+    Ok(state.jobs.spawn("compact", "Emptying the clip", move |ctx| {
         empty_job(&app.state::<AppState>(), &clip, expected, ctx)
     }))
 }
