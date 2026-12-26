@@ -30,12 +30,15 @@ class ClipStore {
     }
   }
 
-  async #run(start: () => Promise<number>) {
+  async #run(start: () => Promise<number>, renumbers = false) {
     try {
       await jobs.waitFor(await start());
       await this.refresh();
-      // Seen in the list when it's the open database.
-      if (db.info && db.info.path === this.#path) await db.refresh();
+      const shown = db.info && db.info.path === this.#path ? db.info.handle : null;
+      // Seen in the list when it's the open database. (A second window
+      // showing it doesn't hear of it until it reloads its list.)
+      if (renumbers) await db.renumbered(shown);
+      else if (shown !== null) await db.refresh();
     } catch (e) {
       notices.error(e);
     }
@@ -61,20 +64,29 @@ class ClipStore {
     if (info) await db.openAt(info.path);
   }
 
-  /** Removes every game, after asking. */
+  /** Removes every game, after asking what that loses. */
   async empty() {
     const info = await this.refresh();
     if (!info || info.games === 0) {
       notices.show("The clip is empty already");
       return;
     }
-    const what = info.games === 1 ? "the game" : `all ${info.games} games`;
-    if (!(await ask(`Remove ${what} in the clip? The games stay in the databases they came from.`, {
+    const n = info.games === 1 ? "the game" : `all ${info.games} games`;
+    const lost =
+      info.onlyHere === 0
+        ? "Games that came from other databases stay there, but changes made to them in the clip are lost."
+        : `${info.onlyHere === 1 ? "1 game is" : `${info.onlyHere} games are`} only in the clip and will be lost. The others came from other databases and stay there, but changes made to them in the clip are lost.`;
+    if (!(await ask(`Remove ${n} in the clip? ${lost}`, {
       title: "Empty the clip",
       okLabel: "Empty",
       cancelLabel: "Cancel",
     }))) return;
-    await this.#run(() => api.clipEmpty());
+    await this.emptyNow(info.total);
+  }
+
+  /** Empties the clip without asking, if it still holds `total` games. */
+  emptyNow(total: number) {
+    return this.#run(() => api.clipEmpty(total), true);
   }
 
   /** Asks for a name, then saves the clip's games as a new database. */

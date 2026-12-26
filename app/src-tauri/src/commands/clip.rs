@@ -7,17 +7,25 @@
 //! closing it in the game list only takes it off the list and nothing can
 //! delete it: the app has no command that removes a database. Games come in
 //! through the copy path (DB-06), so medals and origins carry over, and a game
-//! that's in the clip already isn't added again.
+//! that's in the clip already isn't added again (one changed since replaces
+//! the clip's copy).
+//!
+//! Everything that reads the clip over time (adding, saving as, emptying, and
+//! DB-06's copies and exports out of or into it) holds `AppState::clip.writing`
+//! for the whole job: copying releases the database between chunks, and an
+//! emptying in between would renumber the games under it.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chess_db::{Database, GameId, PreparedGame};
+use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::db::{games, selected_ids, to_job_error};
 use crate::dto::{ClipDto, ListSelectionDto};
-use crate::error::{AppError, AppResult};
-use crate::state::{AppState, SharedDb};
+use crate::error::{AppError, AppResult, ErrorCode};
+use crate::state::{AppState, GameHome, SharedDb};
 
 const CLIP_DB: &str = "Clip database.chessdb";
 
@@ -26,8 +34,14 @@ fn clip_path(state: &AppState) -> AppResult<PathBuf> {
     Ok(state.data_dir()?.join(CLIP_DB))
 }
 
+fn io(what: impl std::fmt::Display) -> AppError {
+    AppError::new(ErrorCode::Io, what.to_string())
+}
+
 impl AppState {
-    /// The clip database, created and opened on first use and kept open.
+    /// The clip database, created and opened on first use and kept open. A
+    /// folder that isn't a database is set aside (renamed, never deleted) and
+    /// a new clip made.
     pub fn clip_db(&self) -> AppResult<SharedDb> {
         let mut held = self.clip.db.lock().expect("clip lock");
         if let Some(db) = held.as_ref() {
@@ -35,40 +49,85 @@ impl AppState {
         }
         let path = clip_path(self)?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| {
-                AppError::new(
-                    crate::error::ErrorCode::Io,
-                    format!("couldn't create the folder {}: {e}", dir.display()),
-                )
-            })?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| io(format!("couldn't create the folder {}: {e}", dir.display())))?;
         }
-        let (db, _) = self.db_at(&path, true)?;
+        let db = match self.db_at(&path, true) {
+            Ok((db, _)) => db,
+            Err(e) if e.message.contains("another process") => {
+                return Err(AppError::new(
+                    e.code,
+                    "the clip is in use by another window of the app; close that one first",
+                ));
+            }
+            Err(e) if path.exists() => {
+                let aside = (1..)
+                    .map(|n| path.with_file_name(format!("Clip database (unreadable {n}).chessdb")))
+                    .find(|p| !p.exists())
+                    .expect("unbounded");
+                log::warn!(
+                    "the clip {} can't be opened ({}); set aside as {}",
+                    path.display(),
+                    e.message,
+                    aside.display()
+                );
+                std::fs::rename(&path, &aside).map_err(|r| {
+                    io(format!("the clip can't be opened ({}) and can't be set aside: {r}", e.message))
+                })?;
+                self.db_at(&path, true)?.0
+            }
+            Err(e) => return Err(e),
+        };
         *held = Some(db.clone());
         Ok(db)
     }
+
+    /// The lock to hold while a job reads or writes `db` if it is the clip.
+    pub fn clip_writing(&self, db: &SharedDb) -> Option<Arc<std::sync::Mutex<()>>> {
+        let held = self.clip.db.lock().expect("clip lock");
+        held.as_ref().filter(|c| Arc::ptr_eq(c, db)).map(|_| self.clip.writing.clone())
+    }
+}
+
+/// The ids of the games not marked as deleted.
+fn live_ids(db: &Database) -> AppResult<Vec<GameId>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < db.count() {
+        let n = (db.count() - start).min(64 * 1024);
+        out.extend((start..).zip(db.records(start, n)?).filter(|(_, r)| !r.is_deleted()).map(|(id, _)| id));
+        start += n;
+    }
+    Ok(out)
 }
 
 fn dto(state: &AppState) -> AppResult<ClipDto> {
     let db = state.clip_db()?;
     let db = db.lock().expect("db lock");
     let path = dunce::canonicalize(db.path()).unwrap_or_else(|_| db.path().to_path_buf());
-    Ok(ClipDto { path: path.to_string_lossy().into_owned(), games: db.count() })
+    let games = live_ids(&db)?.len() as u32;
+    // Without an origin, what's in the clip isn't anywhere else we know.
+    let only_here = if games == 0 { 0 } else { db.games_without_origin(true)?.len() as u32 };
+    Ok(ClipDto { path: path.to_string_lossy().into_owned(), games, total: db.count(), only_here })
 }
 
-/// Where the clip is and how many games it holds (deleted ones included, as
-/// in the game list).
+/// Where the clip is and what it holds.
 #[tauri::command]
 pub async fn clip_info(state: State<'_, AppState>) -> AppResult<ClipDto> {
     dto(&state)
 }
 
-/// The completion message of adding `n` games.
-fn added(n: usize, already: u64, skipped_deleted: u64) -> String {
-    let mut msg = match n {
-        0 => "Nothing added to the clip".to_owned(),
-        n => format!("Added {} to the clip", games(n as u64)),
+/// The completion message of adding games.
+fn added(n: usize, updated: usize, already: u64, skipped_deleted: u64) -> String {
+    let mut msg = match (n, updated) {
+        (0, 0) => "Nothing added to the clip".to_owned(),
+        (0, u) => format!("Updated {} in the clip", games(u as u64)),
+        (n, _) => format!("Added {} to the clip", games(n as u64)),
     };
     let mut notes = Vec::new();
+    if updated > 0 && n > 0 {
+        notes.push(format!("{} changed since, updated", games(updated as u64)));
+    }
     if already > 0 {
         notes.push(format!("{} already there", games(already)));
     }
@@ -84,19 +143,24 @@ fn added(n: usize, already: u64, skipped_deleted: u64) -> String {
 /// Copies games `ids` of `source` into the clip, in a background job.
 fn add_ids(state: &AppState, source: SharedDb, ids: Vec<GameId>) -> AppResult<u64> {
     let clip = state.clip_db()?;
-    if std::sync::Arc::ptr_eq(&source, &clip) {
+    if Arc::ptr_eq(&source, &clip) {
         return Err(AppError::invalid("these games are in the clip already"));
     }
     let label = format!("Adding {} to the clip", games(ids.len() as u64));
-    let app_writing = state.clip.writing.clone();
+    let writing = state.clip.writing.clone();
     Ok(state.jobs.spawn("clip", label, move |ctx| {
         // One writer at a time, so two adds can't both miss the same game.
-        let _writing = app_writing.lock().expect("clip writing lock");
+        let _writing = writing.lock().expect("clip writing lock");
         let summary = chess_db::copy_games_once(&source, &ids, &clip, ctx).map_err(to_job_error)?;
         if summary.copy.cancelled {
-            return Err(chess_jobs::JobError::Cancelled);
+            return Err(JobError::Cancelled);
         }
-        Ok(added(summary.copy.copied.len(), summary.already_there, summary.copy.skipped_deleted))
+        Ok(added(
+            summary.copy.copied.len(),
+            summary.updated.len(),
+            summary.already_there,
+            summary.copy.skipped_deleted,
+        ))
     }))
 }
 
@@ -115,25 +179,46 @@ pub async fn clip_add_rows(
     add_ids(&state, source, ids)
 }
 
+/// Where a session's game is stored: by its handle if that database is
+/// still open in the list, else by its permanent id in the database at its
+/// home, opened if need be.
+fn stored_game(
+    state: &AppState,
+    source: Option<(u32, GameId)>,
+    home: Option<GameHome>,
+) -> Option<(SharedDb, GameId)> {
+    if let Some((h, id)) = source
+        && let Ok(db) = state.db(h)
+    {
+        return Some((db, id));
+    }
+    let home = home?;
+    let path = dunce::canonicalize(&home.path).unwrap_or(home.path);
+    let db = state
+        .open_db_at(&path)
+        .or_else(|| Database::open(&path).ok().map(|d| Arc::new(std::sync::Mutex::new(d))))?;
+    let id = db.lock().expect("db lock").game_by_uid(home.uid).ok()??;
+    Some((db, id))
+}
+
 /// Adds the game of a session to the clip. A game as stored in its database
 /// is copied like a row would be; one with changes not saved, or one never
-/// saved, goes in as it is now (with the medals of the stored one), as a
-/// game of its own.
+/// saved (or whose database can't be found), goes in as it is now (with the
+/// medals of the stored one), as a game of its own.
 #[tauri::command]
 pub async fn clip_add_game(state: State<'_, AppState>, session: u32) -> AppResult<u64> {
-    let (stored, prepared) = state.with_session(session, |s| {
-        let stored = s.source.filter(|_| !s.editor.is_dirty());
-        let prepared =
-            if stored.is_some() { None } else { Some((PreparedGame::new(s.editor.game()), s.source)) };
-        Ok((stored, prepared))
+    let (dirty, source, home, game) = state.with_session(session, |s| {
+        Ok((s.editor.is_dirty(), s.source, s.home.clone(), s.editor.game().clone()))
     })?;
-    if let Some((h, id)) = stored {
-        return add_ids(&state, state.db(h)?, vec![id]);
+    let stored = stored_game(&state, source, home);
+    if let Some((db, id)) = &stored
+        && !dirty
+    {
+        return add_ids(&state, db.clone(), vec![*id]);
     }
-    let Some((mut prepared, source)) = prepared else { return Err(AppError::invalid("no game to add")) };
-    if let Some((h, id)) = source
-        && let Ok(src) = state.db(h)
-        && let Ok(medals) = src.lock().expect("db lock").medals(id)
+    let mut prepared = PreparedGame::new(&game);
+    if let Some((src, id)) = &stored
+        && let Ok(medals) = src.lock().expect("db lock").medals(*id)
     {
         prepared = prepared.with_medals(medals);
     }
@@ -149,8 +234,10 @@ pub async fn clip_add_game(state: State<'_, AppState>, session: u32) -> AppResul
 /// Empties the clip, in a background job: its games are marked as deleted
 /// and the database compacted, so it is a new scratch database. Games open
 /// from it follow their new ids; those that went become games of no database.
+/// `expected` is how many games the clip had (`ClipDto::total`) when the
+/// user confirmed: if it holds others now, nothing is removed.
 #[tauri::command]
-pub async fn clip_empty(app: AppHandle, state: State<'_, AppState>) -> AppResult<u64> {
+pub async fn clip_empty(app: AppHandle, state: State<'_, AppState>, expected: u32) -> AppResult<u64> {
     let clip = state.clip_db()?;
     // A batch analysis (ANL-03) knows its games by their ids, and would stop.
     if state.batch.lock().expect("batch lock").is_on(&clip, &state.jobs) {
@@ -160,55 +247,99 @@ pub async fn clip_empty(app: AppHandle, state: State<'_, AppState>) -> AppResult
     if let Some(handle) = path.as_deref().and_then(|p| state.find_db(p)) {
         state.clear_filter(handle);
     }
-    let writing = state.clip.writing.clone();
     Ok(state.jobs.spawn("clip", "Emptying the clip", move |ctx| {
-        let _writing = writing.lock().expect("clip writing lock");
-        let (summary, n) = {
-            let mut db = clip.lock().expect("db lock");
-            let n = db.count();
-            let ids: Vec<GameId> = (0..n).collect();
-            db.set_deleted_many(&ids, true).map_err(to_job_error)?;
-            (db.compact(ctx).map_err(to_job_error)?, n)
-        };
-        let state = app.state::<AppState>();
-        if let Some(handle) = path.as_deref().and_then(|p| state.find_db(p)) {
-            state.remap_sources(handle, &summary.mapping);
-        }
-        Ok(format!("Emptied the clip ({})", games(u64::from(n))))
+        empty_job(&app.state::<AppState>(), &clip, expected, ctx)
     }))
 }
 
+fn empty_job(
+    state: &AppState,
+    clip: &SharedDb,
+    expected: u32,
+    progress: &dyn chess_db::Progress,
+) -> Result<String, JobError> {
+    let _writing = state.clip.writing.lock().expect("clip writing lock");
+    let (summary, n, path) = {
+        let mut db = clip.lock().expect("db lock");
+        if db.count() != expected {
+            return Err(JobError::failed("the clip changed since you asked: look at it and try again"));
+        }
+        let path = dunce::canonicalize(db.path()).ok();
+        let ids = live_ids(&db).map_err(|e| JobError::failed(e.message))?;
+        db.set_deleted_many(&ids, true).map_err(to_job_error)?;
+        match db.compact(progress) {
+            Ok(summary) => (summary, ids.len(), path),
+            Err(e) => {
+                // Cancelled or failed: the games stay, not struck out.
+                if let Err(undo) = db.set_deleted_many(&ids, false) {
+                    log::error!("couldn't restore the clip's games after a failed emptying: {undo}");
+                }
+                return Err(to_job_error(e));
+            }
+        }
+    };
+    if let Some(handle) = path.as_deref().and_then(|p| state.find_db(p)) {
+        state.remap_sources(handle, &summary.mapping);
+    }
+    Ok(format!("Emptied the clip ({})", games(n as u64)))
+}
+
 /// Saves the games of the clip as a new database at `target`, which must not
-/// exist yet. The clip keeps its games.
+/// exist yet. The clip keeps its games. The copies have no origin: the clip's
+/// games are no database's but its own.
 #[tauri::command]
-pub async fn clip_save_as(state: State<'_, AppState>, target: String) -> AppResult<u64> {
+pub async fn clip_save_as(app: AppHandle, state: State<'_, AppState>, target: String) -> AppResult<u64> {
     let clip = state.clip_db()?;
     let target = Database::dir_for(&PathBuf::from(target));
     if target.exists() {
         return Err(AppError::invalid("that database exists already: choose a new name"));
     }
-    let n = clip.lock().expect("db lock").count();
-    if n == 0 {
-        return Err(AppError::invalid("the clip is empty"));
-    }
     let name = target.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (dest, _) = state.db_at(&target, true)?;
-    {
-        let path = dest.lock().expect("db lock").path().to_path_buf();
-        let path = dunce::canonicalize(&path).unwrap_or(path);
-        state.update_settings(|s| {
-            s.remember_database(&path);
-            s.forget_db_view(&path);
-        });
-    }
-    let ids: Vec<GameId> = (0..n).collect();
     Ok(state.jobs.spawn("clip", format!("Saving the clip as {name}"), move |ctx| {
-        let summary = chess_db::copy_games(&clip, &ids, &dest, ctx).map_err(to_job_error)?;
-        if summary.cancelled {
-            return Err(chess_jobs::JobError::Cancelled);
-        }
-        Ok(format!("Saved {} as {name}", games(summary.copied.len() as u64)))
+        save_job(&app.state::<AppState>(), &clip, &target, &name, ctx)
     }))
+}
+
+fn save_job(
+    state: &AppState,
+    clip: &SharedDb,
+    target: &std::path::Path,
+    name: &str,
+    progress: &dyn chess_db::Progress,
+) -> Result<String, JobError> {
+    let _writing = state.clip.writing.lock().expect("clip writing lock");
+    // Read after the lock: an emptying can't come between.
+    let ids = live_ids(&clip.lock().expect("db lock")).map_err(|e| JobError::failed(e.message))?;
+    if ids.is_empty() {
+        return Err(JobError::failed("the clip is empty"));
+    }
+    let (dest, _) = state.db_at(target, true).map_err(|e| JobError::failed(e.message))?;
+    let result = chess_db::copy_games_as_new(clip, &ids, &dest, progress);
+    let path = dest.lock().expect("db lock").path().to_path_buf();
+    let path = dunce::canonicalize(&path).unwrap_or(path);
+    let outcome = match result {
+        Ok(summary) if !summary.cancelled => Ok(summary.copied.len()),
+        Ok(_) => Err(JobError::Cancelled),
+        Err(e) => Err(to_job_error(e)),
+    };
+    match outcome {
+        Ok(n) => {
+            state.update_settings(|s| {
+                s.remember_database(&path);
+                s.forget_db_view(&path);
+            });
+            Ok(format!("Saved {} as {name}", games(n as u64)))
+        }
+        Err(e) => {
+            // What this job made goes: a half-written database would refuse
+            // the name next time.
+            drop(dest);
+            if let Err(r) = std::fs::remove_dir_all(&path) {
+                log::warn!("couldn't remove the unfinished {}: {r}", path.display());
+            }
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -269,5 +400,41 @@ mod tests {
         let state = AppState::default();
         state.init_dirs(dir.path().join("config"), dir.path().join("data"));
         assert_eq!(dto(&state).unwrap().games, 2);
+    }
+
+    /// Saving the clip while it's emptied (B1): the save reads all the games
+    /// (more than one 2,000-game chunk) or finds none, never part.
+    #[test]
+    fn saving_and_emptying_never_split_a_save() {
+        use chess_db::NoProgress;
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.init_dirs(dir.path().join("config"), dir.path().join("data"));
+        let clip = state.clip_db().unwrap();
+        let game = read_pgn_str("[White \"A\"]\n\n1. e4 *\n").remove(0);
+        let batch: Vec<_> = (0..2_500).map(|_| PreparedGame::new(&game)).collect();
+        clip.lock().unwrap().append_prepared(&batch).unwrap();
+        assert_eq!(dto(&state).unwrap().only_here, 2_500);
+
+        let target = dir.path().join("Saved.chessdb");
+        let (save, empty) = std::thread::scope(|s| {
+            let save = s.spawn(|| save_job(&state, &clip, &target, "Saved", &NoProgress));
+            let empty = s.spawn(|| empty_job(&state, &clip, 2_500, &NoProgress));
+            (save.join().unwrap(), empty.join().unwrap())
+        });
+        assert!(empty.is_ok());
+        match save {
+            Ok(_) => assert_eq!(Database::open(&target).unwrap().count(), 2_500, "all of them"),
+            Err(e) => assert!(!target.exists(), "a failed save leaves nothing: {e}"),
+        }
+        assert_eq!(dto(&state).unwrap().games, 0);
+        // A changed count is refused, and nothing is removed.
+        clip.lock().unwrap().append_prepared(&[PreparedGame::new(&game)]).unwrap();
+        assert!(empty_job(&state, &clip, 5, &NoProgress).is_err());
+        assert_eq!(dto(&state).unwrap().games, 1);
+        // Saved after emptying: the whole clip.
+        let target = dir.path().join("Saved2.chessdb");
+        save_job(&state, &clip, &target, "Saved2", &NoProgress).unwrap();
+        assert_eq!(Database::open(&target).unwrap().count(), 1);
     }
 }

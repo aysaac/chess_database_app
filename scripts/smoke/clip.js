@@ -9,6 +9,7 @@
 (async () => {
   const ROOT = "__ROOT__";
   const OUT = "__OUT__";
+  const RUN = Date.now(); // the output folder may hold an earlier run
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   while (!window.__chessdb) await wait(100);
@@ -38,11 +39,14 @@
 
   try {
     await log("start");
-    const first = await clip.refresh();
+    // The app's data folder outlives runs: start from an empty clip.
+    let first = await clip.refresh();
+    if (first.total > 0) await clip.emptyNow(first.total);
+    first = await clip.refresh();
     expect(first && first.games === 0, "an empty clip to start with");
     expect(first.path.endsWith("Clip database.chessdb"), "the clip's name: " + first.path);
 
-    await db.createAt(OUT + "/source.chessdb");
+    await db.createAt(OUT + "/source" + RUN + ".chessdb");
     for (const f of ["variations.pgn", "setup.pgn", "lichess.pgn"]) await db.importFrom(ROOT + "/testdata/pgn/" + f);
     expect(db.info.games === 6, "6 games in the source, got " + db.info.games);
     const source = db.info.handle;
@@ -86,7 +90,7 @@
     expect(/in the clip already/.test(notices.current?.text ?? ""), "the refusal: " + notices.current?.text);
 
     // Save as: a new database with the games; the clip keeps them.
-    const saved = OUT + "/saved.chessdb";
+    const saved = OUT + "/saved" + RUN + ".chessdb";
     await jobs.waitFor(await api.clipSaveAs(saved));
     await db.open(saved);
     expect(db.info.games === 6, "6 games saved, got " + db.info.games);
@@ -102,13 +106,24 @@
 
     // Empty: nothing left, and games come in again.
     await db.open(first.path);
-    await jobs.waitFor(await api.clipEmpty());
+    // A game of the clip open in a tab, which emptying renumbers away.
+    await db.open(first.path);
+    await game.open(db.info.handle, 0);
+    const stale = game.active.session;
     await clip.refresh();
+    await clip.emptyNow((await api.clipInfo()).total);
     expect(clip.games === 0, "empty, got " + clip.games);
     await until(() => db.info?.games === 0, "the open clip's list empty");
     await db.open(sourcePath);
     await clip.addRows([[0, 2]]);
     expect(clip.games === 2, "games come in after emptying, got " + clip.games);
+    // The new first game of the clip opens as itself, not as the stale tab.
+    await clip.open();
+    await until(() => db.info?.path === first.path && db.info.games === 2, "the clip listed with 2 games");
+    const w0 = (await db.rowAt(0)).white;
+    await game.open(db.info.handle, 0);
+    expect(game.active.session !== stale, "the old tab isn't reused for the new game");
+    expect(game.active.view.headers.white === w0, "the game opened is the clip's first: " + w0);
     void clipHandle;
     await log("done");
   } catch (e) {

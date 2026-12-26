@@ -1708,6 +1708,36 @@ impl Database {
         Ok(entries.into_iter().filter_map(|(id, origin)| Some((origin, *slots.get(&id)?))).collect())
     }
 
+    /// Like [`games_by_origin`](Self::games_by_origin), but for the live
+    /// games only, and every origin's last live game: a restored older copy
+    /// beside a deleted newer one still counts.
+    pub fn live_games_by_origin(&self) -> Result<HashMap<GameUid, GameId>, DbError> {
+        let entries = self.origins.all()?;
+        if entries.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut origin_of = HashMap::with_capacity(entries.len());
+        for (id, origin) in entries {
+            origin_of.insert(id, origin);
+        }
+        let mut out = HashMap::new();
+        let mut start = 0;
+        while start < self.count {
+            let n = (self.count - start).min(64 * 1024);
+            for (slot, (uid, rec)) in
+                (start..).zip(self.ids.range(start, n)?.into_iter().zip(self.records(start, n)?))
+            {
+                if !rec.is_deleted()
+                    && let Some(&origin) = origin_of.get(&uid)
+                {
+                    out.insert(origin, slot);
+                }
+            }
+            start += n;
+        }
+        Ok(out)
+    }
+
     // ---- integrity check and repair (DB-12, `crate::check`) ---------------
 
     /// Bytes in `games.blob`, its header included.

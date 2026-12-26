@@ -149,7 +149,7 @@ export const api = {
   /** Adds the game of a session to the clip, as a job. */
   clipAddGame: (session: number) => invoke<number>("clip_add_game", { session }),
   /** Empties the clip, as a job. */
-  clipEmpty: () => invoke<number>("clip_empty"),
+  clipEmpty: (expected: number) => invoke<number>("clip_empty", { expected }),
   /** Saves the clip's games as a new database at `target`, as a job. */
   clipSaveAs: (target: string) => invoke<number>("clip_save_as", { target }),
   /** `material` (SRCH-06) limits it to the games with that material. */

@@ -9,6 +9,14 @@ export type ClipDto = {
  */
 path: string, 
 /**
- * Games in it, those marked as deleted too.
+ * Games in it, not counting those marked as deleted.
  */
-games: number, };
+games: number, 
+/**
+ * Games in it counting the deleted ones: what `clip_empty` is given.
+ */
+total: number, 
+/**
+ * Games with no origin: what no other database is known to have.
+ */
+onlyHere: number, };

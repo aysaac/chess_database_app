@@ -582,16 +582,29 @@ class DbStore {
     try {
       const done = await jobs.waitFor(await api.compactDb(info.handle));
       if (this.info?.handle !== info.handle) return;
+      await this.renumbered(info.handle, done.state === "done");
+    } catch (e) {
+      notices.error(e);
+    }
+  }
+
+  /**
+   * After a job renumbered games (a compaction, DB-14's emptying of the
+   * clip): the list of `handle`, if it is the one shown, starts again, and
+   * the open games, in any database, follow their new ids.
+   */
+  async renumbered(handle: number | null, indexAgain = true) {
+    if (handle !== null && this.info?.handle === handle) {
       this.quickText = "";
-      this.info = await api.dbInfo(info.handle);
+      this.info = await api.dbInfo(handle);
       this.filterVersion++;
       this.listVersion++;
       await game.refreshAll();
       // The warnings' game ids were renumbered too.
-      if (this.importReport) this.importReport = await api.importReport(info.handle);
-      if (done.state === "done") void this.ensureIndex();
-    } catch (e) {
-      notices.error(e);
+      if (this.importReport) this.importReport = await api.importReport(handle);
+      if (indexAgain) void this.ensureIndex();
+    } else {
+      await game.refreshAll();
     }
   }
 

@@ -55,16 +55,21 @@ pub fn copy_games_as_new(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OnceSummary {
     pub copy: CopySummary,
-    /// Games left out because `target` already holds a copy of them (by
-    /// origin), or because they were asked for twice.
+    /// Games left out because `target` already holds an identical copy of
+    /// them (by origin), or because they were asked for twice.
     pub already_there: u64,
+    /// Source ids of games `target` held a copy of that differed (the
+    /// original was changed since): `target`'s copy was replaced.
+    pub updated: Vec<GameId>,
 }
 
 /// [`copy_games`] for a collecting database (DB-14's clip): a game that
 /// `target` already holds a live copy of, which names the game's permanent
-/// id as its origin, isn't copied again, nor is one asked for twice. A copy
-/// marked as deleted in `target` doesn't count, so the game can be added
-/// again. The caller must keep other writers to `target` out meanwhile.
+/// id as its origin, isn't copied again, nor is one asked for twice. If the
+/// original has changed since, the copy in `target` is replaced by its
+/// current game (its medals stay). A copy marked as deleted in `target`
+/// doesn't count, so the game can be added again. The caller must keep other
+/// writers to `target` out meanwhile.
 pub fn copy_games_once(
     source: &Mutex<Database>,
     ids: &[GameId],
@@ -74,29 +79,43 @@ pub fn copy_games_once(
     if std::ptr::eq(source, target) {
         return Err(DbError::Invalid("the games are already in this database".into()));
     }
-    let mut present = {
-        let db = target.lock().expect("db lock");
-        let mut present = std::collections::HashSet::new();
-        for (origin, id) in db.games_by_origin()? {
-            if !db.record(id)?.is_deleted() {
-                present.insert(origin);
-            }
-        }
-        present
-    };
+    let present = target.lock().expect("db lock").live_games_by_origin()?;
+    let mut seen = std::collections::HashSet::new();
     let mut fresh = Vec::with_capacity(ids.len());
+    let mut changed = Vec::new();
     {
         let db = source.lock().expect("db lock");
         for &id in ids {
             // A game marked as deleted is left to `copy`, which counts it.
-            if db.record(id)?.is_deleted() || present.insert(db.uid(id)?) {
+            if db.record(id)?.is_deleted() {
                 fresh.push(id);
+                continue;
+            }
+            let uid = db.uid(id)?;
+            if !seen.insert(uid) {
+                continue;
+            }
+            match present.get(&uid) {
+                None => fresh.push(id),
+                Some(&there) => {
+                    if db.read_game(id)? != target.lock().expect("db lock").read_game(there)? {
+                        changed.push((id, there, db.read_game(id)?));
+                    }
+                }
             }
         }
     }
-    let already_there = (ids.len() - fresh.len()) as u64;
+    let mut updated = Vec::new();
+    {
+        let mut t = target.lock().expect("db lock");
+        for (id, there, game) in changed {
+            t.replace(there, &game)?;
+            updated.push(id);
+        }
+    }
+    let already_there = (ids.len() - fresh.len() - updated.len()) as u64;
     let copy = copy(source, &fresh, target, true, progress)?;
-    Ok(OnceSummary { copy, already_there })
+    Ok(OnceSummary { copy, already_there, updated })
 }
 
 fn copy(
@@ -204,6 +223,7 @@ mod tests {
         assert_eq!((first.copy.copied, first.already_there), (vec![0, 1, 2], 1), "asked for twice");
         let again = once(&[2, 3, 0]);
         assert_eq!((again.copy.copied, again.already_there), (vec![3], 2), "0 and 2 are there");
+        assert!(again.updated.is_empty());
         assert_eq!(target.lock().unwrap().count(), 4);
 
         // Taking a copy out (marked as deleted) lets the game come back.
@@ -211,6 +231,15 @@ mod tests {
         let back = once(&[0]);
         assert_eq!((back.copy.copied, back.already_there), (vec![0], 0));
         assert_eq!(target.lock().unwrap().count(), 5);
+
+        // A game changed in the source since replaces the clip's copy.
+        let mut g = source.lock().unwrap().read_game(2).unwrap();
+        g.headers.white = "Changed".into();
+        source.lock().unwrap().replace(2, &g).unwrap();
+        let upd = once(&[2]);
+        assert_eq!((upd.updated, upd.already_there, upd.copy.copied.len()), (vec![2], 0, 0));
+        assert_eq!(target.lock().unwrap().read_game(2).unwrap().headers.white, "Changed");
+        assert_eq!(target.lock().unwrap().count(), 5, "replaced, not added");
 
         // A game marked as deleted in the source is counted as such.
         source.lock().unwrap().set_deleted(4, true).unwrap();

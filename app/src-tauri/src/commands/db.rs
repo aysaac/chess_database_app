@@ -117,8 +117,9 @@ pub(crate) fn peek<T>(
     f: impl FnOnce(&Database) -> AppResult<T>,
 ) -> AppResult<T> {
     let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if let Some(handle) = state.find_db(&path) {
-        let db = state.db(handle)?;
+    // Also a database a job or the app (the clip, DB-14) holds open: a
+    // second `Database` would fail on its lock.
+    if let Some(db) = state.open_db_at(&path) {
         let db = db.lock().expect("db lock");
         return f(&db);
     }
@@ -599,7 +600,10 @@ pub async fn export_pgn(
     };
     let path = PathBuf::from(path);
     let label = format!("Exporting {}", file_label(&path));
+    let clip_writing = state.clip_writing(&db);
     Ok(state.jobs.spawn("export", label, move |ctx| {
+        // Reading the clip: not while it is being emptied (DB-14).
+        let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
         let n = export_db(&db, ids, &path, ctx).map_err(to_job_error)?;
         Ok(format!("Exported {} games to {}", thousands(n), file_label(&path)))
     }))
@@ -715,7 +719,10 @@ pub async fn copy_games(
     let moving = mode == CopyModeDto::Move;
     let label =
         format!("{} {} to {name}", if moving { "Moving" } else { "Copying" }, games(ids.len() as u64));
+    // Reading from or writing to the clip: not while it is emptied (DB-14).
+    let clip_writing = state.clip_writing(&source).or_else(|| state.clip_writing(&dest));
     Ok(state.jobs.spawn("copy", label, move |ctx| {
+        let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
         // In a server copy an origin is the game's id on the server.
         let copy = if into_server_copy { chess_db::copy_games_as_new } else { chess_db::copy_games };
         let summary = copy(&source, &ids, &dest, ctx).map_err(to_job_error)?;
