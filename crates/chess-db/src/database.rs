@@ -10,6 +10,8 @@
 //!   permanent id; only once one was (see [`crate::links`]).
 //! - `games.medals`: games' medals (GAME-11), by permanent id; only once
 //!   one was given (see [`crate::medals`]).
+//! - `games.marks`: the user's marks on games (DB-11), likewise (see
+//!   [`crate::marks`]).
 //! - `.lock`: held exclusively while the database is open (single writer).
 //! - Derived, rebuildable files: the position index and opening
 //!   classification (see [`crate::positions`]).
@@ -17,10 +19,10 @@
 //! Commit protocol (crash safety): blobs → fsync → names → fsync →
 //! permanent ids → fsync → origins of copies → fsync → links of games
 //! appended linked → fsync → their committed end → fsync → medals of games
-//! appended with some, likewise → index records → fsync → committed count
+//! appended with some, then their marks, likewise → index records → fsync → committed count
 //! in the index header → fsync. On open, index records and ids beyond the
 //! committed count are truncated; unreferenced blob bytes, and origins,
-//! links and medals of ids no game has, are harmless garbage.
+//! links, medals and marks of ids no game has, are harmless garbage.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -33,6 +35,7 @@ use crate::blob::{date_round_eco, decode_game, encode_game};
 use crate::bytes::u64_at;
 use crate::io::{read_exact_at, write_all_at};
 use crate::links::{LINKS_FILE, LinkedGame, Links, StudyLink, check_link};
+use crate::marks::{GameMarks, MARKS_FILE, Marks};
 use crate::medals::{GameMedals, MEDALS_FILE, MEDALS_TAG, Medals};
 use crate::names::NameTable;
 use crate::positions::PositionIndex;
@@ -40,7 +43,7 @@ use crate::record::{
     FLAG_ANNOTATIONS, FLAG_COMMENTS, FLAG_DELETED, FLAG_SETUP, FLAG_VARIATIONS, IndexRecord, RECORD_SIZE,
     pack_date, pack_eco, pack_round, result_from_u8, result_to_u8, unpack_date, unpack_eco, unpack_round,
 };
-use crate::sort::SortSpec;
+use crate::sort::{SortKey, SortSpec, list_id};
 use crate::uid::{GameUid, IDS_FILE, IdsFile, ORIGINS_FILE, Origins, UidIndex, mint, tmp_path};
 use crate::{DbError, GameId};
 
@@ -104,6 +107,7 @@ pub struct GameRow {
     /// Opening from the classification (OPEN-11), when the index has it.
     pub opening: Option<&'static chess_core::openings::Opening>,
     pub medals: Medals,
+    pub marks: Marks,
 }
 
 /// A game ready to be stored: encoded blob plus what the index record
@@ -121,6 +125,8 @@ pub struct PreparedGame {
     link: Option<Box<StudyLink>>,
     /// Its medals (GAME-11), committed with it.
     medals: Medals,
+    /// Its marks (DB-11), committed with it.
+    marks: Marks,
 }
 
 /// The record flags that say what a game holds.
@@ -186,6 +192,7 @@ impl PreparedGame {
             origin: None,
             link: None,
             medals: Medals::NONE,
+            marks: Marks::NONE,
         }
     }
 
@@ -207,6 +214,11 @@ impl PreparedGame {
     /// This game with these medals (GAME-11), instead of any it had.
     pub fn with_medals(self, medals: Medals) -> PreparedGame {
         PreparedGame { medals, ..self }
+    }
+
+    /// This game with these marks (DB-11), instead of any it had.
+    pub fn with_marks(self, marks: Marks) -> PreparedGame {
+        PreparedGame { marks, ..self }
     }
 }
 
@@ -250,8 +262,9 @@ pub struct CompactSummary {
 /// files are incomplete and are deleted.
 fn recover_compaction(dir: &Path) -> Result<(), DbError> {
     let committed = dir.join(COMPACT_MARKER).exists();
-    let files =
-        [IDX_FILE, BLOB_FILE, IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE].into_iter().chain(NAME_FILES);
+    let files = [IDX_FILE, BLOB_FILE, IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE, MARKS_FILE]
+        .into_iter()
+        .chain(NAME_FILES);
     for name in files {
         let new = dir.join(format!("{name}{NEW_SUFFIX}"));
         if new.exists() {
@@ -281,6 +294,8 @@ pub struct DbInfo {
     pub size_bytes: u64,
     /// Games with medals (GAME-11).
     pub medals: u32,
+    /// Games with marks (DB-11).
+    pub marks: u32,
 }
 
 /// A database's game count and size on disk, read without opening it
@@ -307,9 +322,12 @@ pub struct Database {
     /// Links to study chapters (NET-13), read on first use.
     links: Option<Links>,
     medals: GameMedals,
+    marks: GameMarks,
+    /// Bumped when marks change: a list sorted by them is out of date then.
+    marks_version: u64,
     count: u32,
     blob_len: u64,
-    sorts: HashMap<SortSpec, Arc<Vec<GameId>>>,
+    sorts: HashMap<SortSpec, CachedSort>,
     /// Bumped when cached sort orders become invalid (game replaced).
     sort_epoch: u64,
     generation: u64,
@@ -398,8 +416,14 @@ pub(crate) fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
 /// The format version and id in `dir`'s `db.meta`, if it's a database this
 /// version can open.
 pub(crate) fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
-    let meta =
-        std::fs::read_to_string(dir.join(META_FILE)).map_err(|_| DbError::NotADatabase(dir.to_path_buf()))?;
+    // Only a missing or unreadable-as-text `db.meta` says it isn't a
+    // database; a permission or sharing error is an error to report.
+    let meta = std::fs::read_to_string(dir.join(META_FILE)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData => {
+            DbError::NotADatabase(dir.to_path_buf())
+        }
+        _ => DbError::Io(e),
+    })?;
     let mut lines = meta.lines();
     let version = lines
         .next()
@@ -507,6 +531,7 @@ impl Database {
         let origins = Origins::create(&dir.join(ORIGINS_FILE))?;
         let positions = PositionIndex::open(&dir)?;
         let medals = GameMedals::open(&dir.join(MEDALS_FILE));
+        let marks = GameMarks::open(&dir.join(MARKS_FILE));
         Ok(Database {
             dir,
             id,
@@ -519,6 +544,8 @@ impl Database {
             uid_index: None,
             links: None,
             medals,
+            marks,
+            marks_version: 0,
             count: 0,
             blob_len: BLOB_HEADER,
             sorts: HashMap::new(),
@@ -555,7 +582,9 @@ impl Database {
             idx.set_len(expected_len)?;
         }
         let blob_len = blob.metadata()?.len();
-        for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE]) {
+        for name in
+            NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE, MARKS_FILE])
+        {
             // Left over from a rename interrupted before its swap.
             let _ = std::fs::remove_file(tmp_path(&dir.join(name)));
         }
@@ -575,10 +604,12 @@ impl Database {
             );
             IdsFile::write_fresh(&dir.join(IDS_FILE), count)?;
             Origins::write_empty(&dir.join(ORIGINS_FILE))?;
-            // Study links (NET-13) and medals (GAME-11) name the ids made
-            // before (a version 3 database set back to 2 by hand): none of
-            // them is a game's now.
-            for (name, what) in [(LINKS_FILE, "links to study chapters"), (MEDALS_FILE, "medals")] {
+            // Study links (NET-13), medals (GAME-11) and marks (DB-11) name
+            // the ids made before (a version 3 database set back to 2 by
+            // hand): none of them is a game's now.
+            for (name, what) in
+                [(LINKS_FILE, "links to study chapters"), (MEDALS_FILE, "medals"), (MARKS_FILE, "marks")]
+            {
                 if dir.join(name).exists() {
                     log::warn!("{}: its {what} named the old ids: dropped", dir.display());
                     std::fs::remove_file(dir.join(name))?;
@@ -596,6 +627,7 @@ impl Database {
         ];
         let positions = PositionIndex::open(&dir)?;
         let medals = GameMedals::open(&dir.join(MEDALS_FILE));
+        let marks = GameMarks::open(&dir.join(MARKS_FILE));
         Ok(Database {
             dir,
             id,
@@ -608,6 +640,8 @@ impl Database {
             uid_index: None,
             links: None,
             medals,
+            marks,
+            marks_version: 0,
             count,
             blob_len,
             sorts: HashMap::new(),
@@ -682,6 +716,14 @@ impl Database {
         self.compactions
     }
 
+    /// Fails with [`DbError::Compacted`] if game ids read when
+    /// [`compactions`](Self::compactions) was that many mean other games by
+    /// now. For ids kept while the database wasn't locked: checked under the
+    /// lock they're used in.
+    pub fn check_numbering(&self, compactions: u64) -> Result<(), DbError> {
+        if self.compactions == compactions { Ok(()) } else { Err(DbError::Compacted) }
+    }
+
     pub fn names(&self, kind: NameKind) -> &NameTable {
         &self.names[kind as usize]
     }
@@ -706,6 +748,7 @@ impl Database {
             events: self.names[NameKind::Event as usize].len() as u32 - 1,
             size_bytes,
             medals: self.medals.len() as u32,
+            marks: self.marks.len() as u32,
         }
     }
 
@@ -777,6 +820,9 @@ impl Database {
         if games.iter().any(|g| !g.medals.is_empty()) {
             self.medals.check()?;
         }
+        if games.iter().any(|g| !g.marks.is_empty()) {
+            self.marks.check()?;
+        }
         let blobs: Vec<&[u8]> = games.iter().map(|g| g.blob.as_slice()).collect();
         let offsets = self.write_blobs(&blobs)?;
         let mut records = Vec::with_capacity(games.len() * RECORD_SIZE);
@@ -808,6 +854,16 @@ impl Database {
             .map(|(g, u)| (*u, g.medals))
             .collect();
         self.medals.commit(&medals)?;
+        let marks: Vec<_> = games
+            .iter()
+            .zip(&uids)
+            .filter(|(g, _)| !g.marks.is_empty())
+            .map(|(g, u)| (*u, g.marks))
+            .collect();
+        self.marks.commit(&marks)?;
+        if !marks.is_empty() {
+            self.marks_version += 1;
+        }
         write_all_at(&self.idx, &records, IDX_HEADER + u64::from(first) * RECORD_SIZE as u64)?;
         self.idx.sync_data()?;
         self.write_count(first + games.len() as u32)?;
@@ -828,8 +884,9 @@ impl Database {
     }
 
     /// Replaces a game: the new blob is appended and the record repointed.
-    /// The deleted flag is kept, and so are its medals ([`medals`](Self::medals)):
-    /// a `Medals` tag in `game`, there since it was read from PGN, is dropped.
+    /// The deleted flag is kept, and so are its marks ([`marks`](Self::marks))
+    /// and its medals ([`medals`](Self::medals)): a `Medals` tag in `game`,
+    /// there since it was read from PGN, is dropped.
     pub fn replace(&mut self, id: GameId, game: &Game) -> Result<(), DbError> {
         let old = self.record(id)?;
         let prepared = PreparedGame::new(game);
@@ -1042,7 +1099,8 @@ impl Database {
     /// it does, then they're synced with one fsync. However that ends (an
     /// I/O error partway leaves some records written, R5-4), once one was
     /// tried the generation moves on, and with `headers` (fields other than
-    /// the deleted flag) the cached sort orders go, so nothing made from the
+    /// the deleted flag) the cached sort orders go (not those by marks, which
+    /// aren't in the records), so nothing made from the
     /// records as they were is trusted after. After an error the cached
     /// per-game stats go too, to be read again from what is on disk.
     /// Returns how many were tried (all of them, unless it fails).
@@ -1058,8 +1116,7 @@ impl Database {
         }
         if tried > 0 {
             if headers {
-                self.sorts.clear();
-                self.sort_epoch += 1;
+                self.drop_header_sorts();
             }
             self.generation += 1;
             if out.is_err() {
@@ -1196,8 +1253,7 @@ impl Database {
             None => table.rename(id, new_name)?,
         }
         // Name order and cached lists changed.
-        self.sorts.clear();
-        self.sort_epoch += 1;
+        self.drop_header_sorts();
         self.generation += 1;
         Ok(repointed)
     }
@@ -1254,12 +1310,13 @@ impl Database {
         let mut new_origins = None;
 
         let mut new_medals = HashMap::new();
+        let mut new_marks = HashMap::new();
 
         let mut mapping = Vec::with_capacity(self.count as usize);
         let mut blob_len = BLOB_HEADER;
         let mut kept = 0u32;
         let mut start = 0;
-        let mut swap_medals = false;
+        let (mut swap_medals, mut swap_marks) = (false, false);
         let result = (|| -> Result<(), DbError> {
             while start < self.count {
                 progress.check_cancelled()?;
@@ -1277,6 +1334,10 @@ impl Database {
                     let medals = self.medals.get(uid);
                     if !medals.is_empty() {
                         new_medals.insert(uid, medals);
+                    }
+                    let marks = self.marks.get(uid);
+                    if !marks.is_empty() {
+                        new_marks.insert(uid, marks);
                     }
                     let mut blob = vec![0u8; r.blob_len as usize];
                     read_exact_at(&self.blob, &mut blob, r.blob_offset)?;
@@ -1322,6 +1383,7 @@ impl Database {
                 self.links.as_ref().expect("read above").write_kept(&new_path(LINKS_FILE), kept)?;
             }
             swap_medals = self.medals.write_kept(&new_path(MEDALS_FILE), &new_medals)?;
+            swap_marks = self.marks.write_kept(&new_path(MARKS_FILE), &new_marks)?;
             Ok(())
         })();
         if let Err(e) = result {
@@ -1357,6 +1419,10 @@ impl Database {
         if swap_medals {
             self.medals.replaced(new_medals);
             swapped.push(MEDALS_FILE);
+        }
+        if swap_marks {
+            self.marks.replaced(new_marks);
+            swapped.push(MARKS_FILE);
         }
         for name in swapped.into_iter().chain(NAME_FILES) {
             std::fs::rename(new_path(name), self.dir.join(name))?;
@@ -1658,6 +1724,70 @@ impl Database {
         Ok(changes.len() as u32)
     }
 
+    // ---- marks (DB-11) -----------------------------------------------------
+
+    /// The marks of game `id`. They stay with it as its medals do.
+    pub fn marks(&self, id: GameId) -> Result<Marks, DbError> {
+        Ok(self.marks_of(id, 1)?.first().copied().unwrap_or_default())
+    }
+
+    /// The marks of games `start..start+len`, all of them games here. It
+    /// reads their permanent ids, unless no game has a mark.
+    pub(crate) fn marks_of(&self, start: GameId, len: u32) -> Result<Vec<Marks>, DbError> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let last = start.saturating_add(len - 1);
+        if last >= self.count {
+            return Err(DbError::NotFound(last));
+        }
+        if self.marks.is_empty() {
+            return Ok(vec![Marks::NONE; len as usize]);
+        }
+        Ok(self.ids.range(start, len)?.into_iter().map(|uid| self.marks.get(uid)).collect())
+    }
+
+    /// An error if `games.marks` can't be read, as for medals.
+    pub(crate) fn check_marks(&self) -> Result<(), DbError> {
+        self.marks.check()
+    }
+
+    /// The files of medals and marks that couldn't be read, and why.
+    pub(crate) fn refused_tables(&self) -> Vec<(&'static str, &'static str, &DbError)> {
+        let medals = self.medals.refused().map(|why| (MEDALS_FILE, "medals", why));
+        let marks = self.marks.refused().map(|why| (MARKS_FILE, "marks", why));
+        medals.into_iter().chain(marks).collect()
+    }
+
+    /// Takes the marks `remove` from games and gives them `add` (a colour
+    /// replaces the one a game has), in one crash-safe commit. Returns how
+    /// many games changed. Nothing is written if an id doesn't exist. As with
+    /// [`change_medals`](Self::change_medals) the generation stays. A list
+    /// sorted by marks keeps its order until it's sorted again
+    /// ([`sort_is_current`](Self::sort_is_current)): rows don't move away
+    /// from under the user marking them.
+    pub fn change_marks(&mut self, ids: &[GameId], add: Marks, remove: Marks) -> Result<u32, DbError> {
+        if let Some(&bad) = ids.iter().find(|&&id| id >= self.count) {
+            return Err(DbError::NotFound(bad));
+        }
+        self.marks.check()?;
+        let mut changes = HashMap::new();
+        for &id in ids {
+            let uid = self.ids.get(id)?;
+            let old = self.marks.get(uid);
+            let new = old.changed(add, remove);
+            if new != old {
+                changes.insert(uid, new);
+            }
+        }
+        let changes: Vec<(GameUid, Marks)> = changes.into_iter().collect();
+        if !changes.is_empty() {
+            self.marks.commit(&changes)?;
+            self.marks_version += 1;
+        }
+        Ok(changes.len() as u32)
+    }
+
     /// Notes that game `id` is now also the game `origin` of another
     /// database: one made here and sent there (NET-03).
     pub fn set_origin(&mut self, id: GameId, origin: GameUid) -> Result<(), DbError> {
@@ -1706,6 +1836,36 @@ impl Database {
         // The last entry for an id wins, as in `origin`; an entry for an id
         // no committed game has is left out.
         Ok(entries.into_iter().filter_map(|(id, origin)| Some((origin, *slots.get(&id)?))).collect())
+    }
+
+    /// Like [`games_by_origin`](Self::games_by_origin), but for the live
+    /// games only, and every origin's last live game: a restored older copy
+    /// beside a deleted newer one still counts.
+    pub fn live_games_by_origin(&self) -> Result<HashMap<GameUid, GameId>, DbError> {
+        let entries = self.origins.all()?;
+        if entries.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut origin_of = HashMap::with_capacity(entries.len());
+        for (id, origin) in entries {
+            origin_of.insert(id, origin);
+        }
+        let mut out = HashMap::new();
+        let mut start = 0;
+        while start < self.count {
+            let n = (self.count - start).min(64 * 1024);
+            for (slot, (uid, rec)) in
+                (start..).zip(self.ids.range(start, n)?.into_iter().zip(self.records(start, n)?))
+            {
+                if !rec.is_deleted()
+                    && let Some(&origin) = origin_of.get(&uid)
+                {
+                    out.insert(origin, slot);
+                }
+            }
+            start += n;
+        }
+        Ok(out)
     }
 
     // ---- integrity check and repair (DB-12, `crate::check`) ---------------
@@ -1884,7 +2044,8 @@ impl Database {
             extra: Vec::new(),
         };
         // Not its origin nor its link: a copy is another game, linked to
-        // nothing. Its medals aren't in the record: `copy_games` adds them.
+        // nothing. Its medals and marks aren't in the record: `copy_games`
+        // adds them.
         Ok(PreparedGame {
             headers,
             flags: rec.flags & CONTENT_FLAGS,
@@ -1893,11 +2054,13 @@ impl Database {
             origin: None,
             link: None,
             medals: Medals::NONE,
+            marks: Marks::NONE,
         })
     }
 
-    /// The row of a record already read, without its medals (they need its
-    /// permanent id: [`row`](Self::row) and [`rows`](Self::rows) have them).
+    /// The row of a record already read, without its medals and marks (they
+    /// need its permanent id: [`row`](Self::row) and [`rows`](Self::rows)
+    /// have them).
     pub fn row_from_record(&self, id: GameId, rec: &IndexRecord) -> GameRow {
         let player = &self.names[NameKind::Player as usize];
         GameRow {
@@ -1921,11 +2084,13 @@ impl Database {
             has_setup: rec.flags & FLAG_SETUP != 0,
             opening: chess_core::openings::by_id(self.positions.opening_of(id)),
             medals: Medals::NONE,
+            marks: Marks::NONE,
         }
     }
 
     pub fn row(&self, id: GameId) -> Result<GameRow, DbError> {
-        Ok(GameRow { medals: self.medals(id)?, ..self.row_from_record(id, &self.record(id)?) })
+        let (medals, marks) = (self.medals(id)?, self.marks(id)?);
+        Ok(GameRow { medals, marks, ..self.row_from_record(id, &self.record(id)?) })
     }
 
     /// Rows for arbitrary ids (e.g. a page of a sorted list).
@@ -1938,9 +2103,10 @@ impl Database {
         {
             let recs = self.records(first, ids.len() as u32)?;
             let medals = self.medals_of(first, recs.len() as u32)?;
+            let marks = self.marks_of(first, recs.len() as u32)?;
             return Ok((first..)
-                .zip(recs.iter().zip(medals))
-                .map(|(id, (r, medals))| GameRow { medals, ..self.row_from_record(id, r) })
+                .zip(recs.iter().zip(medals.into_iter().zip(marks)))
+                .map(|(id, (r, (medals, marks)))| GameRow { medals, marks, ..self.row_from_record(id, r) })
                 .collect());
         }
         ids.iter().map(|&id| self.row(id)).collect()
@@ -1958,13 +2124,64 @@ impl Database {
         spec.is_natural_order() || self.sorts.contains_key(&spec)
     }
 
-    pub(crate) fn cached_sort(&self, spec: SortSpec) -> Option<Arc<Vec<GameId>>> {
-        self.sorts.get(&spec).cloned()
+    /// Whether the permutation for `spec`, if there's one, is as the games
+    /// are. One by marks (DB-11) isn't once marks changed: pages still come
+    /// from it, until [`build_sort`](crate::build_sort) makes it again.
+    pub fn sort_is_current(&self, spec: SortSpec) -> bool {
+        spec.key != SortKey::Marks
+            || self.sorts.get(&spec).is_none_or(|s| s.marks_version == self.marks_version)
     }
 
-    pub(crate) fn store_sort(&mut self, spec: SortSpec, perm: Arc<Vec<GameId>>) {
-        self.sorts.insert(spec, perm);
+    pub(crate) fn marks_version(&self) -> u64 {
+        self.marks_version
     }
+
+    pub(crate) fn cached_sort(&self, spec: SortSpec) -> Option<Arc<Vec<GameId>>> {
+        self.sorts.get(&spec).map(|s| s.perm.clone())
+    }
+
+    /// See [`order_id`](crate::order_id).
+    pub(crate) fn cached_sort_id(&self, spec: SortSpec) -> Option<u64> {
+        self.sorts.get(&spec).map(|s| s.id)
+    }
+
+    /// Keeps a permutation made with the marks of `marks_version`, unless
+    /// there's a better one, made meanwhile by another call: with newer marks,
+    /// or with these and more games. In place of one that's out of date, what
+    /// was made from that one is too, so the [`sort_epoch`](Self::sort_epoch)
+    /// goes on.
+    pub(crate) fn store_sort(&mut self, spec: SortSpec, perm: Arc<Vec<GameId>>, marks_version: u64) {
+        if let Some(old) = self.sorts.get(&spec) {
+            // Other orders don't depend on marks.
+            let newer = spec.key == SortKey::Marks && old.marks_version > marks_version;
+            let as_new = spec.key != SortKey::Marks || old.marks_version == marks_version;
+            if newer || (as_new && old.perm.len() > perm.len()) {
+                return;
+            }
+        }
+        if !self.sort_is_current(spec) {
+            self.sort_epoch += 1;
+        }
+        let id = list_id(self.compactions, &perm);
+        self.sorts.insert(spec, CachedSort { perm, marks_version, id });
+    }
+
+    /// Drops the sort orders a change of headers or names can make wrong:
+    /// all but those by marks (DB-11), whose rows stay in place until that
+    /// order is asked for again.
+    fn drop_header_sorts(&mut self) {
+        self.sorts.retain(|spec, _| spec.key == SortKey::Marks);
+        self.sort_epoch += 1;
+    }
+}
+
+/// A sort order's permutation ([`build_sort`](crate::build_sort)).
+#[derive(Debug)]
+struct CachedSort {
+    perm: Arc<Vec<GameId>>,
+    /// The `Database::marks_version` it was made at.
+    marks_version: u64,
+    id: u64,
 }
 
 #[cfg(test)]
@@ -2532,7 +2749,7 @@ mod tests {
             ("mark_deleted", false, Box::new(move |db| db.mark_deleted(&[(0, rec)]).map(|_| ()))),
         ];
         for (name, headers, write) in writers {
-            db.store_sort(spec, Arc::new(vec![0, 1]));
+            db.store_sort(spec, Arc::new(vec![0, 1]), 0);
             db.game_stats().unwrap();
             let (generation, epoch) = (db.generation(), db.sort_epoch());
             assert!(write(&mut db).is_err(), "{name}: the write fails");
@@ -2558,7 +2775,7 @@ mod tests {
         }
         db.set_deleted(1, true).unwrap();
         let spec = SortSpec::new(crate::SortKey::White, true);
-        db.store_sort(spec, Arc::new(vec![0, 1]));
+        db.store_sort(spec, Arc::new(vec![0, 1]), 0);
         let (generation, epoch) = (db.generation(), db.sort_epoch());
 
         let annotated = |db: &Database, id| {

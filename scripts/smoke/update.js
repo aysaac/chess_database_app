@@ -151,8 +151,7 @@
     await db.openAt(OUT + "/Other.chessdb");
     await until(() => db.info?.name === "Other" && db.outgoing, "Other open");
     expect(label() === "Push", "not connected: " + label());
-    const rows = { ranges: [[0, 1]], sort: { key: "id", descending: false } };
-    const copied = await jobs.waitFor(await api.copyGames(db.info.handle, rows, paths.A, false, "copy"));
+    const copied = await db.copyRows([[0, 1]], paths.A, "copy");
     expect(copied.state === "done", "copied: " + JSON.stringify(copied));
     await open("A");
     await until(() => label() === "Push (1)", () => "the copied game is new there: " + label());

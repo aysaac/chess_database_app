@@ -12,6 +12,16 @@
   --brass-soft: #f1e3c2;
   --danger: #a23a2c;
 
+  /* The colours games are marked with (DB-11): swatches, and a tint of the
+     row in the game list. Green leans to yellow, or its tint would look like
+     the selection's (--felt-soft). */
+  --mark-red: #c4473a;
+  --mark-orange: #d17a22;
+  --mark-yellow: #c9a514;
+  --mark-green: #6fa32a;
+  --mark-blue: #3b7fb8;
+  --mark-purple: #8a5bb0;
+
   --board-light: #e6e2c8;
   --board-dark: #6f8f6a;
 
@@ -46,6 +56,12 @@
     --brass: #d9ad55;
     --brass-soft: #3d3420;
     --danger: #e27b69;
+    --mark-red: #e06a5c;
+    --mark-orange: #e2954a;
+    --mark-yellow: #dcc04a;
+    --mark-green: #98c254;
+    --mark-blue: #5fa0d6;
+    --mark-purple: #a986cf;
     --board-light: #cfcbb2;
     --board-dark: #5d7a59;
     --eval-white: #d9d6c8;
@@ -67,6 +83,12 @@
   --brass: #d9ad55;
   --brass-soft: #3d3420;
   --danger: #e27b69;
+  --mark-red: #e06a5c;
+  --mark-orange: #e2954a;
+  --mark-yellow: #dcc04a;
+  --mark-green: #98c254;
+  --mark-blue: #5fa0d6;
+  --mark-purple: #a986cf;
   --board-light: #cfcbb2;
   --board-dark: #5d7a59;
   --eval-white: #d9d6c8;

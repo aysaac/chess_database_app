@@ -41,6 +41,8 @@ use crate::database::{
 };
 use crate::io::{read_exact_at, write_all_at};
 use crate::links::LINKS_FILE;
+use crate::marks::MARKS_FILE;
+use crate::medals::MEDALS_FILE;
 use crate::names::{self, read_names};
 use crate::positions::{PosEntry, game_entries};
 use crate::record::{FLAG_DELETED, IndexRecord, RECORD_SIZE};
@@ -116,6 +118,8 @@ pub enum FindingKind {
     DamagedLink,
     /// `games.links` can't be read at all.
     LinksUnreadable,
+    /// `games.medals` or `games.marks` can't be read.
+    TagsUnreadable,
     /// The position index doesn't cover all games yet.
     IndexBehind,
     /// The position index says something else than the games.
@@ -337,7 +341,7 @@ fn leftovers(dir: &Path, open: bool) -> Result<Vec<PathBuf>, DbError> {
             found.push(path);
         }
     };
-    for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE]) {
+    for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE, MARKS_FILE]) {
         look(tmp_path(&dir.join(name)));
         look(dir.join(format!("{name}{NEW_SUFFIX}")));
     }
@@ -460,7 +464,7 @@ fn check_files(dir: &Path) -> Result<Files, DbError> {
                     (
                         "the games' permanent ids are lost",
                         "Give every game a new permanent id. Study links and copies of a server's or cloud \
-                         database lose track of their games.",
+                         database lose track of their games, and the games lose their medals and marks.",
                     )
                 } else {
                     (
@@ -594,7 +598,8 @@ fn check_files(dir: &Path) -> Result<Files, DbError> {
         if len < want {
             let lost = games_here - (len - uid::HEADER) / uid::UID_LEN;
             let what = format!("games.ids is cut off: {} lost their permanent ids", games(lost));
-            let remedy = Remedy::Repair("Give them new ones. Study links to them are lost.".into());
+            let remedy =
+                Remedy::Repair("Give them new ones. Study links, medals and marks they had are lost.".into());
             out.add(Opening::Stops, Finding::new(IdsLost, Severity::Error, lost, what, remedy));
             out.fixes.push(FileFix::ByOpening(format!("Gave {} new permanent ids", games(lost))));
         } else if len > want {
@@ -1200,6 +1205,25 @@ fn scan(shared: &Mutex<Database>, progress: &dyn Progress) -> Result<(CheckRepor
                 report.findings.push(Finding::new(LinksUnreadable, Error, 1, what, remedy));
             }
         }
+        for (file, what, why) in db.refused_tables() {
+            if let DbError::UnsupportedVersion(v) = why {
+                let what = format!("The games' {what} are of version {v}, which this app doesn't know");
+                let remedy =
+                    Remedy::Manual("A newer version of the app wrote them; use that to see them.".into());
+                report.findings.push(Finding::new(UnknownVersion, Warning, 1, what, remedy));
+                continue;
+            }
+            let remedy = format!(
+                "The games themselves are fine. Restore {file} from a backup, or close the database, \
+                 delete that file and give the games their {what} again."
+            );
+            let why = match why {
+                DbError::Corrupt(why) => why.clone(),
+                other => other.to_string(),
+            };
+            let what = format!("The games' {what} can't be read ({why})");
+            report.findings.push(Finding::new(TagsUnreadable, Error, 1, what, Remedy::Manual(remedy)));
+        }
         if !had_uid_index {
             db.drop_uid_index();
         }
@@ -1259,7 +1283,7 @@ fn scan(shared: &Mutex<Database>, progress: &dyn Progress) -> Result<(CheckRepor
     fixes.ids.dedup();
     bad_ids.report(&mut report, BadId, Error, |n| {
         let what = format!("{} with a permanent id that is damaged or another game's", games(n));
-        (what, Remedy::Repair("Give them new ones. A study link they had is lost.".into()))
+        (what, Remedy::Repair("Give them new ones. A study link, medals and marks they had are lost.".into()))
     });
     damaged_links.report(&mut report, DamagedLink, Error, |n| {
         let what = format!("{} whose stored study chapter can't be read", games(n));

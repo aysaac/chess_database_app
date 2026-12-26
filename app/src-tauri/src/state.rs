@@ -191,8 +191,9 @@ pub struct ActiveFilter {
     /// How the filter was made, to make it again when the database is
     /// reopened (QOL-07); empty for one that can't be made again.
     pub steps: Vec<FilterStep>,
-    /// The ids in each sort order used so far, valid for `epoch`.
-    orders: HashMap<SortSpec, Arc<Vec<GameId>>>,
+    /// The ids in each sort order used so far, with their `list_id`, valid
+    /// for `epoch`.
+    orders: HashMap<SortSpec, (Arc<Vec<GameId>>, u64)>,
     epoch: u64,
 }
 
@@ -205,9 +206,14 @@ impl ActiveFilter {
         SavedFilter { steps: self.steps.clone(), description: self.description.clone() }
     }
 
-    /// The filtered ids in `spec` order (fails with `NotSorted` like the
-    /// full list when the sort order isn't built).
-    pub fn ordered(&mut self, db: &Database, spec: SortSpec) -> Result<Arc<Vec<GameId>>, chess_db::DbError> {
+    /// The filtered ids in `spec` order, and which order that is, like
+    /// `chess_db::order_id` (fails with `NotSorted` like the full list when
+    /// the sort order isn't built).
+    pub fn ordered(
+        &mut self,
+        db: &Database,
+        spec: SortSpec,
+    ) -> Result<(Arc<Vec<GameId>>, u64), chess_db::DbError> {
         if self.epoch != db.sort_epoch() {
             self.orders.clear();
             self.epoch = db.sort_epoch();
@@ -215,7 +221,9 @@ impl ActiveFilter {
         if let Some(order) = self.orders.get(&spec) {
             return Ok(order.clone());
         }
-        let order = Arc::new(sorted_subset(db, spec, &self.ids)?);
+        let ids = sorted_subset(db, spec, &self.ids)?;
+        let id = chess_db::list_id(db.compactions(), &ids);
+        let order = (Arc::new(ids), id);
         self.orders.insert(spec, order.clone());
         Ok(order)
     }
@@ -290,6 +298,16 @@ impl Sessions {
     }
 }
 
+/// The clip database (DB-14) the app keeps open once it's used.
+#[derive(Default)]
+pub struct Clip {
+    pub db: Mutex<Option<SharedDb>>,
+    /// Held by a job writing to the clip, taken before its database.
+    pub writing: Arc<Mutex<()>>,
+    /// What to tell the user once: an unreadable clip was set aside.
+    pub aside: Mutex<Option<String>>,
+}
+
 /// Lock order: a database before `sessions` (a game is opened in a session
 /// under its database's lock, R5-1), `sessions` before `analysis`;
 /// `settings` is never held while taking another lock.
@@ -354,6 +372,8 @@ pub struct AppState {
     /// Searches across databases (SRCH-13) and their results. Held only to
     /// read or store them, never while taking a database lock.
     pub cross: Mutex<crate::commands::cross::CrossSearches>,
+    /// The clip database (DB-14), once opened, and a lock for what writes to it.
+    pub clip: Clip,
     next_window: AtomicU32,
     /// A database an editor window should open on start-up (the library
     /// window spawned it for this path), by the new window's label; taken

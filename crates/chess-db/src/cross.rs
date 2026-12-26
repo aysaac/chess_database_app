@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use chess_core::shakmaty::Chess;
 
+use crate::marks::Marks;
 use crate::sort::{name_kind, sort_value};
 use crate::{
     Database, DbError, GameId, GameRow, GameSet, HeaderQuery, Progress, SortKey, SortSpec, ensure_sort,
@@ -130,7 +131,8 @@ impl Merger<'_, '_> {
                     (name == 0, Value::Name(db.names(kind).get(name).to_lowercase(), source, name))
                 }
                 None => {
-                    let (unknown, v) = sort_value(key, &r, &[]);
+                    let marks = if key == SortKey::Marks { db.marks(id)? } else { Marks::NONE };
+                    let (unknown, v) = sort_value(key, &r, marks, &[]);
                     (unknown, Value::Num(v))
                 }
             },
@@ -397,7 +399,15 @@ mod tests {
             SortKey::Date,
             SortKey::Result,
             SortKey::Plies,
+            SortKey::Marks,
         ];
+        for (i, db) in dbs.iter().enumerate() {
+            let mut db = db.lock().unwrap();
+            for (n, mark) in (0..).zip(crate::Mark::ALL) {
+                let ids: Vec<GameId> = (0..db.count()).filter(|id| id % 11 == n + i as u32).collect();
+                db.change_marks(&ids, mark.into(), Marks::NONE).unwrap();
+            }
+        }
         let query = HeaderQuery { skip_deleted: true, ..HeaderQuery::default() };
         let filtered = HeaderQuery { text: "carlsen".into(), ..HeaderQuery::default() };
         for key in keys {

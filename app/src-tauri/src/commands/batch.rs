@@ -241,7 +241,7 @@ impl Batch {
             (db.compactions(), db.count())
         };
         let ids = match games {
-            BatchGamesDto::Selection { selection } => selected_ids(state, handle, selection)?,
+            BatchGamesDto::Selection { selection } => selected_ids(state, handle, selection)?.ids,
             BatchGamesDto::Filter => {
                 let filters = state.filters.lock().expect("filters lock");
                 let filter = filters.get(&handle);
@@ -500,11 +500,6 @@ impl Batch {
             return Ok(());
         }
         let games = std::mem::take(finished);
-        // Before the change, as a save does.
-        if let Some(path) = &self.path {
-            let ids: Vec<GameId> = games.iter().map(|g| g.id).collect();
-            crate::commands::sync::note_local_edits_at(state, path, &self.db, &ids);
-        }
         let annotate = |game: &mut Game, reviews: &[MoveReview]| {
             let changed = apply_batch_review(game, reviews, self.mark_mistakes);
             if changed && self.mark_mistakes && game.headers.annotator.is_empty() {
@@ -513,6 +508,11 @@ impl Batch {
             changed
         };
         let mut db = self.lock()?;
+        // Before the change, as a save does.
+        if let Some(path) = &self.path {
+            let ids: Vec<GameId> = games.iter().map(|g| g.id).collect();
+            crate::commands::sync::note_local_edits_in(state, path, &mut db, &ids);
+        }
         let unsaved: HashSet<GameId> = state.unsaved_games(&self.db);
         let mut writes = Vec::new();
         let mut stored = Vec::new();
