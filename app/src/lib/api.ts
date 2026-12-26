@@ -38,6 +38,9 @@ import type { CourseDto } from "./bindings/CourseDto";
 import type { CourseInfoDto } from "./bindings/CourseInfoDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
+import type { DossierGameDto } from "./bindings/DossierGameDto";
+import type { DossierReplyDto } from "./bindings/DossierReplyDto";
+import type { DossierTreeDto } from "./bindings/DossierTreeDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
 import type { DroppedFileDto } from "./bindings/DroppedFileDto";
 import type { DuplicatesDto } from "./bindings/DuplicatesDto";
@@ -72,6 +75,7 @@ import type { OpenDbDto } from "./bindings/OpenDbDto";
 import type { PastedGameDto } from "./bindings/PastedGameDto";
 import type { PlayResultDto } from "./bindings/PlayResultDto";
 import type { RecentDbDto } from "./bindings/RecentDbDto";
+import type { PlanExplorerDto } from "./bindings/PlanExplorerDto";
 import type { ReferenceDbDto } from "./bindings/ReferenceDbDto";
 import type { ReferenceDto } from "./bindings/ReferenceDto";
 import type { ReferenceLinesDto } from "./bindings/ReferenceLinesDto";
@@ -83,8 +87,14 @@ import type { ShapeDto } from "./bindings/ShapeDto";
 import type { SortSpecDto } from "./bindings/SortSpecDto";
 import type { StepDto } from "./bindings/StepDto";
 import type { ThreatDto } from "./bindings/ThreatDto";
+import type { TopGameDto } from "./bindings/TopGameDto";
 import type { TreeDto } from "./bindings/TreeDto";
 import type { UiPrefChangeDto } from "./bindings/UiPrefChangeDto";
+import type { TrainingDto } from "./bindings/TrainingDto";
+import type { TrainingModeDto } from "./bindings/TrainingModeDto";
+import type { TrainingMoveDto } from "./bindings/TrainingMoveDto";
+import type { TrainingOptionsDto } from "./bindings/TrainingOptionsDto";
+import type { TrainingStepDto } from "./bindings/TrainingStepDto";
 import type { UiPrefsDto } from "./bindings/UiPrefsDto";
 import type { VariationPolicyDto } from "./bindings/VariationPolicyDto";
 
@@ -212,6 +222,21 @@ export const api = {
   /** Limits the list to one edition of an event (DB-16's Show games). */
   showEditionGames: (handle: number, event: number, edition: number) =>
     invoke<DbInfoDto>("show_edition_games", { handle, event, edition }),
+  /** A player's dossier (REF-01), or the job making it; `fresh` off takes what that job made. */
+  playerDossier: (handle: number, name: string, fresh: boolean) =>
+    invoke<DossierReplyDto>("player_dossier", { handle, name, fresh }),
+  /**
+   * What a player plays with one colour after `moves` (UCI) from the usual
+   * start. This and the next two take the dossier's `compactions`, and fail
+   * with "changed" if its games were renumbered since.
+   */
+  dossierTree: (handle: number, name: string, compactions: number, white: boolean, moves: string[]) =>
+    invoke<DossierTreeDto>("dossier_tree", { handle, name, compactions, white, moves }),
+  dossierGameLine: (handle: number, game: number, compactions: number, moves: string[]) =>
+    invoke<GameLineDto>("dossier_game_line", { handle, game, compactions, moves }),
+  dossierOpenGame: async (handle: number, game: number, compactions: number, ply: number, newTab: boolean) =>
+    invoke<DossierGameDto>("dossier_open_game", { page: await pageNumber(), handle, game, compactions, ply, newTab }),
+  showPlayerGames: (handle: number, name: string) => invoke<DbInfoDto>("show_player_games", { handle, name }),
   updateIndex: (handle: number) => invoke<number | null>("update_index", { handle }),
   /** Checks that a file is a Polyglot opening book (IO-06). */
   openBook: (path: string) => invoke<BookInfoDto>("open_book", { path }),
@@ -228,6 +253,12 @@ export const api = {
     invoke<ReferenceDto>("reference_view", { handle, session }),
   referenceLines: (handle: number, session: number) =>
     invoke<ReferenceLinesDto>("reference_lines", { handle, session }),
+  /** The plans from the position on screen (OPEN-16), looking `moves` moves of each side ahead. */
+  planExplorer: (handle: number, session: number, moves: number) =>
+    invoke<PlanExplorerDto>("plan_explorer", { handle, session, moves }),
+  /** The strongest games with a plan (a `PlanDto`'s key). */
+  planGames: (handle: number, session: number, moves: number, plan: number) =>
+    invoke<TopGameDto[]>("plan_games", { handle, session, moves, plan }),
   gameLine: (handle: number, game: number, session: number) =>
     invoke<GameLineDto>("game_line", { handle, game, session }),
 
@@ -250,7 +281,9 @@ export const api = {
     promotion: string | null = null,
     policy: VariationPolicyDto | null = null,
   ) => invoke<PlayResultDto>("play_move", { session, orig, dest, promotion, policy }),
-  legalMoves: (session: number) => invoke<LegalMoveDto[]>("legal_moves", { session }),
+  /** `training`: where a replay training's analysis is, when the board shows it. */
+  legalMoves: (session: number, training = false) =>
+    invoke<LegalMoveDto[]>("legal_moves", { session, training }),
   promoteVariation: (session: number, node: number) =>
     invoke<GameViewDto>("promote_variation", { session, node }),
   deleteVariation: (session: number, node: number) =>
@@ -280,6 +313,8 @@ export const api = {
     invoke<void>("save_board_image", { session, image, path }),
 
   cancelJob: (id: number) => invoke<boolean>("cancel_job", { id }),
+  /** Gives up waiting for a counting job; it's cancelled when no window waits for it. */
+  leaveJob: (id: number) => invoke<void>("leave_job", { id }),
   listJobs: () => invoke<JobDto[]>("list_jobs"),
 
   listEngines: () => invoke<EngineDto[]>("list_engines"),
@@ -303,6 +338,31 @@ export const api = {
   /** Analyses many games as a job (ANL-03); the evaluations are stored in them. Stops the running analysis. */
   analyseGames: (handle: number, games: BatchGamesDto, options: BatchOptionsDto) =>
     invoke<number>("analyse_games", { handle, games, options }),
+
+  // Replay training (TRN-03).
+  trainingStart: (session: number, options: TrainingOptionsDto | null) =>
+    invoke<TrainingStepDto>("training_start", { session, options }),
+  trainingState: (session: number) => invoke<TrainingDto | null>("training_state", { session }),
+  /** Gets the training the default engine again, if that changed or stopped. */
+  trainingEngine: (session: number) => invoke<TrainingDto | null>("training_engine", { session }),
+  trainingOptions: (session: number, options: TrainingOptionsDto) =>
+    invoke<TrainingStepDto>("training_options", { session, options }),
+  /** Answers when the engine has looked at the position (seconds). */
+  trainingThink: (session: number) => invoke<TrainingDto | null>("training_think", { session }),
+  trainingMove: (session: number, orig: string, dest: string, promotion: string | null = null) =>
+    invoke<TrainingMoveDto>("training_move", { session, orig, dest, promotion }),
+  trainingReply: (session: number, node: number) => invoke<TrainingStepDto>("training_reply", { session, node }),
+  trainingShow: (session: number) => invoke<TrainingStepDto>("training_show", { session }),
+  trainingHint: (session: number) => invoke<TrainingStepDto>("training_hint", { session }),
+  trainingMode: (session: number, mode: TrainingModeDto) =>
+    invoke<TrainingStepDto>("training_mode", { session, mode }),
+  trainingGotoLine: (session: number, node: number) =>
+    invoke<TrainingStepDto>("training_goto_line", { session, node }),
+  trainingStepLine: (session: number, dir: StepDto) =>
+    invoke<TrainingStepDto>("training_step_line", { session, dir }),
+  trainingDeleteLine: (session: number) => invoke<TrainingStepDto>("training_delete_line", { session }),
+  trainingSave: (session: number) => invoke<TrainingStepDto>("training_save", { session }),
+  trainingRestart: (session: number) => invoke<TrainingStepDto>("training_restart", { session }),
 
   recentDatabases: () => invoke<RecentDbDto[]>("recent_databases"),
   forgetRecentDatabase: (path: string) => invoke<void>("forget_recent_database", { path }),

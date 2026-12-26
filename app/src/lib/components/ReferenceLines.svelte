@@ -6,7 +6,8 @@
   import type { ReferenceLineDto } from "../bindings/ReferenceLineDto";
   import { figurine, formatCount } from "../format";
   import { jobs } from "../stores/jobs.svelte";
-  import { lineText, reference } from "../stores/reference.svelte";
+  import { lineText } from "../stores/mini.svelte";
+  import { reference } from "../stores/reference.svelte";
 
   // The lines of the position on the board or, while they're counted
   // directly (not by a job), the last ones, dimmed and inert.

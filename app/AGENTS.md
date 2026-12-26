@@ -92,9 +92,27 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   live buttons. Drivers look for ribbon buttons under `.ribbon > .groups`
   (by `aria-label`, which every ribbon button has); a plain
   `querySelectorAll("button")` also finds the copies, after the live ones.
-- **The Reference tab's lines job is quiet.** Its kind (`reference`) gets
-  no notice when done or cancelled (`jobs.svelte.ts`): the tab cancels it
-  whenever the board leaves the position, and shows its own progress.
+- **The Reference tab's lines job and the Plan explorer's are quiet.** Their
+  kinds (`reference`, `plans`) get no notice when done or cancelled
+  (`jobs.svelte.ts`), and each tab shows its own progress. Windows at the
+  same position share a job, so a tab whose board moves on calls
+  `jobs.leave(id)`, never `jobs.cancel`: Rust cancels it when the last one
+  leaves (`CountCache`). Every answer that names a job counts as one waiting,
+  also one that arrives too late to be used.
+- **An effect that reads `db.info?.handle` runs whenever `db.info` is
+  replaced** (a filter, a refresh), even with the same handle. Read it
+  through a `$derived`; `tree.referenceStamp` changes only with the games or
+  the index.
+
+### Replay training (TRN-03)
+- **While `training.active`, the board and the arrow keys aren't the
+  game's.** `game.play`, `step` and `forward` go to `game.trainer` (the
+  training store); use `game.stepGame` to move in the game itself.
+- **A new panel that shows moves gives the guess away.** Add it to
+  `training.covers`. The same goes for anything drawn on the board: it
+  belongs in `Board.svelte`'s training branch, or not at all.
+- **Answers can overtake each other** (the engine thinks for seconds):
+  every `TrainingDto` has a `seq`, and the store drops an older one.
 
 ### Rows of the game list
 - **A row number means a game only in one order of the list.** Another

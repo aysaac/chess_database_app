@@ -23,10 +23,10 @@
     grow?: number;
   } = $props();
 
-  // The WAI-ARIA tabs pattern: ←/→ go to the previous or next tab and show
-  // it, Home and End to the first and last. While the focus is in the tab
-  // strip, these keys don't step through the game. The context-menu key or
-  // Shift+F10 opens the focused tab's menu (Move to, Move into).
+  // Not the WAI-ARIA tabs pattern: the arrow keys, Home and End step through
+  // the game here too, never between the tabs. Tab goes from tab to tab and
+  // Enter shows one. The context-menu key or Shift+F10 opens the focused
+  // tab's menu (Move to, Move into).
   function onKey(e: KeyboardEvent) {
     const tab = (e.target as HTMLElement).closest<HTMLElement>("[role='tab']");
     if (tab && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
@@ -34,18 +34,7 @@
       e.stopPropagation();
       const r = tab.getBoundingClientRect();
       dock.openMenu(tab.dataset.panel as PanelId, r.left, r.bottom + 2);
-      return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-    const ids = group.panels;
-    const i = ids.indexOf(group.active);
-    const to: Record<string, number> = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: ids.length - 1 };
-    if (!(e.key in to)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const id = ids[(to[e.key] + ids.length) % ids.length];
-    panels.show(id);
-    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-panel="${id}"]`)?.focus();
   }
 </script>
 
@@ -73,7 +62,6 @@
         class:dragged={dock.panel === id}
         aria-selected={id === group.active}
         aria-controls="panel-{id}"
-        tabindex={id === group.active ? 0 : -1}
         title="{PANEL_TITLES[id]}: drag the tab to another side or group, or right-click it to move it"
         onclick={() => panels.show(id)}
         onpointerdown={(e) => dock.arm(e, id)}

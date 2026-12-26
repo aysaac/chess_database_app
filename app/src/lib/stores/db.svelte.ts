@@ -62,7 +62,7 @@ export type Rows = Ranges | ListSelectionDto;
 const rowCount = (rows: Rows) => count(Array.isArray(rows) ? rows : rows.ranges);
 
 class DbStore {
-  info = $state<DbInfoDto | null>(null);
+  #info = $state<DbInfoDto | null>(null);
   sort = $state<SortSpecDto>({ key: "id", descending: false });
   /**
    * Which game is on which row of the list on screen (`GamePage.order`), sent
@@ -87,6 +87,21 @@ class DbStore {
   searching = $state(false);
   /** The reference database (DB-13) the opening tree can use, if one is set. */
   reference = $state<ReferenceDbDto | null>(null);
+
+  get info(): DbInfoDto | null {
+    return this.#info;
+  }
+
+  set info(info: DbInfoDto | null) {
+    this.#info = info;
+    // The open database can be the reference too. What's known of that one
+    // goes along, or once the list closes, it would be as before the changes
+    // made here (a compaction gives the games other ids).
+    const reference = this.reference?.info;
+    if (info && reference?.handle === info.handle && info.generation >= reference.generation) {
+      this.reference!.info = { ...info, filter: null };
+    }
+  }
   /** Warnings of the last import into the open database, until dismissed. */
   importReport = $state<ImportReportDto | null>(null);
   /**
@@ -313,6 +328,18 @@ class DbStore {
     this.quickText = "";
     try {
       this.#update(info.handle, await api.showNameGames(info.handle, kind, id));
+    } catch (e) {
+      this.failed(info.handle, e);
+    }
+  }
+
+  /** Limits the list to a player's games (a dossier's Show games, REF-01), and has the list pane show them. */
+  async showPlayerGames(name: string) {
+    const info = this.info;
+    if (!info) return;
+    this.quickText = "";
+    try {
+      if (this.#update(info.handle, await api.showPlayerGames(info.handle, name))) this.gamesShown++;
     } catch (e) {
       this.failed(info.handle, e);
     }

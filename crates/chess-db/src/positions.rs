@@ -27,6 +27,7 @@ use chess_core::shakmaty::{Chess, Move, Position};
 
 use crate::blob::{mainline, move_at};
 use crate::bytes::{u16_at, u32_at, u64_at};
+use crate::crosstable::rounded_mean;
 use crate::io::{read_exact_at, write_all_at};
 use crate::record::IndexRecord;
 use crate::{Database, DbError, GameId, GameSet, GameStat, Progress};
@@ -413,6 +414,9 @@ fn blob_or_empty(db: &Database, rec: &IndexRecord) -> Result<Vec<u8>, DbError> {
     }
 }
 
+/// A game as [`for_each_batch`] reads it: its id, record and blob.
+pub(crate) type RawGame = (GameId, IndexRecord, Vec<u8>);
+
 /// Reads games `ids` in batches and runs `work` on each one in parallel.
 /// `sink` gets each batch's results in id order.
 pub(crate) fn for_each_game<T: Send>(
@@ -422,11 +426,27 @@ pub(crate) fn for_each_game<T: Send>(
     work: &(dyn Fn(GameId, &IndexRecord, &[u8]) -> T + Sync),
     sink: &mut dyn FnMut(Vec<T>) -> Result<(), DbError>,
 ) -> Result<(), DbError> {
+    let work = |_: usize, part: &[RawGame]| -> Vec<T> {
+        part.iter().map(|(id, rec, blob)| work(*id, rec, blob)).collect()
+    };
+    for_each_batch(db, ids, progress, &work, &mut |parts| sink(parts.into_iter().flatten().collect()))
+}
+
+/// Like [`for_each_game`], but `work` gets a run of games at a time, with
+/// the index in `ids` of the first, so it can count them into one result.
+/// `sink` gets each batch's results in id order.
+pub(crate) fn for_each_batch<T: Send>(
+    db: &Mutex<Database>,
+    ids: &[GameId],
+    progress: &dyn Progress,
+    work: &(dyn Fn(usize, &[RawGame]) -> T + Sync),
+    sink: &mut dyn FnMut(Vec<T>) -> Result<(), DbError>,
+) -> Result<(), DbError> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
     let total = ids.len() as u64;
     for (i, batch) in ids.chunks(BATCH as usize).enumerate() {
         progress.check_cancelled()?;
-        let raw: Vec<(GameId, IndexRecord, Vec<u8>)> = {
+        let raw: Vec<RawGame> = {
             let db = db.lock().expect("db lock");
             batch
                 .iter()
@@ -437,16 +457,15 @@ pub(crate) fn for_each_game<T: Send>(
                 .collect::<Result<_, DbError>>()?
         };
         let chunk = raw.len().div_ceil(threads).max(1);
-        let results: Vec<Vec<T>> = std::thread::scope(|s| {
+        let results: Vec<T> = std::thread::scope(|s| {
             let handles: Vec<_> = raw
                 .chunks(chunk)
-                .map(|part| {
-                    s.spawn(move || part.iter().map(|(id, rec, blob)| work(*id, rec, blob)).collect())
-                })
+                .enumerate()
+                .map(|(c, part)| s.spawn(move || work(i * BATCH as usize + c * chunk, part)))
                 .collect();
             handles.into_iter().map(|h| h.join().expect("index worker panicked")).collect()
         });
-        sink(results.into_iter().flatten().collect())?;
+        sink(results)?;
         progress.report(((i as u64 + 1) * u64::from(BATCH)).min(total), total);
     }
     Ok(())
@@ -769,6 +788,12 @@ pub struct TreeStats {
 }
 
 impl TreeStats {
+    /// The opponents' average Elo, rounded.
+    pub fn average_opponent(&self) -> Option<u16> {
+        let n = u64::from(self.opp_elo_count);
+        (n > 0).then(|| rounded_mean(self.opp_elo_sum, n) as u16)
+    }
+
     pub(crate) fn add(&mut self, g: &GameStat, white_to_move: bool) {
         self.games += 1;
         match g.result {

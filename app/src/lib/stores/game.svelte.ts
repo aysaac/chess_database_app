@@ -129,7 +129,18 @@ export type GameTab = {
 /** How to show a newly loaded game. */
 type OpenMode = "auto" | "tab" | "replace";
 
+/** What takes the board's moves and the arrow keys while it's active: replay training (TRN-03). */
+export interface Trainer {
+  readonly active: boolean;
+  play(orig: string, dest: string, promotion: string | null): Promise<void>;
+  step(dir: StepDto): Promise<unknown>;
+  /** The session holds another game now. */
+  replaced(session: number): void;
+}
+
 class GameStore {
+  /** Set by the training store, which knows this one. */
+  trainer: Trainer | null = null;
   /** Open games, in tab order. The store's `view`, `notation` and `listIndex` are the active tab's. */
   tabs = $state<GameTab[]>([]);
   activeSession = $state<number | null>(null);
@@ -290,6 +301,30 @@ class GameStore {
   }
 
   /**
+   * Opens a game of a player's dossier (REF-01), `ply` moves in. Unlike
+   * `open` it throws, with "changed" when the id is from before a compaction
+   * (`compactions`), and asks Rust which tab has the game: another window
+   * may have compacted, which this one's tabs weren't told either.
+   */
+  async openFromDossier(handle: number, game: number, compactions: number, ply: number, newTab: boolean) {
+    let r = await api.dossierOpenGame(handle, game, compactions, ply, newTab);
+    if (r.kind === "tab") {
+      const { session } = r;
+      if (this.tabs.some((t) => t.session === session)) {
+        await this.activate(session);
+        const move = ply ? this.notation?.moves[ply - 1] : undefined;
+        if (move) await this.goto(move.id);
+        return;
+      }
+      // Being closed right now.
+      r = await api.dossierOpenGame(handle, game, compactions, ply, true);
+    }
+    if (r.kind !== "opened") return;
+    const { view } = r;
+    await this.#show(async () => view, newTab ? "tab" : "auto", null);
+  }
+
+  /**
    * Opens games dropped from the list (QOL-04). On the board the first opens
    * like a double-click; on the tab strip (`newTabs`) it gets a new tab. The
    * others always get new tabs, and games already open are only shown.
@@ -349,6 +384,7 @@ class GameStore {
           tab.notation = view.notation;
           tab.listIndex = null;
           tab.collapsed = [];
+          this.trainer?.replaced(view.session);
         } else {
           this.tabs.push({ session: view.session, view, notation: view.notation, listIndex: null, collapsed: [] });
         }
@@ -439,8 +475,18 @@ class GameStore {
     if (row) await this.open(db.info.handle, row.id, index + delta, "replace");
   }
 
-  step(dir: StepDto) {
+  step(dir: StepDto): Promise<unknown> {
+    return this.trainer?.active ? this.trainer.step(dir) : this.stepGame(dir);
+  }
+
+  /** Steps through the game, also while it's trained. */
+  stepGame(dir: StepDto) {
     return this.#run((s) => api.step(s, dir));
+  }
+
+  /** Shows a view that a training command answered with. */
+  show(view: GameViewDto) {
+    this.#apply(view);
   }
 
   goto(node: number) {
@@ -449,6 +495,8 @@ class GameStore {
 
   /** Steps forward, or offers the next moves when the game splits here. */
   forward() {
+    // The picker would show the moves to guess.
+    if (this.trainer?.active) return this.step("forward");
     const view = this.view;
     const moves = this.notation?.moves ?? [];
     const next = view?.cursorPath.length ? moveAfter(moves, view.cursor) : moves[0];
@@ -473,6 +521,7 @@ class GameStore {
     promotion: string | null = null,
     policy: VariationPolicyDto | null = null,
   ) {
+    if (this.trainer?.active) return this.trainer.play(orig, dest, promotion);
     const session = this.session;
     if (session === null) return;
     try {
@@ -602,6 +651,8 @@ class GameStore {
   }
 
   setShapes(shapes: ShapeDto[]) {
+    // Drawings made while guessing aren't the game's.
+    if (this.trainer?.active) return;
     return this.#run((s) => api.setShapes(s, shapes));
   }
 
