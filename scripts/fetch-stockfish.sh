@@ -63,7 +63,21 @@ fi
 
 mkdir -p "$TMP/x"
 case "$ASSET" in
-  *.zip) unzip -q "$TMP/$ASSET" -d "$TMP/x" ;;
+  *.zip)
+    # Git Bash on GitHub's Windows runners has no unzip (the v1.0.0 build
+    # failed there): fall back to the tools Windows has.
+    if command -v unzip >/dev/null; then
+      unzip -q "$TMP/$ASSET" -d "$TMP/x"
+    elif command -v 7z >/dev/null; then
+      7z x -y -o"$TMP/x" "$TMP/$ASSET" >/dev/null
+    elif command -v powershell.exe >/dev/null; then
+      powershell.exe -NoProfile -Command \
+        "Expand-Archive -LiteralPath '$(cygpath -w "$TMP/$ASSET")' -DestinationPath '$(cygpath -w "$TMP/x")' -Force"
+    else
+      echo "fetch-stockfish: nothing here can unpack a .zip (unzip, 7z, powershell)" >&2
+      exit 1
+    fi
+    ;;
   *) tar -xf "$TMP/$ASSET" -C "$TMP/x" ;;
 esac
 # The archive holds sources and docs too; the engine is the stockfish-*
