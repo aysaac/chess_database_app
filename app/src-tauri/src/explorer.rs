@@ -12,7 +12,10 @@ use chess_net::explorer::Explorer;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Wanted {
     Tree,
-    Game,
+    /// A game for the mini board.
+    Line,
+    /// A game to open.
+    Open,
 }
 
 #[derive(Default)]
@@ -51,7 +54,7 @@ mod tests {
         let trees = OnlineTrees::default();
         let a = trees.start("a", Wanted::Tree);
         trees.start("b", Wanted::Tree);
-        trees.start("a", Wanted::Game);
+        trees.start("a", Wanted::Line);
         assert!(!trees.superseded("a", Wanted::Tree, a));
         let again = trees.start("a", Wanted::Tree);
         assert!(trees.superseded("a", Wanted::Tree, a));

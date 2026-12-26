@@ -33,6 +33,9 @@ class ExplorerStore {
   selected = $state<string | null>(null);
   #seq = 0;
   #gameSeq = 0;
+  #openSeq = 0;
+  /** What was asked, and with which login, when an error was held. */
+  #heldFor: { asked: string; account: object } | null = null;
   #countdown: ReturnType<typeof setInterval> | undefined;
 
   get source(): ReferenceSource {
@@ -91,8 +94,8 @@ class ExplorerStore {
     const session = game.view?.session;
     const query = this.#query;
     if (!this.showing || session === undefined || !query) return;
-    const held = this.problem?.kind === "error" && this.problem.hold;
-    if (held && !retry) return;
+    const held = this.problem?.kind === "error" && this.problem.hold ? this.#heldFor : null;
+    if (held && !retry && held.asked === this.asked && held.account === lichess.account) return;
     const seq = ++this.#seq;
     if (this.current) {
       this.#settle(null);
@@ -124,6 +127,7 @@ class ExplorerStore {
       }
     } catch (e) {
       if (seq !== this.#seq) return;
+      this.#heldFor = { asked, account: lichess.account };
       this.#settle({ kind: "error", message: errorMessage(e), hold: isAppError(e) && e.code === "login" });
     }
   }
@@ -202,20 +206,24 @@ class ExplorerStore {
     if (!view || source === "database") return;
     const mini = reference.mini;
     const at = mini?.key === `online:${g.id}` && mini.fen === view.fen ? mini.positions[mini.index].fen : view.fen;
-    const seq = ++this.#gameSeq;
+    const seq = ++this.#openSeq;
     try {
       const pgn = await api.explorerGamePgn(source, g.id);
-      if (pgn === null || seq !== this.#gameSeq) return;
+      // Null when another one was opened meanwhile.
+      if (pgn === null || seq !== this.#openSeq) return;
       const opened = await game.pasteGame(pgn);
       if (!opened) return;
       if (opened.kind !== "game") {
         notices.show("Can't open the game: Lichess sent one that can't be read.", "error");
         return;
       }
+      // The board may show the same position as before, which resets nothing.
+      this.clearSelection();
+      reference.reset();
       const there = await api.gotoPosition(opened.view.session, at);
       if (there.kind === "inGame") await game.goto(there.view.cursor);
     } catch (e) {
-      if (seq === this.#gameSeq) notices.error(e);
+      if (seq === this.#openSeq) notices.error(e);
     }
   }
 }

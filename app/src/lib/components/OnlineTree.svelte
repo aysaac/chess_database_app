@@ -18,8 +18,9 @@
   import StatsCells from "./StatsCells.svelte";
   import StatsHead from "./StatsHead.svelte";
 
-  // Derived, so the account being read again without a change asks nothing.
-  const login = $derived(lichess.username);
+  // Derived, so what they're read from can change without a change of theirs
+  // (a dragged divider makes a new layout at every step).
+  const showing = $derived(explorer.showing);
   const asked = $derived(explorer.asked);
   const fen = $derived(game.view?.fen);
 
@@ -27,18 +28,18 @@
   // little before it asks Lichess, so stepping through a game asks only for
   // where it stops.
   $effect(() => {
-    if (!explorer.showing) return;
+    if (!showing) return;
     void fen;
     void game.view?.session;
     void asked;
-    void login;
+    void lichess.account;
     const t = setTimeout(() => explorer.refresh(), 60);
     return () => clearTimeout(t);
   });
 
   // Hidden, or the tab went back to a database.
   $effect(() => {
-    if (explorer.showing) return () => untrack(() => explorer.hide());
+    if (showing) return () => untrack(() => explorer.hide());
   });
 
   $effect(() => {

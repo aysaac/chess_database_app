@@ -146,6 +146,33 @@ fn a_429_is_waited_out() {
     assert_eq!(explorer.lookup(&other, None, &|| false).unwrap(), Answer::Wait(Duration::from_secs(7)));
 }
 
+/// A `Retry-After: 0` doesn't turn the wait off, nor does a short one stop
+/// it growing.
+#[test]
+fn a_short_retry_after_still_backs_off() {
+    let server = server();
+    let explorer = Explorer::new(&client(&server)).with_times(Duration::ZERO, 50 * MS, HOUR);
+    let start = query(Source::Masters, START);
+    {
+        let mut st = server.state.lock().unwrap();
+        st.fail = vec![("GET /masters".into(), 429); 5];
+        st.retry_after = Some(0);
+    }
+    for _ in 0..3 {
+        assert!(matches!(explorer.lookup(&start, None, &|| false), Ok(Answer::Wait(_))));
+    }
+    assert_eq!(server.requests().len(), 1, "one request, then the wait");
+    std::thread::sleep(60 * MS);
+    assert_eq!(explorer.lookup(&start, None, &|| false).unwrap(), Answer::Wait(100 * MS));
+
+    // A minute of our own: 1 second is taken once.
+    let explorer = Explorer::new(&client(&server)).with_times(Duration::ZERO, HOUR / 60, HOUR);
+    server.state.lock().unwrap().retry_after = Some(1);
+    assert_eq!(explorer.lookup(&start, None, &|| false).unwrap(), Answer::Wait(Duration::from_secs(1)));
+    std::thread::sleep(1010 * MS);
+    assert_eq!(explorer.lookup(&start, None, &|| false).unwrap(), Answer::Wait(Duration::from_secs(120)));
+}
+
 /// A board stepping through a game asks only for the position it stops at,
 /// and there's one request at a time.
 #[test]
@@ -168,6 +195,9 @@ fn a_lookup_no_longer_wanted_isnt_sent() {
         found(slow.join().unwrap());
     });
     assert_eq!(server.requests().len(), 1);
+    // Nor is a login asked for then.
+    let players = explorer.lookup(&query(Source::Lichess, E4), None, &|| true);
+    assert!(matches!(players, Err(NetError::Cancelled)), "{players:?}");
     // Left before it settled.
     assert!(matches!(explorer.lookup(&query(Source::Masters, E4), None, &|| true), Err(NetError::Cancelled)));
     assert_eq!(server.requests().len(), 1);
@@ -223,7 +253,7 @@ fn a_games_pgn_from_either_database() {
     }
     let explorer = explorer(&server);
     let ok = Token::new("lio_ok");
-    let pgn = |source, id: &str| explorer.game_pgn(source, id, Some(&ok), &|| false);
+    let pgn = |source, id: &str| explorer.game_pgn(source, id, Some(&ok), &|| false).map(Option::unwrap);
     assert_eq!(pgn(Source::Masters, "dfYKaW8J").unwrap(), "1. e4 c5 1/2-1/2");
     assert_eq!(pgn(Source::Lichess, "GaMe0001").unwrap(), "1. d4 d5 *");
     pgn(Source::Masters, "dfYKaW8J").unwrap();
@@ -235,4 +265,10 @@ fn a_games_pgn_from_either_database() {
     assert!(matches!(pgn(Source::Masters, "nothere1"), Err(NetError::Status { code: 404, .. })));
     assert!(matches!(pgn(Source::Lichess, "../api/x"), Err(NetError::BadData { .. })), "not an id");
     assert_eq!(server.requests().len(), 3);
+
+    // The masters asking for a login.
+    server.state.lock().unwrap().fail =
+        vec![("GET /masters/pgn".into(), 401), ("GET /masters/pgn".into(), 401)];
+    assert_eq!(explorer.game_pgn(Source::Masters, "other001", None, &|| false).unwrap(), None);
+    assert!(matches!(pgn(Source::Masters, "other001"), Err(NetError::TokenRejected)));
 }

@@ -273,10 +273,12 @@ impl Explorer {
         if let Some(tree) = self.kept(&key, self.fresh) {
             return Ok(Answer::Found(tree));
         }
+        // Before saying a login is needed, too: the caller may have to ask
+        // the user for it, not at every position the board passes.
+        pause(self.settle, stop)?;
         if key.source == Source::Lichess && token.is_none() {
             return Ok(Answer::NeedsLogin);
         }
-        pause(self.settle, stop)?;
         let _turn = self.turn(stop)?;
         // Another window may have asked for it meanwhile.
         if let Some(tree) = self.kept(&key, self.fresh) {
@@ -325,26 +327,27 @@ impl Explorer {
         Ok(Answer::Found(tree))
     }
 
-    /// The PGN of one of a [`Tree`]'s games.
+    /// The PGN of one of a [`Tree`]'s games; `None` when it takes a login
+    /// (`token`, which only the masters' games are asked for with).
     pub fn game_pgn(
         &self,
         source: Source,
         id: &str,
         token: Option<&Token>,
         stop: &dyn Fn() -> bool,
-    ) -> Result<String, NetError> {
+    ) -> Result<Option<String>, NetError> {
         if !(1..=16).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(NetError::BadData { site: Site::Lichess, reason: format!("{id:?} is no game's id") });
         }
         let key = (source, id.to_owned());
         let kept = || self.games.lock().expect("explorer games").get(&key).map(|(pgn, _)| pgn);
         if let Some(pgn) = kept() {
-            return Ok(pgn);
+            return Ok(Some(pgn));
         }
         pause(self.settle, stop)?;
         let _turn = self.turn(stop)?;
         if let Some(pgn) = kept() {
-            return Ok(pgn);
+            return Ok(Some(pgn));
         }
         if self.waiting().is_some() {
             return Err(NetError::RateLimited(Site::Lichess));
@@ -357,6 +360,8 @@ impl Explorer {
         let mut resp = self.send(&url, &[], "application/x-chess-pgn", token)?;
         match resp.status().as_u16() {
             200 => {}
+            401 if token.is_some() => return Err(NetError::TokenRejected),
+            401 if source == Source::Masters => return Ok(None),
             429 => {
                 self.refused(&resp);
                 return Err(NetError::RateLimited(Site::Lichess));
@@ -366,7 +371,7 @@ impl Explorer {
         let pgn = String::from_utf8_lossy(&read_bytes(Site::Lichess, &mut resp, 1 << 20)?).into_owned();
         self.answered();
         self.games.lock().expect("explorer games").put(key.clone(), pgn.clone());
-        Ok(pgn)
+        Ok(Some(pgn))
     }
 
     fn kept(&self, key: &Key, at_most: Duration) -> Option<Arc<Tree>> {
@@ -396,12 +401,20 @@ impl Explorer {
     }
 
     /// Notes a 429: how long nothing is sent now. That's what its
-    /// `Retry-After` says, or a minute, twice that for the next one, and so on.
+    /// `Retry-After` says, or a minute; for the next one in a row at least
+    /// twice that minute, and so on.
     fn refused(&self, resp: &Response<Body>) -> Duration {
         let mut b = self.backoff.lock().expect("explorer backoff");
         let asked = resp.headers().get("Retry-After").and_then(|v| v.to_str().ok()?.trim().parse().ok());
+        // A 0 says nothing: the server has just refused.
+        let asked = asked.filter(|&s| s > 0).map(Duration::from_secs);
         let ours = self.wait.saturating_mul(1 << b.refused.min(10));
-        let wait = asked.map_or(ours, Duration::from_secs).min(MAX_WAIT);
+        let wait = match asked {
+            Some(asked) if b.refused == 0 => asked,
+            Some(asked) => asked.max(ours),
+            None => ours,
+        };
+        let wait = wait.min(MAX_WAIT);
         b.refused += 1;
         b.until = Some(Instant::now() + wait);
         log::info!("Lichess's explorer: 429, waiting {} s", wait.as_secs());

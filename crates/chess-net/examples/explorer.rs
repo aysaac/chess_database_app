@@ -35,7 +35,8 @@ fn main() -> Result<(), NetError> {
             }
             if let Some(g) = tree.top_games.first() {
                 println!("{} - {}", g.white.name, g.black.name);
-                print!("{}", explorer.game_pgn(source, &g.id, token.as_ref(), &|| false)?);
+                let pgn = explorer.game_pgn(source, &g.id, token.as_ref(), &|| false)?;
+                print!("{}", pgn.unwrap_or_default());
             }
         }
     }

@@ -118,10 +118,39 @@
     $('.mini button[aria-label="Next move"]').click();
     await until(() => caption().startsWith("1…c5"), "1…c5 on the mini board, got " + caption());
     await shot("mini-board");
+    // A divider dragged: the tab still shows, so nothing is dropped.
+    let stops = 0;
+    const explorerStop = api.explorerStop;
+    api.explorerStop = () => (stops++, explorerStop());
+    const zones = panels.layout.zones;
+    const side = Object.keys(zones).find((z) => JSON.stringify(zones[z].groups).includes('"reference"'));
+    const size = zones[side].size;
+    const looks = asked;
+    for (let i = 1; i <= 10; i++) {
+      panels.resizeSide(side, size - i * 0.005);
+      await wait(30);
+    }
+    panels.resizeSide(side, size);
+    await wait(300);
+    expect(stops === 0 && asked === looks, `no lookup stopped or made by a resize, got ${stops} and ${asked - looks}`);
+    expect(explorer.selected === "Master01" && caption().startsWith("1…c5"), "the game still on the mini board");
+
     $$(".online-games tbody tr")[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await until(() => game.view.fen.startsWith("rnbqkbnr/pp1ppppp/8/2p5/4P3"), "the game opened at 1…c5");
     expect(game.view.headers.white === "Carlsen, M.", "Carlsen's game, got " + game.view.headers.white);
     await until(() => settled() && moves().length === 1 && moves()[0].includes("f3"), "2.Nf3 there, got " + moves());
+
+    // Another game opened at the start position: the mini board lets go of
+    // the one it shows.
+    await game.step("start");
+    await until(() => settled() && $$(".online-games tbody tr").length === 2, "the start position's games");
+    $$(".online-games tbody tr")[0].click();
+    await until(() => caption().includes("Carlsen"), "Carlsen's game on the mini board");
+    $$(".online-games tbody tr")[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until(() => game.view.headers.white === "Wall, G.", "Wall's game opened");
+    await until(() => caption() === "The position on the board", "the mini board back, got " + caption());
+    await game.newGame();
+    for (const m of ["e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4"]) await game.playUci(m);
 
     // ---- Stepping quickly: only where it stops.
     await game.step("start");
