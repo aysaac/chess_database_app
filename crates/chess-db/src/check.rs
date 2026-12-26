@@ -438,6 +438,8 @@ fn check_files(dir: &Path) -> Result<Files, DbError> {
 
     // Headers.
     let mut fine = Vec::new();
+    // Name tables to look into: also those whose header is written again.
+    let mut readable = Vec::new();
     let ids_here = version >= META_VERSION;
     let files = [(IDX_FILE, IDX_MAGIC, IDX_HEADER), (BLOB_FILE, BLOB_MAGIC, 16)]
         .into_iter()
@@ -452,7 +454,10 @@ fn check_files(dir: &Path) -> Result<Files, DbError> {
         let state = header_state(&path, magic, size)?;
         let derived = matches!(name, IDS_FILE | ORIGINS_FILE);
         match state {
-            HeaderState::Fine => fine.push(name),
+            HeaderState::Fine => {
+                fine.push(name);
+                readable.push(name);
+            }
             HeaderState::Missing | HeaderState::Short if derived => {
                 let short = matches!(state, HeaderState::Short);
                 let gone = if short { "is empty" } else { "is missing" };
@@ -495,6 +500,7 @@ fn check_files(dir: &Path) -> Result<Files, DbError> {
                 out.add(Opening::Stops, Finding::new(UnknownVersion, Severity::Error, 1, what, remedy));
             }
             HeaderState::Damaged => {
+                readable.push(name);
                 let what = format!("The first bytes of {name}, which say what the file is, are damaged");
                 let remedy = Remedy::Repair("Write them again; what follows is then checked.".into());
                 out.add(Opening::Stops, Finding::new(DamagedHeader, Severity::Error, 1, what, remedy));
@@ -555,7 +561,7 @@ fn check_files(dir: &Path) -> Result<Files, DbError> {
     // Names: a torn end is harmless only while no game uses what it cuts.
     let used = names_used(&idx, games_here)?;
     for (name, used) in NAME_FILES.into_iter().zip(used) {
-        if !fine.contains(&name) {
+        if !readable.contains(&name) {
             continue;
         }
         let path = dir.join(name);
