@@ -170,7 +170,7 @@ pub async fn export(
                     let _ = tx.blocking_send(Err(std::io::Error::other(why)));
                     return;
                 }
-                part.iter().map(|&g| db.read_game(g)).collect::<Result<Vec<_>, _>>()
+                part.iter().map(|&g| db.read_game_to_export(g)).collect::<Result<Vec<_>, _>>()
             };
             let games = match games {
                 Ok(g) => g,

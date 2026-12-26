@@ -313,6 +313,8 @@ pub struct AppState {
     /// Where the app keeps its own data, such as the sample database (QOL-08).
     data_dir: OnceLock<PathBuf>,
     pub analysis: Mutex<Option<Analysis>>,
+    /// The batch analysis running (ANL-03): one at a time.
+    pub batch: Mutex<crate::commands::batch::RunningBatch>,
     /// The download of online games running (NET-01), by its label: one at a
     /// time, so two can't add the same games to a database twice, and each
     /// server gets one request at a time. A study's import or export
@@ -329,6 +331,9 @@ pub struct AppState {
     /// The searches for duplicate games (DB-08) in each database in the
     /// list, by handle. Lock order: `duplicates` before a database.
     pub duplicates: Mutex<HashMap<u32, DbDuplicates>>,
+    /// What the last checks and repairs (DB-12) found, until their dialogs
+    /// take it. Held only for that.
+    pub checks: Mutex<crate::commands::check::Checks>,
     /// The Reference tab's counted lines (OPEN-14). Held only to read or
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.
@@ -343,6 +348,9 @@ pub struct AppState {
     /// window spawned it for this path), by the new window's label; taken
     /// (removed) once that window reads it.
     pub editor_targets: Mutex<HashMap<String, Option<PathBuf>>>,
+    /// Files dropped on another window (IO-09) that a new editor window
+    /// imports into its database once it's open; by label, taken once.
+    pub editor_imports: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl AppState {
@@ -751,10 +759,7 @@ impl AppState {
     /// written under it. Deleting duplicates (DB-08) leaves the groups whose
     /// kept game is open (R5-1).
     pub fn open_games(&self, db: &Mutex<Database>) -> Vec<GameId> {
-        let handles: Vec<u32> = {
-            let dbs = self.dbs.lock().expect("dbs lock");
-            dbs.iter().filter(|(_, o)| std::ptr::eq(Arc::as_ptr(&o.db), db)).map(|(&h, _)| h).collect()
-        };
+        let handles = self.handles_of(db);
         let sessions = self.sessions.lock().expect("sessions lock");
         let mut games: Vec<GameId> = sessions
             .by_id
@@ -766,6 +771,43 @@ impl AppState {
         games.sort_unstable();
         games.dedup();
         games
+    }
+
+    fn handles_of(&self, db: &Mutex<Database>) -> Vec<u32> {
+        let dbs = self.dbs.lock().expect("dbs lock");
+        dbs.iter().filter(|(_, o)| std::ptr::eq(Arc::as_ptr(&o.db), db)).map(|(&h, _)| h).collect()
+    }
+
+    /// The games of `db` open in a tab with unsaved changes. Call it under
+    /// `db`'s lock, like [`open_games`](Self::open_games).
+    pub fn unsaved_games(&self, db: &Mutex<Database>) -> HashSet<GameId> {
+        let handles = self.handles_of(db);
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let unsaved = sessions.by_id.values().filter(|s| s.editor.is_dirty()).filter_map(|s| s.source);
+        unsaved.filter(|(h, _)| handles.contains(h)).map(|(_, game)| game).collect()
+    }
+
+    /// Runs `f` on the editor of each tab that shows a game of `db` without
+    /// unsaved changes, for what a job just wrote into those games. Call it
+    /// under `db`'s lock, like [`open_games`](Self::open_games).
+    pub fn edit_open_games(&self, db: &Mutex<Database>, mut f: impl FnMut(GameId, &mut GameEditor)) {
+        let handles = self.handles_of(db);
+        let mut sessions = self.sessions.lock().expect("sessions lock");
+        for session in sessions.by_id.values_mut().filter(|s| !s.editor.is_dirty()) {
+            if let Some((h, game)) = session.source
+                && handles.contains(&h)
+            {
+                f(game, &mut session.editor);
+            }
+        }
+    }
+
+    /// Whether an engine works for the user right now: the interactive
+    /// analysis (ENG-02) or a blunder check (ANL-01). A batch analysis
+    /// (ANL-03) waits meanwhile.
+    pub fn engine_in_use(&self) -> bool {
+        self.analysis.lock().expect("analysis lock").as_ref().is_some_and(Analysis::is_alive)
+            || self.jobs.list().iter().any(|j| j.kind == "review" && !j.state.is_finished())
     }
 
     /// After a compaction renumbered the games of `handle`: sessions and

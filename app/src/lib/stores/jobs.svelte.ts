@@ -29,6 +29,8 @@ class Jobs {
     // counted, and cancelled, as the board moves; the tab shows how that went.
     const silent = job.kind === "reference" || job.kind === "plans";
     if (job.state === "failed") notices.show(`${job.label} failed: ${job.error}`, "error");
+    // A batch analysis (ANL-03) says what it kept.
+    else if (job.state === "cancelled" && job.kind === "batch") notices.show(`${job.label} was cancelled: ${job.message || "no game was finished"}`);
     else if (job.state === "cancelled" && !silent) notices.show(`${job.label} was cancelled`);
     // Sorting and indexing happen on their own; only their failures are news.
     else if (job.message && !silent && !["sort", "index", "filter"].includes(job.kind)) notices.show(job.message);

@@ -9,6 +9,7 @@
   import Dock from "./lib/components/Dock.svelte";
   import DropShelf from "./lib/components/DropShelf.svelte";
   import EvalBar from "./lib/components/EvalBar.svelte";
+  import FileDrop from "./lib/components/FileDrop.svelte";
   import FenPaste from "./lib/components/FenPaste.svelte";
   import GameTabs from "./lib/components/GameTabs.svelte";
   import MoveEntry from "./lib/components/MoveEntry.svelte";
@@ -20,6 +21,7 @@
   import { course } from "./lib/stores/course.svelte";
   import { db } from "./lib/stores/db.svelte";
   import { drag } from "./lib/stores/drag.svelte";
+  import { fileDrop } from "./lib/stores/fileDrop.svelte";
   import { game } from "./lib/stores/game.svelte";
   import { onboarding } from "./lib/stores/onboarding.svelte";
   import { panels } from "./lib/stores/panels.svelte";
@@ -114,6 +116,9 @@
       const target = await api.takeEditorTarget(getCurrentWindow().label).catch(() => null);
       if (target) await course.openTarget(target);
       else await db.loadRecent();
+      // Files dropped on another window for this one's new database (IO-09).
+      const files = await api.takeEditorImports(getCurrentWindow().label).catch(() => []);
+      if (files.length) void fileDrop.importAll(files);
       // The welcome guide on a first run (QOL-08).
       void onboarding.check();
       void db.loadReference();
@@ -192,6 +197,7 @@
 <svelte:window onkeydown={onKey} />
 <FenPaste />
 <MovePopovers />
+<FileDrop />
 
 <!-- The panels dock to the four sides (UI-04, Dock.svelte), from the panel
      layout (UI-19, panels.svelte.ts); the board stays in the middle. -->

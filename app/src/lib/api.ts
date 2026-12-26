@@ -5,6 +5,7 @@ import type { ChessBaseAccountDto } from "./bindings/ChessBaseAccountDto";
 import type { ChessBaseUnsentDto } from "./bindings/ChessBaseUnsentDto";
 import type { CloudDbDto } from "./bindings/CloudDbDto";
 import type { CloudPickDto } from "./bindings/CloudPickDto";
+import type { MaterialQueryDto } from "./bindings/MaterialQueryDto";
 import type { ServerAccountDto } from "./bindings/ServerAccountDto";
 import type { ServerDbDto } from "./bindings/ServerDbDto";
 import type { SyncSourceDto } from "./bindings/SyncSourceDto";
@@ -21,8 +22,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AnalysisDto } from "./bindings/AnalysisDto";
 import type { AnalysisStatusDto } from "./bindings/AnalysisStatusDto";
+import type { BatchGamesDto } from "./bindings/BatchGamesDto";
+import type { BatchOptionsDto } from "./bindings/BatchOptionsDto";
 import type { AppError } from "./bindings/AppError";
 import type { BoardImageDto } from "./bindings/BoardImageDto";
+import type { BookDto } from "./bindings/BookDto";
+import type { BookInfoDto } from "./bindings/BookInfoDto";
+import type { BookOptionsDto } from "./bindings/BookOptionsDto";
+import type { CheckResultDto } from "./bindings/CheckResultDto";
 import type { CommentSlotDto } from "./bindings/CommentSlotDto";
 import type { CopyModeDto } from "./bindings/CopyModeDto";
 import type { CrossTableDto } from "./bindings/CrossTableDto";
@@ -32,6 +39,7 @@ import type { CourseInfoDto } from "./bindings/CourseInfoDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
+import type { DroppedFileDto } from "./bindings/DroppedFileDto";
 import type { DuplicatesDto } from "./bindings/DuplicatesDto";
 import type { EngineDto } from "./bindings/EngineDto";
 import type { FenCheckDto } from "./bindings/FenCheckDto";
@@ -53,6 +61,7 @@ import type { StudyPreviewDto } from "./bindings/StudyPreviewDto";
 import type { StudyTargetDto } from "./bindings/StudyTargetDto";
 import type { StudyVisibilityDto } from "./bindings/StudyVisibilityDto";
 import type { ListSelectionDto } from "./bindings/ListSelectionDto";
+import type { MedalDto } from "./bindings/MedalDto";
 import type { NameKindDto } from "./bindings/NameKindDto";
 import type { NameListDto } from "./bindings/NameListDto";
 import type { OnboardingDto } from "./bindings/OnboardingDto";
@@ -98,8 +107,13 @@ export const api = {
   openDb: (path: string) => invoke<DbInfoDto>("open_db", { path }),
   peekDatabase: (path: string, limit: number) => invoke<GamePage>("peek_database", { path, limit }),
   peekGameLine: (path: string, game: number) => invoke<GameLineDto>("peek_game_line", { path, game }),
-  openEditorWindow: (path: string | null) => invoke<void>("open_editor_window", { path }),
+  /** Opens an editor window for `path`, which imports the files `imports` into it (IO-09). */
+  openEditorWindow: (path: string | null, imports: string[] = []) =>
+    invoke<void>("open_editor_window", { path, imports }),
   takeEditorTarget: (label: string) => invoke<string | null>("take_editor_target", { label }),
+  takeEditorImports: (label: string) => invoke<string[]>("take_editor_imports", { label }),
+  /** What files dropped on the window are (IO-09). */
+  inspectFiles: (paths: string[]) => invoke<DroppedFileDto[]>("inspect_files", { paths }),
   listWindows: () => invoke<string[]>("list_windows"),
   closeDb: (handle: number) => invoke<void>("close_db", { handle }),
   referenceDb: () => invoke<ReferenceDbDto | null>("reference_db"),
@@ -119,16 +133,34 @@ export const api = {
     invoke<void>("set_deleted", { handle, ids, deleted }),
   setDeletedRows: (handle: number, selection: ListSelectionDto, deleted: boolean) =>
     invoke<number>("set_deleted_rows", { handle, selection, deleted }),
+  // Medals on games (GAME-11).
+  gameMedals: (handle: number, game: number) => invoke<MedalDto[]>("game_medals", { handle, game }),
+  /** Gives a game `medals`, or takes them. */
+  setMedals: (handle: number, game: number, medals: MedalDto[], on: boolean) =>
+    invoke<void>("set_medals", { handle, game, medals, on }),
+  /** The same for the selected rows; resolves with how many games changed. */
+  setMedalsRows: (handle: number, selection: ListSelectionDto, medals: MedalDto[], on: boolean) =>
+    invoke<number>("set_medals_rows", { handle, selection, medals, on }),
   copyGames: (handle: number, selection: ListSelectionDto, target: string, create: boolean, mode: CopyModeDto) =>
     invoke<number>("copy_games", { handle, selection, target, create, mode }),
-  searchGames: (handle: number, query: Partial<HeaderQueryDto>, within: boolean, quick: boolean) =>
-    invoke<number | null>("search_games", { handle, query, within, quick }),
+  /** `material` (SRCH-06) limits it to the games with that material. */
+  searchGames: (
+    handle: number,
+    query: Partial<HeaderQueryDto>,
+    within: boolean,
+    quick: boolean,
+    material: MaterialQueryDto | null = null,
+  ) => invoke<number | null>("search_games", { handle, query, within, quick, material }),
   // Searching several databases at once (SRCH-13).
   /** The databases open in any window, and the reference database: what a search can read. */
   openDatabases: () => invoke<OpenDbDto[]>("open_databases"),
   /** Searches several open databases as a job; `session` limits it to its board's position. */
-  searchDatabases: (handles: number[], query: Partial<HeaderQueryDto>, session: number | null) =>
-    invoke<SearchStartDto>("search_databases", { handles, query, session }),
+  searchDatabases: (
+    handles: number[],
+    query: Partial<HeaderQueryDto>,
+    session: number | null,
+    material: MaterialQueryDto | null = null,
+  ) => invoke<SearchStartDto>("search_databases", { handles, query, session, material }),
   searchInfo: (search: number) => invoke<SearchInfoDto>("cross_info", { search }),
   /** Puts the results in a sort order, as a job (null when they're in it already). */
   searchSort: (search: number, sort: SortSpecDto) => invoke<number | null>("cross_sort", { search, sort }),
@@ -138,6 +170,13 @@ export const api = {
   closeSearch: (search: number) => invoke<void>("close_search", { search }),
   clearFilter: (handle: number) => invoke<DbInfoDto>("clear_filter", { handle }),
   compactDb: (handle: number) => invoke<number>("compact_db", { handle }),
+  /**
+   * Starts checking the database in a folder (DB-12), open or not, or
+   * repairing it, as a job; `checkResult` then has the outcome, once.
+   */
+  checkDatabase: (path: string, repair: boolean) =>
+    invoke<number>("check_database", { path, repair }),
+  checkResult: (job: number) => invoke<CheckResultDto | null>("check_result", { job }),
   /** Starts looking for duplicate games (DB-08); the result is in `duplicatesReport`. */
   findDuplicates: (handle: number, fuzzy: boolean) =>
     invoke<number>("find_duplicates", { handle, fuzzy }),
@@ -168,6 +207,12 @@ export const api = {
   showEditionGames: (handle: number, event: number, edition: number) =>
     invoke<DbInfoDto>("show_edition_games", { handle, event, edition }),
   updateIndex: (handle: number) => invoke<number | null>("update_index", { handle }),
+  /** Checks that a file is a Polyglot opening book (IO-06). */
+  openBook: (path: string) => invoke<BookInfoDto>("open_book", { path }),
+  bookMoves: (path: string, session: number) => invoke<BookDto>("book_moves", { path, session }),
+  /** Builds a Polyglot book from a database's games, as a job. */
+  buildBook: (handle: number, path: string, options: BookOptionsDto) =>
+    invoke<number>("build_book", { handle, path, options }),
   openingTree: (handle: number, session: number) => invoke<TreeDto>("opening_tree", { handle, session }),
   searchPosition: (handle: number, session: number) =>
     invoke<DbInfoDto>("search_position", { handle, session }),
@@ -257,6 +302,9 @@ export const api = {
     invoke<GameViewDto>("add_engine_line", { session, moves, comment, goto }),
   blunderCheck: (session: number, engine: string | null, movetimeMs: number) =>
     invoke<number>("blunder_check", { session, engine, movetimeMs }),
+  /** Analyses many games as a job (ANL-03); the evaluations are stored in them. Stops the running analysis. */
+  analyseGames: (handle: number, games: BatchGamesDto, options: BatchOptionsDto) =>
+    invoke<number>("analyse_games", { handle, games, options }),
 
   recentDatabases: () => invoke<RecentDbDto[]>("recent_databases"),
   forgetRecentDatabase: (path: string) => invoke<void>("forget_recent_database", { path }),

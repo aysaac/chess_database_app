@@ -3,10 +3,12 @@
 //! databases and sorted game lists.
 
 pub mod blob;
+mod book;
 /// The little-endian, varint and string encoding of the stored files, for
 /// other crates' blobs kept in a database (NET-13's local-only layer).
 pub mod bytes;
 pub mod cb;
+mod check;
 mod copy;
 pub mod course;
 pub mod cross;
@@ -17,6 +19,8 @@ mod export;
 mod import;
 mod io;
 mod links;
+mod material;
+mod medals;
 mod names;
 pub mod plans;
 pub mod positions;
@@ -29,7 +33,12 @@ mod uid;
 
 use std::path::PathBuf;
 
+pub use book::{BookOptions, BookSummary, BookWeights, build_book};
 pub use cb::import::{import_cb, import_cb_resumable};
+pub use check::{
+    Change, CheckReport, Finding, FindingKind, Remedy, RepairOutcome, Severity, check_database, check_path,
+    repair_database, repair_path,
+};
 pub use copy::{CopySummary, copy_games, copy_games_as_new};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};
 pub use database::{
@@ -45,11 +54,13 @@ pub use import::{
     import_reader,
 };
 pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
+pub use material::search_material;
+pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use names::NameTable;
 pub use plans::{Plan, PlanKey, PlanStats, Plans, plan_games, plan_tree};
 pub use positions::{
     IndexPlan, IndexSummary, PositionHits, PositionIndex, PositionTree, TreeStats, find_position,
-    position_tree, scan_position, update_position_index,
+    position_tree, rebuild_position_index, scan_position, update_position_index,
 };
 pub use reference::{
     BestPlayer, Hot, Line, LineStats, ReferenceLines, ReferenceMove, ReferenceOverview, TopGame, Trend,

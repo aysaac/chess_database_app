@@ -27,14 +27,20 @@ pub async fn page_number(webview: Webview, state: tauri::State<'_, AppState>) ->
 
 /// Opens a new editor window, for `path` if given or a blank "New game"
 /// otherwise. The window reads its target back with `take_editor_target`
-/// once it starts (`App.svelte`'s own `onMount`, by its window label).
+/// once it starts (`App.svelte`'s own `onMount`, by its window label), then
+/// `imports`, files to import into that database (IO-09), with
+/// `take_editor_imports`.
 #[tauri::command]
 pub async fn open_editor_window(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     path: Option<String>,
+    imports: Option<Vec<String>>,
 ) -> AppResult<()> {
     let label = state.new_editor_label();
+    if let Some(files) = imports {
+        state.editor_imports.lock().expect("editor imports lock").insert(label.clone(), files);
+    }
     state.editor_targets.lock().expect("editor targets lock").insert(label.clone(), path.map(PathBuf::from));
     // No min_inner_size: a tiling compositor (Hyprland) can shrink the
     // window's actual frame well below any minimum we'd ask for, but WebKitGTK
@@ -60,4 +66,11 @@ pub async fn take_editor_target(
 ) -> AppResult<Option<String>> {
     let path = state.editor_targets.lock().expect("editor targets lock").remove(&label).flatten();
     Ok(path.map(|p| p.to_string_lossy().into_owned()))
+}
+
+/// The files an editor window should import into its database on start-up
+/// (IO-09); removed once read, so a reload doesn't import them again.
+#[tauri::command]
+pub async fn take_editor_imports(state: tauri::State<'_, AppState>, label: String) -> AppResult<Vec<String>> {
+    Ok(state.editor_imports.lock().expect("editor imports lock").remove(&label).unwrap_or_default())
 }

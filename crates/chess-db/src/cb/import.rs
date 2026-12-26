@@ -13,7 +13,7 @@ use crate::cb::entities::{self, EntityTable};
 use crate::cb::header::{CbEntry, CbResult, CbhFile, GameRecord};
 use crate::cb::moves::{CbgFile, DecodedGame, TranslateTable, decode_record};
 use crate::import::{Checkpoint, ImportResume, ImportSummary, ImportWarning, game_label};
-use crate::{Database, DbError, GameId, PreparedGame, Progress};
+use crate::{Database, DbError, GameId, Medals, PreparedGame, Progress};
 
 const MAX_BATCH: usize = 2_000;
 const MAX_BATCH_AGE: Duration = Duration::from_millis(300);
@@ -68,8 +68,8 @@ fn build_headers(g: &GameRecord, e: &Entities) -> Headers {
     h
 }
 
-/// Reads game `id` (1-based) into a `chess_core::game::Game`, with the
-/// problems that cut some of its lines short, or `None` for a guiding text,
+/// Reads game `id` (1-based) into a `chess_core::game::Game`, with its
+/// medals (GAME-11) and the problems that cut some of its lines short, or `None` for a guiding text,
 /// a deleted record, or past the end — the caller doesn't count those at
 /// all. `Err` means the game can't be read (unsupported encoding, a bad
 /// start position, …): it's skipped, with a warning.
@@ -80,7 +80,7 @@ fn read_game(
     cba: Option<&CbaFile>,
     entities: &Entities,
     table: &TranslateTable,
-) -> Result<Option<(chess_core::game::Game, Vec<String>)>, DbError> {
+) -> Result<Option<(chess_core::game::Game, Medals, Vec<String>)>, DbError> {
     let g = match cbh.read(id)? {
         CbEntry::Game(g) if !g.deleted => g,
         _ => return Ok(None),
@@ -99,7 +99,7 @@ fn read_game(
             problems.push(format!("Some of the game's annotations couldn't be read ({e})."));
         }
     }
-    Ok(Some((game, problems)))
+    Ok(Some((game, Medals::from_bits(g.medals), problems)))
 }
 
 /// Imports every game of the classic ChessBase database whose `.cbh` file
@@ -184,7 +184,7 @@ fn import_cb_with(
         // Like PGN import's, a warning's index is zero-based.
         let game_index = id as usize - 1;
         match read_game(id, &cbh, &cbg, cba.as_ref(), &entities, table) {
-            Ok(Some((game, problems))) => {
+            Ok(Some((game, medals, problems))) => {
                 summary.warning_count += problems.len() as u64;
                 let label = if problems.is_empty() { String::new() } else { game_label(&game.headers) };
                 for message in problems {
@@ -198,7 +198,7 @@ fn import_cb_with(
                         });
                     }
                 }
-                batch.push(PreparedGame::new(&game));
+                batch.push(PreparedGame::new(&game).with_medals(medals));
             }
             Ok(None) => {}
             Err(e) => {
@@ -302,6 +302,7 @@ mod tests {
         rec[0] = 0x01; // game, not deleted, not a guiding text
         rec[0x01..0x05].copy_from_slice(&26u32.to_be_bytes()); // moves offset
         rec[0x1b] = 2; // result: white wins
+        rec[0x25..0x27].copy_from_slice(&0x1008u16.to_be_bytes()); // medals: novelty, endgame
         cbh.extend_from_slice(&rec);
         std::fs::write(&base, &cbh).unwrap();
 
@@ -334,5 +335,7 @@ mod tests {
         assert_eq!(game.headers.site, "Testville");
         assert_eq!(game.headers.result, GameResult::WhiteWins);
         assert_eq!(game.mainline_len(), 1);
+        let medals: Vec<_> = db.medals(0).unwrap().iter().collect();
+        assert_eq!(medals, [crate::Medal::Novelty, crate::Medal::Endgame]);
     }
 }

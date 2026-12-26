@@ -91,84 +91,140 @@ pub fn review_game(
     progress: &mut dyn FnMut(usize, usize),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<MoveReview>, EngineError> {
+    let mut review = GameReview::new(game);
+    review.run(engine, settings, progress, cancelled)?;
+    Ok(review.finish(settings))
+}
+
+/// The main line's moves, in order.
+fn main_line(game: &Game) -> Vec<NodeId> {
     let mut nodes = Vec::new();
     let mut cur = NodeId::ROOT;
     while let Some(&next) = game.node(cur).children.first() {
         nodes.push(next);
         cur = next;
     }
-    let start = game.start_position();
-    let fen = game.setup.as_ref().map(position::to_fen);
-    let mut positions: Vec<Chess> = vec![start.clone()];
-    for &n in &nodes {
-        let mut p = positions.last().expect("non-empty").clone();
-        p.play_unchecked(game.node(n).mv.expect("non-root node has a move"));
-        positions.push(p);
+    nodes
+}
+
+/// Whether every main-line move has an evaluation (`[%eval]`, GAME-12)
+/// already, so a batch analysis (ANL-03) can skip the game. A last move that
+/// ends the game may lack one, as Lichess leaves it out after a mate. False
+/// for a game without moves.
+pub fn is_evaluated(game: &Game) -> bool {
+    let nodes = main_line(game);
+    let Some((&last, before)) = nodes.split_last() else { return false };
+    let has_eval = |n: NodeId| {
+        game.node(n).commands.iter().any(|(name, v)| name == "eval" && Score::parse_pgn_eval(v).is_some())
+    };
+    before.iter().all(|&n| has_eval(n)) && (has_eval(last) || game.position_at(last).is_game_over())
+}
+
+/// A game's review under way. It can stop at any position (`cancelled`) and
+/// go on later from there, with the same engine or another one: the batch
+/// analysis (ANL-03) gives way to the interactive one like that.
+pub struct GameReview {
+    nodes: Vec<(NodeId, Move)>,
+    fen: Option<String>,
+    /// The position before each move, and the last one.
+    positions: Vec<Chess>,
+    /// Of the positions searched so far.
+    evals: Vec<Eval>,
+}
+
+impl GameReview {
+    pub fn new(game: &Game) -> GameReview {
+        let nodes: Vec<(NodeId, Move)> = main_line(game)
+            .into_iter()
+            .map(|n| (n, game.node(n).mv.expect("non-root node has a move")))
+            .collect();
+        let mut positions: Vec<Chess> = vec![game.start_position()];
+        for &(_, mv) in &nodes {
+            let mut p = positions.last().expect("non-empty").clone();
+            p.play_unchecked(mv);
+            positions.push(p);
+        }
+        GameReview { nodes, fen: game.setup.as_ref().map(position::to_fen), positions, evals: Vec::new() }
     }
 
-    engine.new_game()?;
-    let total = positions.len();
-    let mut evals = Vec::with_capacity(total);
-    for (i, pos) in positions.iter().enumerate() {
-        if cancelled() {
-            return Err(EngineError::Cancelled);
+    /// Searches the positions not searched yet. `progress(done, total)` is
+    /// called after each; `cancelled` stops with [`EngineError::Cancelled`],
+    /// keeping those done: the next run starts at the one it interrupted.
+    pub fn run(
+        &mut self,
+        engine: &mut Engine,
+        settings: &ReviewSettings,
+        progress: &mut dyn FnMut(usize, usize),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), EngineError> {
+        if self.evals.is_empty() {
+            engine.new_game()?;
         }
-        let eval = if pos.is_checkmate() {
-            Eval { score: Score::Mate(0), depth: 0, pv: Vec::new() }
-        } else if pos.is_game_over() {
-            Eval { score: Score::Cp(0), depth: 0, pv: Vec::new() }
-        } else {
-            let search_pos = SearchPosition {
-                fen: fen.clone(),
-                moves: nodes[..i].iter().map(|&n| uci(game.node(n).mv.expect("has a move"))).collect(),
-            };
-            let result = engine.search(&search_pos, &settings.limits, &mut |_| {}, cancelled)?;
+        let total = self.positions.len();
+        for i in self.evals.len()..total {
             if cancelled() {
                 return Err(EngineError::Cancelled);
             }
-            match result.lines.into_iter().next() {
-                Some(line) => Eval {
-                    score: line.score.unwrap_or(Score::Cp(0)),
-                    depth: line.depth.unwrap_or(0),
-                    pv: line.pv,
-                },
-                None => Eval { score: Score::Cp(0), depth: 0, pv: result.best.into_iter().collect() },
-            }
-        };
-        evals.push(eval);
-        progress(i + 1, total);
+            let pos = &self.positions[i];
+            let eval = if pos.is_checkmate() {
+                Eval { score: Score::Mate(0), depth: 0, pv: Vec::new() }
+            } else if pos.is_game_over() {
+                Eval { score: Score::Cp(0), depth: 0, pv: Vec::new() }
+            } else {
+                let search_pos = SearchPosition {
+                    fen: self.fen.clone(),
+                    moves: self.nodes[..i].iter().map(|&(_, mv)| uci(mv)).collect(),
+                };
+                let result = engine.search(&search_pos, &settings.limits, &mut |_| {}, cancelled)?;
+                if cancelled() {
+                    return Err(EngineError::Cancelled);
+                }
+                match result.lines.into_iter().next() {
+                    Some(line) => Eval {
+                        score: line.score.unwrap_or(Score::Cp(0)),
+                        depth: line.depth.unwrap_or(0),
+                        pv: line.pv,
+                    },
+                    None => Eval { score: Score::Cp(0), depth: 0, pv: result.best.into_iter().collect() },
+                }
+            };
+            self.evals.push(eval);
+            progress(i + 1, total);
+        }
+        Ok(())
     }
 
-    let mut out = Vec::with_capacity(nodes.len());
-    for (i, &node) in nodes.iter().enumerate() {
-        let mv = game.node(node).mv.expect("non-root node has a move");
-        let before_pos = &positions[i];
-        let white_moved = before_pos.turn() == Color::White;
-        let before = &evals[i];
-        let after = &evals[i + 1];
-        // Both from the mover's point of view.
-        let before_score = before.score;
-        let after_score = after.score.flip();
-        let played_best = before.pv.first().is_some_and(|b| *b == uci(mv));
-        let judgement = if played_best {
-            None
-        } else {
-            Judgement::from_drop(chances(before_score) - chances(after_score))
-        };
-        let better = judgement.and_then(|_| {
-            let line = parse_line(before_pos, &before.pv, settings.max_line);
-            (!line.is_empty()).then(|| (line, before_score.for_white(white_moved)))
-        });
-        out.push(MoveReview {
-            node,
-            mv,
-            eval: after_score.for_white(white_moved),
-            depth: after.depth,
-            judgement,
-            better,
-        });
+    /// The moves whose position before and after were searched, judged.
+    pub fn finish(&self, settings: &ReviewSettings) -> Vec<MoveReview> {
+        let mut out = Vec::with_capacity(self.nodes.len());
+        for (i, (&(node, mv), evals)) in self.nodes.iter().zip(self.evals.windows(2)).enumerate() {
+            let before_pos = &self.positions[i];
+            let white_moved = before_pos.turn() == Color::White;
+            let (before, after) = (&evals[0], &evals[1]);
+            // Both from the mover's point of view.
+            let before_score = before.score;
+            let after_score = after.score.flip();
+            let played_best = before.pv.first().is_some_and(|b| *b == uci(mv));
+            let judgement = if played_best {
+                None
+            } else {
+                Judgement::from_drop(chances(before_score) - chances(after_score))
+            };
+            let better = judgement.and_then(|_| {
+                let line = parse_line(before_pos, &before.pv, settings.max_line);
+                (!line.is_empty()).then(|| (line, before_score.for_white(white_moved)))
+            });
+            out.push(MoveReview {
+                node,
+                mv,
+                eval: after_score.for_white(white_moved),
+                depth: after.depth,
+                judgement,
+                better,
+            });
+        }
+        out
     }
-    Ok(out)
 }
 
 /// UCI moves as legal moves from `pos`, stopping at the first illegal one.
@@ -212,6 +268,26 @@ pub fn assessment_nag(score: Score) -> Nag {
 /// evaluation. Moves that changed since the review are skipped. Returns
 /// whether anything changed.
 pub fn apply_review(game: &mut Game, reviews: &[MoveReview]) -> bool {
+    apply(game, reviews, |_| true)
+}
+
+/// Writes the review into `game` as a batch analysis (ANL-03) does, over many
+/// games nobody looks at: `[%eval]` on every reviewed move and, with `marks`,
+/// the judgement symbol and better line of [`apply_review`], but only on
+/// moves without a `!`, `?` or the like. Those may be an annotator's, and
+/// there's no undo. Returns whether anything changed.
+pub fn apply_batch_review(game: &mut Game, reviews: &[MoveReview], marks: bool) -> bool {
+    apply(game, reviews, |nags| marks && !nags.iter().any(is_move_mark))
+}
+
+/// `!`, `?`, `!!`, `??`, `!?` and `?!`.
+fn is_move_mark(nag: &Nag) -> bool {
+    (1..=6).contains(&nag.0)
+}
+
+/// Writes the evaluations, and what was judged on the moves whose symbols
+/// `may_mark` accepts.
+fn apply(game: &mut Game, reviews: &[MoveReview], may_mark: impl Fn(&[Nag]) -> bool) -> bool {
     let mut changed = false;
     for r in reviews {
         if !game.is_attached(r.node) || game.node(r.node).mv != Some(r.mv) {
@@ -231,9 +307,12 @@ pub fn apply_review(game: &mut Game, reviews: &[MoveReview]) -> bool {
             }
         }
         let Some(judgement) = r.judgement else { continue };
+        if !may_mark(&node.nags) {
+            continue;
+        }
         let nag = judgement.nag();
         if !node.nags.contains(&nag) {
-            node.nags.retain(|n| !(1..=6).contains(&n.0));
+            node.nags.retain(|n| !is_move_mark(n));
             node.nags.insert(0, nag);
             changed = true;
         }
@@ -270,6 +349,51 @@ mod tests {
         assert_eq!(Judgement::from_drop(drop(0, -200)), Some(Judgement::Blunder));
         assert_eq!(Judgement::from_drop(drop(0, -500)), Some(Judgement::Blunder));
         assert_eq!(Judgement::from_drop(drop(800, 600)), None, "still winning");
+    }
+
+    #[test]
+    fn games_with_an_eval_on_every_move_are_evaluated() {
+        let evaluated = |pgn: &str| is_evaluated(&chess_core::pgn::read_pgn_str(pgn)[0]);
+        assert!(evaluated("1. e4 { [%eval 0.3] } e5 { [%eval 0.2,18] } *"));
+        assert!(!evaluated("1. e4 { [%eval 0.3] } e5 *"), "the last move lacks one");
+        assert!(!evaluated("1. e4 e5 { [%eval 0.2] } *"));
+        assert!(!evaluated("1. e4 { [%eval ?] } *"), "not an evaluation");
+        // Lichess gives none after the mate.
+        assert!(evaluated("1. f3 { [%eval -0.7] } e5 { [%eval -0.7] } 2. g4 { [%eval #-1] } Qh4# 0-1"));
+        assert!(!evaluated("[White \"A\"]\n\n*"), "no moves");
+    }
+
+    #[test]
+    fn a_batch_leaves_an_annotators_marks_alone() {
+        let judged = |game: &Game| -> Vec<MoveReview> {
+            let line = main_line(game);
+            let d4 = parse_line(&game.start_position(), &["d2d4".into()], 1);
+            vec![MoveReview {
+                node: line[0],
+                mv: game.node(line[0]).mv.unwrap(),
+                eval: Score::Cp(-300),
+                depth: 1,
+                judgement: Some(Judgement::Blunder),
+                better: Some((d4, Score::Cp(30))),
+            }]
+        };
+        let read = |pgn: &str| chess_core::pgn::read_pgn_str(pgn).remove(0);
+        let first = |g: &Game| g.node(g.root().children[0]).clone();
+
+        // The annotator's ! stays, and no line is added; the eval is stored.
+        let mut game = read("1. g4! e5 *");
+        let r = judged(&game);
+        assert!(apply_batch_review(&mut game, &r, true));
+        assert_eq!((first(&game).nags, game.root().children.len()), (vec![Nag(1)], 1));
+        assert_eq!(first(&game).commands, [("eval".to_owned(), "-3.0".to_owned())]);
+        assert!(!apply_batch_review(&mut game, &r, true), "again changes nothing");
+
+        // Without a mark: ?? and the better line, only when asked for.
+        let mut game = read("1. g4 $14 e5 *");
+        assert!(apply_batch_review(&mut game, &r, false));
+        assert_eq!((first(&game).nags, game.root().children.len()), (vec![Nag(14)], 1));
+        assert!(apply_batch_review(&mut game, &r, true));
+        assert_eq!((first(&game).nags, game.root().children.len()), (vec![Nag(4), Nag(14)], 2));
     }
 
     #[test]

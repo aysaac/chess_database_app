@@ -1,0 +1,81 @@
+[Event "Material"]
+[Site "Rook and pawn vs rook to the end"]
+[Date "2020.01.01"]
+[Round "1"]
+[White "Pawnwhite, Anna"]
+[Black "Rookblack, Ben"]
+[Result "1/2-1/2"]
+[SetUp "1"]
+[FEN "4k3/r7/8/8/8/8/3nP3/R3K3 w - - 0 30"]
+
+30. Kxd2 Kd8 31. e4 Ke8 32. Kd3 1/2-1/2
+
+[Event "Material"]
+[Site "The same with Black having the pawn, late"]
+[Date "2020.01.02"]
+[Round "2"]
+[White "Rookwhite, Carl"]
+[Black "Pawnblack, Dora"]
+[Result "0-1"]
+[SetUp "1"]
+[FEN "4k3/r3p3/8/8/8/8/3N4/R3K3 b - - 0 60"]
+
+60... Rd7 61. Rb1 Rxd2 62. Rb8+ 0-1
+
+[Event "Material"]
+[Site "Two minor pieces vs rook"]
+[Date "2020.01.03"]
+[Round "3"]
+[White "Minors, Emil"]
+[Black "Exchange, Fay"]
+[Result "1-0"]
+[SetUp "1"]
+[FEN "4k2r/pp6/8/8/8/8/PPP5/1NB1K3 w - - 0 25"]
+
+25. Nc3 Kf7 26. Bf4 Rh5 1-0
+
+[Event "Material"]
+[Site "Rook and pawn vs rook only between two captures"]
+[Date "2020.01.04"]
+[Round "4"]
+[White "Transient, Gus"]
+[Black "Recapture, Hana"]
+[Result "1/2-1/2"]
+[SetUp "1"]
+[FEN "3rk3/8/8/8/8/8/3qP3/3RK3 w - - 0 40"]
+
+40. Rxd2 Rxd2 41. Kxd2 1/2-1/2
+
+[Event "Material"]
+[Site "Queen vs two rooks"]
+[Date "2020.01.05"]
+[Round "5"]
+[White "Queen, Ida"]
+[Black "Tworooks, Jon"]
+[Result "1/2-1/2"]
+[SetUp "1"]
+[FEN "r3k2r/pp3ppp/8/8/8/8/PP3PPP/3QK3 w kq - 0 20"]
+
+20. Qe2+ Kf8 21. Qd2 Kg8 1/2-1/2
+
+[Event "Material"]
+[Site "A whole game that stays in the opening"]
+[Date "2020.01.06"]
+[Round "6"]
+[White "Opening, Kim"]
+[Black "Theory, Leo"]
+[Result "1/2-1/2"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O f6 1/2-1/2
+
+[Event "Material"]
+[Site "The ending only in a variation"]
+[Date "2020.01.07"]
+[Round "7"]
+[White "Variation, Mia"]
+[Black "Mainline, Ned"]
+[Result "1-0"]
+[SetUp "1"]
+[FEN "4k3/r7/8/8/8/8/3nP3/R3K3 w - - 0 30"]
+
+30. Rxa7 (30. Kxd2 Kd8 31. e4) 30... Ne4 1-0

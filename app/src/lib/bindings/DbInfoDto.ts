@@ -16,4 +16,8 @@ deleted: number,
  * what was read from them, and game ids after a compaction, may be out
  * of date.
  */
-generation: number, };
+generation: number, 
+/**
+ * Games with medals (GAME-11): the list has a column for them if any do.
+ */
+medals: number, };
