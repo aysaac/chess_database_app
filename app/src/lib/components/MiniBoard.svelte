@@ -1,18 +1,19 @@
 <script lang="ts">
-  // The Reference tab's mini board (OPEN-14 3d): a small, view-only board
-  // that steps through a top game or a line on its own, starting from the
+  // The mini board of the Reference tab (OPEN-14 3d) and the Plan Explorer
+  // (OPEN-16), each with its own `store`: a small, view-only board that
+  // steps through a game or a line on its own, starting from the
   // main board's position. It never changes the main board, and goes back
   // to its position whenever the main board moves. ←/→ (and Home/End) step
-  // while it has the focus. The player dossier (REF-01) has one too, for
-  // the position of its own tree: `source` says what it follows.
+  // while it has the focus. The player dossier (REF-01) has one too, for the
+  // position of its own tree: the store's `home` says what it follows.
   import { onMount } from "svelte";
   import { Chessground } from "@lichess-org/chessground";
   import type { Api } from "@lichess-org/chessground/api";
   import type { Key } from "@lichess-org/chessground/types";
   import { figurine } from "../format";
-  import { moveLabel, reference, type MiniSource } from "../stores/reference.svelte";
+  import { moveLabel, type MiniSource } from "../stores/mini.svelte";
 
-  let { source = reference }: { source?: MiniSource } = $props();
+  let { store }: { store: MiniSource } = $props();
 
   // The board is the largest square that fits its area, between these, above
   // the caption and the buttons (keep CHROME in step with the CSS below).
@@ -25,9 +26,9 @@
   let cg: Api | undefined = $state();
   let size = $state(MIN);
 
-  // A game or line loaded at another position of the main board is stale.
-  const home = $derived(source.home);
-  const mini = $derived(source.mini && source.mini.fen === home.fen ? source.mini : null);
+  // A game or line loaded at another position than the one followed is stale.
+  const home = $derived(store.home);
+  const mini = $derived(store.mini && store.mini.fen === home.fen ? store.mini : null);
   const shown = $derived(mini ? mini.positions[mini.index] : null);
   const fen = $derived(shown?.fen ?? home.fen);
   const lastMove = $derived(
@@ -88,7 +89,7 @@
     // These keys step the mini board only, never the main one.
     e.preventDefault();
     e.stopPropagation();
-    source.step(dir);
+    store.step(dir);
   }
 </script>
 
@@ -107,23 +108,23 @@
     <div class="board chessboard" bind:this={el}></div>
     <div class="caption" title={caption}>{caption}</div>
     <div class="nav" role="toolbar" aria-label="Step through the game or line">
-      <button aria-label="First move" title="First move (Home)" disabled={atStart} onclick={() => source.step("start")}>
+      <button aria-label="First move" title="First move (Home)" disabled={atStart} onclick={() => store.step("start")}>
         <svg viewBox="0 0 16 16"><path d="M3 3h2v10H3zM13 3v10L6 8z" /></svg>
       </button>
-      <button aria-label="Previous move" title="Previous move (Left arrow)" disabled={atStart} onclick={() => source.step("back")}>
+      <button aria-label="Previous move" title="Previous move (Left arrow)" disabled={atStart} onclick={() => store.step("back")}>
         <svg viewBox="0 0 16 16"><path d="M11 3v10L4 8z" /></svg>
       </button>
-      <button aria-label="Next move" title="Next move (Right arrow)" disabled={atEnd} onclick={() => source.step("forward")}>
+      <button aria-label="Next move" title="Next move (Right arrow)" disabled={atEnd} onclick={() => store.step("forward")}>
         <svg viewBox="0 0 16 16"><path d="M5 3v10l7-5z" /></svg>
       </button>
-      <button aria-label="Last move" title="Last move (End)" disabled={atEnd} onclick={() => source.step("end")}>
+      <button aria-label="Last move" title="Last move (End)" disabled={atEnd} onclick={() => store.step("end")}>
         <svg viewBox="0 0 16 16"><path d="M3 3v10l7-5zM11 3h2v10h-2z" /></svg>
       </button>
       <button
         aria-label={home.back}
         title={home.backTitle}
         disabled={!mini}
-        onclick={() => source.reset()}
+        onclick={() => store.reset()}
       >
         <svg viewBox="0 0 16 16">
           <path d="M4.3 4.1A5.6 5.6 0 1 1 2.4 8.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />

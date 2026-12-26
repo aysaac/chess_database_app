@@ -11,6 +11,7 @@ mod lichess;
 mod server_login;
 mod settings;
 mod state;
+mod training;
 mod view;
 
 use tauri::webview::PageLoadEvent;
@@ -177,6 +178,22 @@ pub fn run() {
             commands::dossier::dossier_game_line,
             commands::dossier::dossier_open_game,
             commands::dossier::show_player_games,
+            // Replay training (TRN-03).
+            commands::training::training_start,
+            commands::training::training_state,
+            commands::training::training_engine,
+            commands::training::training_options,
+            commands::training::training_think,
+            commands::training::training_move,
+            commands::training::training_reply,
+            commands::training::training_show,
+            commands::training::training_hint,
+            commands::training::training_mode,
+            commands::training::training_goto_line,
+            commands::training::training_step_line,
+            commands::training::training_delete_line,
+            commands::training::training_save,
+            commands::training::training_restart,
             commands::names::list_names,
             commands::names::show_name_games,
             commands::names::rename_name,
@@ -186,6 +203,8 @@ pub fn run() {
             commands::tree::opening_tree,
             commands::tree::search_position,
             commands::tree::scan_position_games,
+            commands::plans::plan_explorer,
+            commands::plans::plan_games,
             // Polyglot opening books (IO-06).
             commands::book::open_book,
             commands::book::book_moves,
@@ -221,6 +240,7 @@ pub fn run() {
             commands::image::copy_board_image,
             commands::image::save_board_image,
             commands::jobs::cancel_job,
+            commands::jobs::leave_job,
             commands::jobs::list_jobs,
             commands::engine::list_engines,
             commands::engine::detect_engines,

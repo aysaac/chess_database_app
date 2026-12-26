@@ -335,6 +335,26 @@
       await ready(most);
       await log(`1M games, dossier of ${most} (${dossier.data.all.games} games): ${(performance.now() - t0).toFixed(0)} ms`);
       await shot("09-big-overview");
+      // Looking again after a change, cancelled: what's there stays, and says so.
+      const { playerDossier } = api;
+      api.playerDossier = async (...args) => {
+        const r = await playerDossier(...args);
+        if (r.kind === "job") await api.cancelJob(r.job);
+        return r;
+      };
+      const lost = dossier.data.bestGames[0].id;
+      const before = dossier.data.all.games;
+      await api.setDeleted(db.info.handle, [lost], true);
+      db.listVersion++;
+      await until(() => $(".dossier .outdated"), "a note that it may be out of date");
+      same(dossier.data.all.games, before, "the games still shown");
+      api.playerDossier = playerDossier;
+      button("Update").click();
+      await until(() => dossier.data.all.games === before - 1, "the dossier up to date");
+      expect(!$(".dossier .outdated"), "the note gone");
+      await api.setDeleted(db.info.handle, [lost], false);
+      db.listVersion++;
+      await until(() => dossier.data.all.games === before, "the game back");
       for (const label of ["Openings", "With Black", "With White"]) {
         t0 = performance.now();
         button(label).click();

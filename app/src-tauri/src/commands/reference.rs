@@ -35,7 +35,7 @@ pub(crate) fn year_of(date: &str) -> Option<u16> {
     date.get(..4).and_then(|y| y.parse().ok()).filter(|&y| y > 0)
 }
 
-fn internal(e: impl std::fmt::Display) -> AppError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::Internal, e.to_string())
 }
 
@@ -170,10 +170,12 @@ fn lines_dto(pos: &Chess, lines: &ReferenceLines) -> LinesDto {
 #[tauri::command]
 pub async fn reference_lines(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     handle: u32,
     session: u32,
 ) -> AppResult<ReferenceLinesDto> {
+    let page = state.page(webview.label());
     let pos = position_of(&state, session)?;
     let db = state.db(handle)?;
     let key = LinesKey::new(handle, position::hash(&pos), &db.lock().expect("db lock"));
@@ -182,7 +184,9 @@ pub async fn reference_lines(
         if let Some(lines) = cache.get(&key) {
             return Ok(ReferenceLinesDto::Ready { lines: Box::new(lines) });
         }
-        if let Some((job, games)) = cache.running(&key, &state.jobs) {
+        if let Some((job, games)) = cache.running(&key, &state.jobs, &page) {
+            drop(cache);
+            state.leave_if_gone(&page, job);
             return Ok(ReferenceLinesDto::Job { job, games });
         }
     }
@@ -210,7 +214,9 @@ pub async fn reference_lines(
     if let Some(lines) = cache.get(&key) {
         return Ok(ReferenceLinesDto::Ready { lines: Box::new(lines) });
     }
-    if let Some((job, games)) = cache.running(&key, &state.jobs) {
+    if let Some((job, games)) = cache.running(&key, &state.jobs, &page) {
+        drop(cache);
+        state.leave_if_gone(&page, job);
         return Ok(ReferenceLinesDto::Job { job, games });
     }
     let label = format!("Counting the lines of {} games", thousands(games as u64));
@@ -220,7 +226,9 @@ pub async fn reference_lines(
         app.state::<AppState>().lines.lock().expect("lines lock").put(key, dto);
         Ok(format!("Counted the lines of {} games", thousands(u64::from(lines.games))))
     });
-    cache.add_job(key, job, games as u32);
+    cache.add_job(key, job, games as u32, &page);
+    drop(cache);
+    state.leave_if_gone(&page, job);
     Ok(ReferenceLinesDto::Job { job, games: games as u32 })
 }
 

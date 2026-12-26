@@ -66,6 +66,20 @@ class TreeStore {
     return db.info ? { handle: db.info.handle, name: db.info.name, reference: false } : null;
   }
 
+  /**
+   * Changes with what the reference target answers: its games or how many
+   * are indexed. A string, so an effect that reads it through a `$derived`
+   * runs only then, not whenever `db.info` is replaced (a filter, say).
+   */
+  get referenceStamp(): string {
+    const handle = this.referenceTarget?.handle;
+    // The open database can be the reference too; either may be the newer.
+    const known = [db.info, db.reference?.info].filter((i) => !!i && i.handle === handle);
+    const generation = Math.max(0, ...known.map((i) => i!.generation));
+    const covered = Math.max(0, ...known.filter((i) => i!.generation === generation).map((i) => i!.index.covered));
+    return `${handle}:${generation}:${covered}`;
+  }
+
   /** Loads the tree of the position on the board, while the tab is showing. */
   async refresh() {
     if (!this.showing) return;

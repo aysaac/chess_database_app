@@ -11,7 +11,7 @@
   import { dossier, type DossierView } from "../stores/dossier.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { panels } from "../stores/panels.svelte";
-  import { moveLabel } from "../stores/reference.svelte";
+  import { moveLabel } from "../stores/mini.svelte";
   import DossierScore from "./DossierScore.svelte";
   import MiniBoard from "./MiniBoard.svelte";
   import Modal from "./Modal.svelte";
@@ -72,7 +72,14 @@
       {#if dossier.back.length}
         <button class="outlined" onclick={() => dossier.goBack()}>Back to {dossier.back.at(-1)?.target.name}</button>
       {/if}
-      <p class="summary">{data ? dossierSummary(data) : ""}</p>
+      <p class="summary">
+        {data ? dossierSummary(data) : ""}
+        {#if data && dossier.outdated}
+          <span class="outdated" role="status">
+            · May be out of date. <button class="link" onclick={() => dossier.reload()}>Update</button>
+          </span>
+        {/if}
+      </p>
       {#if data?.all.games}
         <div class="views" role="group" aria-label="Show">
           {#each VIEWS as v (v.id)}
@@ -164,7 +171,7 @@
                     <th scope="col" class="num">Games</th>
                     <th scope="col" class="bar-col">Won · drawn · lost</th>
                     <th scope="col" class="num">Score</th>
-                    <th scope="col" class="num" title="Their average Elo in these games">Elo</th>
+                    <th scope="col" class="num" title="Their average Elo, without unfinished games and forfeits">Elo</th>
                     <th scope="col" class="num" title="Year they last met">Last</th>
                   </tr>
                 </thead>
@@ -245,9 +252,9 @@
             </div>
             <div class="bottom">
               <div class="games-cell" class:stale={dossier.treeLoading} inert={dossier.treeLoading}>
-                <TopGames games={tree.topGames} source={dossier} />
+                <TopGames games={tree.topGames} store={dossier} name="dossier" />
               </div>
-              <div class="mini-cell"><MiniBoard source={dossier} /></div>
+              <div class="mini-cell"><MiniBoard store={dossier} /></div>
             </div>
           {:else if dossier.treeError}
             <p class="message" role="alert">
@@ -263,9 +270,9 @@
       {:else}
         <div class="bottom best">
           <div class="games-cell">
-            <TopGames games={data.bestGames} source={dossier} title={bestGamesTitle(data)} />
+            <TopGames games={data.bestGames} store={dossier} name="dossier" title={bestGamesTitle(data)} />
           </div>
-          <div class="mini-cell"><MiniBoard source={dossier} /></div>
+          <div class="mini-cell"><MiniBoard store={dossier} /></div>
         </div>
       {/if}
     </div>

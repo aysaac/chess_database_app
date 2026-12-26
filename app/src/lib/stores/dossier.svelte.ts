@@ -5,7 +5,7 @@ import type { TopGameDto } from "../bindings/TopGameDto";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
 import { notices } from "./notify.svelte";
-import { gameTitle, type GamesSource, type MiniHome, type MiniLine, type MiniSource } from "./reference.svelte";
+import { gameTitle, START_FEN, type GamesSource, type MiniHome, type MiniLine, type MiniSource } from "./mini.svelte";
 
 export type DossierView = "overview" | "openings" | "best";
 type Target = { handle: number; name: string };
@@ -14,7 +14,6 @@ type Place = { moves: string[]; white: boolean };
 /** A player on the way back from their opponents, and where their dossier was. */
 type Left = { target: Target; view: DossierView; place: Place };
 
-const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 /** Between two looks at a database that keeps changing (an import). */
 const REFRESH_MS = 1000;
 
@@ -40,6 +39,8 @@ class DossierStore implements MiniSource, GamesSource {
   error = $state<string | null>(null);
   /** Opened again with what it had last time, until that's checked: nothing in it can be clicked. */
   settling = $state(false);
+  /** Looking at it again was cancelled: it may be from before a change. */
+  outdated = $state(false);
   /** The job finding the player's games in a big database, while it runs. */
   job = $state<number | null>(null);
   view = $state<DossierView>("overview");
@@ -95,7 +96,7 @@ class DossierStore implements MiniSource, GamesSource {
     this.open = false;
   }
 
-  /** Tries again after an error or a cancelled job. */
+  /** Tries again after an error or a cancelled job; what's on screen stays. */
   reload() {
     this.#stop();
     this.error = null;
@@ -120,6 +121,7 @@ class DossierStore implements MiniSource, GamesSource {
     this.target = target;
     this.open = true;
     this.error = null;
+    this.outdated = false;
     if (same) {
       this.settling = !!this.data;
     } else {
@@ -164,6 +166,7 @@ class DossierStore implements MiniSource, GamesSource {
       const data = await this.#find(target, seq);
       if (seq !== this.#seq) return;
       if (data) this.#take(data);
+      else this.outdated = true;
     } catch (e) {
       if (seq !== this.#seq) return;
       this.data = null;
@@ -209,6 +212,7 @@ class DossierStore implements MiniSource, GamesSource {
     this.#treeDue = false;
     this.data = data;
     this.error = null;
+    this.outdated = false;
     if (old && old.compactions !== data.compactions) {
       // The games have other ids now.
       this.#treeSeq++;
@@ -310,7 +314,7 @@ class DossierStore implements MiniSource, GamesSource {
     // Seen from the player's side.
     const white = best ? !this.mini?.game || this.mini.game.white === this.target?.name : this.white;
     return {
-      fen: at?.fen ?? START,
+      fen: at?.fen ?? START_FEN,
       lastMove: at?.uci ? [at.uci.slice(0, 2), at.uci.slice(2, 4)] : null,
       orientation: white ? "white" : "black",
       caption: best ? "Pick a game to step through it" : "The position of the moves above",

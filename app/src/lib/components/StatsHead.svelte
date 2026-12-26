@@ -10,7 +10,7 @@
 <th scope="col" class="num">Games</th>
 <th scope="col" class="num" title={player ? "The player's score" : "Score for the side to move"}>Score</th>
 <th scope="col" class="bar-col">White · draw · Black</th>
-<th scope="col" class="num" title={player ? "Average Elo of the opponents" : "Average Elo of the players who chose the move"}
+<th scope="col" class="num" title={player ? "Average Elo of the opponents who have one, without unfinished games and forfeits" : "Average Elo of the players who chose the move"}
   >{player ? "Opp. Elo" : "Elo"}</th>
 {#if perf}<th scope="col" class="num" title="Performance rating with the move">Perf</th>{/if}
 <th scope="col" class="num year" title="Last played">Year</th>

@@ -23,6 +23,7 @@ mod links;
 mod material;
 mod medals;
 mod names;
+pub mod plans;
 pub mod positions;
 pub mod record;
 pub mod reference;
@@ -60,6 +61,7 @@ pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
 pub use material::search_material;
 pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use names::NameTable;
+pub use plans::{Plan, PlanKey, PlanStats, Plans, plan_games, plan_tree};
 pub use positions::{
     IndexPlan, IndexSummary, PositionHits, PositionIndex, PositionTree, TreeStats, find_position,
     position_tree, rebuild_position_index, scan_position, update_position_index,

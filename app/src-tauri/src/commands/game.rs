@@ -289,8 +289,16 @@ pub async fn step(state: State<'_, AppState>, session: u32, dir: StepDto) -> App
     })
 }
 
-fn parse_square(s: &str) -> AppResult<Square> {
+pub(crate) fn parse_square(s: &str) -> AppResult<Square> {
     s.parse().map_err(|_| AppError::invalid(format!("bad square {s:?}")))
+}
+
+pub(crate) fn parse_promotion(promotion: Option<&str>) -> AppResult<Option<Role>> {
+    let role = |p: &str| {
+        let role = p.chars().next().and_then(Role::from_char);
+        role.ok_or_else(|| AppError::invalid(format!("bad promotion {p:?}")))
+    };
+    promotion.map(role).transpose()
 }
 
 /// Plays `orig`→`dest` at the cursor. `promotion` is a piece letter
@@ -308,15 +316,7 @@ pub async fn play_move(
 ) -> AppResult<PlayResultDto> {
     let from = parse_square(&orig)?;
     let to = parse_square(&dest)?;
-    let promotion = match promotion.as_deref() {
-        Some(p) => Some(
-            p.chars()
-                .next()
-                .and_then(Role::from_char)
-                .ok_or_else(|| AppError::invalid(format!("bad promotion {p:?}")))?,
-        ),
-        None => None,
-    };
+    let promotion = parse_promotion(promotion.as_deref())?;
     state.with_session(session, |s| {
         let pos = s.editor.game().position_at(s.editor.cursor());
         if promotion.is_none() && position::is_promotion(&pos, from, to) {
@@ -340,11 +340,18 @@ pub async fn play_move(
     })
 }
 
-/// The legal moves at the cursor, for typing a move (UI-02).
+/// The legal moves on the board, for typing a move (UI-02): at the cursor,
+/// or with `training`, where a training's analysis is (TRN-03). The board
+/// shows that only while its tab does, so the page says which.
 #[tauri::command]
-pub async fn legal_moves(state: State<'_, AppState>, session: u32) -> AppResult<Vec<LegalMoveDto>> {
+pub async fn legal_moves(
+    state: State<'_, AppState>,
+    session: u32,
+    training: bool,
+) -> AppResult<Vec<LegalMoveDto>> {
     state.with_session(session, |s| {
-        let pos = s.editor.game().position_at(s.editor.cursor());
+        let analysed = s.training.as_ref().filter(|_| training).and_then(|t| t.scratch_position());
+        let pos = analysed.unwrap_or_else(|| s.editor.game().position_at(s.editor.cursor()));
         Ok(pos
             .legal_moves()
             .iter()
