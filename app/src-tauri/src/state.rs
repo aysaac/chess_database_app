@@ -156,10 +156,11 @@ impl<K: PartialEq, V: Clone> CountCache<K, V> {
         self.cancel_unwanted(jobs);
     }
 
-    /// The pages `window` showed are gone, and wait for nothing.
-    pub fn leave_window(&mut self, window: &str, jobs: &JobManager) {
+    /// The pages `now`'s window showed before it are gone, and wait for
+    /// nothing. (`now` itself may already wait for something.)
+    pub fn leave_window(&mut self, now: &Page, jobs: &JobManager) {
         for c in &mut self.jobs {
-            c.waiting.retain(|p| p.window != window);
+            c.waiting.retain(|p| p.window != now.window || p.number >= now.number);
         }
         self.cancel_unwanted(jobs);
     }
@@ -719,11 +720,13 @@ impl AppState {
     /// a session still on its way for that page is refused (R6-1).
     pub fn drop_window_sessions(&self, window: &str) {
         let mut sessions = self.sessions.lock().expect("sessions lock");
-        *sessions.pages.entry(window.to_owned()).or_default() += 1;
+        let number = sessions.pages.entry(window.to_owned()).or_default();
+        *number += 1;
+        let now = Page::new(window, *number);
         sessions.by_id.retain(|_, s| s.page.as_ref().is_none_or(|p| p.window != window));
         drop(sessions);
-        self.lines.lock().expect("lines lock").leave_window(window, &self.jobs);
-        self.plans.lock().expect("plans lock").leave_window(window, &self.jobs);
+        self.lines.lock().expect("lines lock").leave_window(&now, &self.jobs);
+        self.plans.lock().expect("plans lock").leave_window(&now, &self.jobs);
     }
 
     /// The page `window` shows now.
@@ -847,6 +850,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_that_goes_gives_up_its_counts() {
+        let state = AppState::default();
+        let count = || {
+            state.jobs.spawn("plans", "", |ctx| {
+                loop {
+                    ctx.check_cancelled()?;
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            })
+        };
+        let ended = |job| {
+            (0..2000).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                state.jobs.status(job).is_none_or(|s| s.state.is_finished())
+            })
+        };
+        let key = |position| (LinesKey { handle: 1, position, generation: 0, indexed: 0 }, 10);
+        let page = state.page("editor-1");
+        let job = count();
+        state.plans.lock().unwrap().add_job(key(1), job, 60_000, &page);
+        state.leave_if_gone(&page, job);
+        assert!(
+            state.plans.lock().unwrap().running(&key(1), &state.jobs, &page).is_some(),
+            "it's still there"
+        );
+        state.drop_window_sessions("editor-1");
+        assert!(ended(job));
+
+        // An answer on its way when the page went is given up when it comes.
+        let late = count();
+        state.plans.lock().unwrap().add_job(key(2), late, 60_000, &page);
+        state.leave_if_gone(&page, late);
+        assert!(ended(late));
+    }
+
+    #[test]
     fn a_shared_count_is_cancelled_when_its_last_window_leaves() {
         let jobs = JobManager::new();
         let count = |jobs: &JobManager| {
@@ -889,9 +928,12 @@ mod tests {
         cache.add_job(1, job, 60_000, &a);
         cache.running(&1, &jobs, &a);
         cache.running(&1, &jobs, &b);
-        cache.leave_window("editor-1", &jobs);
+        cache.leave_window(&a, &jobs);
+        assert!(cache.jobs[0].waiting.contains(&a), "the page showing now stays");
+        cache.leave_window(&Page::new("editor-1", 1), &jobs);
+        assert!(!cache.jobs[0].waiting.contains(&a));
         assert_eq!(cache.running(&1, &jobs, &b), Some((job, 60_000)), "the other one still waits");
-        cache.leave_window("editor-2", &jobs);
+        cache.leave_window(&Page::new("editor-2", 1), &jobs);
         assert!(ended(job));
 
         // The user cancels it for every window; asking again needs a new job.

@@ -253,7 +253,9 @@
     await until(() => db.info.games === 18 && db.info.index.built && db.info.index.upToDate, "compacted again", 20000);
     const path = db.info.path;
     await db.close();
+    expect(!plans.current || plans.current.total.games === 18, "the plans from before compacting aren't current");
     panels.show("plans");
+    expect(!plans.plan || plans.current.total.games === 18, "nor is their list shown");
     await until(() => plans.current?.total.games === 18, "18 games in the closed database, still the reference");
     if (!plans.plan) row("c2–c4").click();
     await until(() => plans.games?.length === 18, "its list, got " + plans.games?.length);
@@ -324,6 +326,10 @@
       await until(() => plans.job, "a job after 1.e4", 10000);
       expect(text($("#panel-plans")).includes("Finding the plans in"), "the tab says so");
       const id = plans.job.id;
+      const askedBefore = queries;
+      panels.resizeSide("bottom", 0.35);
+      await wait(150);
+      expect(queries === askedBefore, "resizing a panel doesn't count again");
       await game.step("back");
       const done = await jobs.waitFor(id);
       expect(done.state === "cancelled", "cancelled when the board moved on, got " + done.state);

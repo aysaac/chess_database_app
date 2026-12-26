@@ -25,9 +25,11 @@
   const session = $derived(game.view?.session);
   const handle = $derived(plans.target?.handle);
   const stamp = $derived(tree.referenceStamp);
+  // Resizing a panel replaces the layout this reads.
+  const showing = $derived(plans.showing);
 
   $effect(() => {
-    if (!plans.showing) {
+    if (!showing) {
       untrack(() => plans.hide());
       return;
     }

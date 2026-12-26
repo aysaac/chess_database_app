@@ -23,12 +23,14 @@
   const boardFen = $derived(game.view?.fen);
   const session = $derived(game.view?.session);
   const stamp = $derived(tree.referenceStamp);
+  // Resizing a panel replaces the layout this reads.
+  const showing = $derived(reference.showing);
 
   // Only while the tab is showing (like the opening tree, UI-19): query when
   // it's shown, then again when the position, the database or its index
   // changes. Hidden, it drops what it asked for.
   $effect(() => {
-    if (!reference.showing) {
+    if (!showing) {
       untrack(() => reference.hide());
       return;
     }
