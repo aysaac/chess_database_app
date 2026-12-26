@@ -11,7 +11,7 @@ import type { IconName } from "../icons/lucide";
 import { prefs } from "./prefs.svelte";
 
 /** A panel: what a panel tab shows. */
-export type PanelId = "notation" | "tree" | "reference" | "training" | "plans" | "book" | "analysis" | "games";
+export type PanelId = "notation" | "tree" | "reference" | "training" | "plans" | "book" | "tablebase" | "analysis" | "games";
 /** A side of the window that panels dock to. */
 export type Side = "left" | "right" | "top" | "bottom";
 /**
@@ -46,6 +46,7 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   training: "Replay training",
   plans: "Plan explorer",
   book: "Book",
+  tablebase: "Tablebase",
   analysis: "Engine analysis",
   games: "Game list",
 };
@@ -60,6 +61,7 @@ export const PANEL_ICONS: Record<PanelId, IconName> = {
   training: "graduation-cap",
   plans: "route",
   book: "book",
+  tablebase: "database",
   analysis: "cpu",
   games: "list",
 };
@@ -427,8 +429,20 @@ class PanelStore {
 
   /** Shows `panel`'s tab in its group, and remembers it. */
   show(panel: PanelId) {
-    if (!this.groupOf(panel) || this.isShowing(panel)) return;
+    if (this.isShowing(panel)) return;
     const next = clone(this.layout);
+    if (!this.groupOf(panel)) {
+      // A tab the default layout doesn't have (the Tablebase, NET-07) joins
+      // the group of the Book tab, or the first group, when first asked for.
+      const groups = allGroups(next);
+      const home = groups.find((g) => g.panels.includes("book")) ?? groups.find((g) => !fitsContent(g));
+      if (!home) return;
+      home.panels.push(panel);
+      home.active = panel;
+      home.collapsed = false;
+      this.#commit(next);
+      return;
+    }
     const group = allGroups(next).find((g) => g.panels.includes(panel));
     if (group) group.active = panel;
     this.#commit(next);

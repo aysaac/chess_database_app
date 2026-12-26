@@ -10,6 +10,7 @@
   import OpeningTree from "./OpeningTree.svelte";
   import PlanExplorer from "./PlanExplorer.svelte";
   import ReferencePanel from "./ReferencePanel.svelte";
+  import TablebasePanel from "./TablebasePanel.svelte";
   import TrainingPanel from "./TrainingPanel.svelte";
 
   // What a panel (UI-19) shows.
@@ -37,6 +38,9 @@
 {:else if id === "book"}
   <!-- An opening book's moves (IO-06). -->
   <BookPanel />
+{:else if id === "tablebase"}
+  <!-- The online tablebase (NET-07). -->
+  <TablebasePanel />
 {:else if id === "analysis"}
   <!-- The engine's lines (ENG-02), while it runs. Its tab stays (UI-04: it
        can be dragged), with a line saying the engine is off. -->
