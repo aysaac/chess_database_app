@@ -133,6 +133,8 @@
 
   function isTyping(e: KeyboardEvent) {
     const t = e.target as HTMLElement | null;
+    // A checkbox takes no text or arrow keys: they're still the game's.
+    if (t instanceof HTMLInputElement && t.type === "checkbox") return false;
     return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
   }
 

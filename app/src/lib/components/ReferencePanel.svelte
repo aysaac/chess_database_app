@@ -12,34 +12,36 @@
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
   import { DEFAULT_SIZES, reference, type ReferenceSizes } from "../stores/reference.svelte";
+  import { tree } from "../stores/tree.svelte";
   import MiniBoard from "./MiniBoard.svelte";
   import ReferenceLines from "./ReferenceLines.svelte";
   import ReferenceMoves from "./ReferenceMoves.svelte";
   import TopGames from "./TopGames.svelte";
 
+  // Derived, so replacing the view or the database's info with the same
+  // position and games doesn't start a running count again.
+  const boardFen = $derived(game.view?.fen);
+  const session = $derived(game.view?.session);
+  const stamp = $derived(tree.referenceStamp);
+  // Resizing a panel replaces the layout this reads.
+  const showing = $derived(reference.showing);
+
   // Only while the tab is showing (like the opening tree, UI-19): query when
   // it's shown, then again when the position, the database or its index
   // changes. Hidden, it drops what it asked for.
   $effect(() => {
-    if (!reference.showing) {
+    if (!showing) {
       untrack(() => reference.hide());
       return;
     }
-    void game.view?.fen;
-    void game.view?.session;
-    void db.info?.handle;
-    void db.info?.index.covered;
-    void db.info?.games;
-    void db.reference?.info?.handle;
-    void db.reference?.info?.index.covered;
-    void db.reference?.info?.games;
-    void reference.target?.handle;
+    void boardFen;
+    void session;
+    void stamp;
     const t = setTimeout(() => reference.refresh(), 60);
     return () => clearTimeout(t);
   });
 
   // A move on the main board takes the mini board back to its position.
-  const boardFen = $derived(game.view?.fen);
   $effect(() => {
     void boardFen;
     untrack(() => reference.reset());
@@ -194,8 +196,8 @@
         ondblclick={resetSizes}
       ></div>
       <section class="bottom" aria-label="Top games and mini board">
-        <div class="games-cell" inert={stale}><TopGames games={data.topGames} /></div>
-        <div class="mini-cell"><MiniBoard /></div>
+        <div class="games-cell" inert={stale}><TopGames games={data.topGames} store={reference} /></div>
+        <div class="mini-cell"><MiniBoard store={reference} /></div>
       </section>
     </div>
   {:else if reference.loading}

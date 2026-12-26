@@ -71,7 +71,7 @@ impl Default for ReviewSettings {
 }
 
 /// Winning chances on a −1…+1 scale.
-fn chances(score: Score) -> f64 {
+pub(crate) fn chances(score: Score) -> f64 {
     2.0 * score.win_chance() - 1.0
 }
 
