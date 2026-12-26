@@ -31,6 +31,11 @@ pub const ROUNDED_FEN: &str = "6N1/5KR1/2n5/8/8/8/2n5/1k6 w - - 0 1";
 /// Two bare kings.
 pub const BARE_FEN: &str = "8/8/8/8/8/k7/8/K7 w - - 0 1";
 
+/// Answered with a 500 the first time it's asked (then like `BARE_FEN`).
+pub const FLAKY_FEN: &str = "8/8/8/8/8/k7/8/K7 b - - 0 1";
+/// Answered with a 429 (`Retry-After: 1`) the first time it's asked (then like `BARE_FEN`).
+pub const LIMITED_FEN: &str = "8/8/8/8/8/1k6/8/K7 w - - 0 1";
+
 /// The positions it knows, with the real answers.
 const KNOWN: [(&str, &str); 8] = [
     (KRK_FEN, include_str!("tablebase_krk.json")),
@@ -53,6 +58,8 @@ pub struct State {
     /// The next this many requests get a 500.
     pub fail: usize,
     pub delay: Duration,
+    /// The special positions already asked for once.
+    pub asked: Vec<String>,
 }
 
 pub struct Tablebase {
@@ -120,7 +127,22 @@ fn answer(mut out: TcpStream, state: &Mutex<State>) {
     let (delay, canned) = {
         let mut st = state.lock().expect("state");
         st.requests.push(target.clone());
-        let canned = if st.rate_limit > 0 {
+        let fen = target
+            .split_once("?fen=")
+            .map(|(_, q)| decode(q.split('&').next().unwrap_or("")))
+            .unwrap_or_default();
+        let first = |st: &mut State, special: &str| {
+            let new = key(&fen) == key(special) && !st.asked.iter().any(|a| a == special);
+            if new {
+                st.asked.push(special.to_owned());
+            }
+            new
+        };
+        let canned = if first(&mut st, FLAKY_FEN) {
+            Some((500, None))
+        } else if first(&mut st, LIMITED_FEN) {
+            Some((429, Some(1)))
+        } else if st.rate_limit > 0 {
             st.rate_limit -= 1;
             Some((429, st.retry_after))
         } else if st.fail > 0 {
@@ -144,7 +166,9 @@ fn answer(mut out: TcpStream, state: &Mutex<State>) {
                 .split_once("?fen=")
                 .map(|(_, q)| decode(q.split('&').next().unwrap_or("")))
                 .unwrap_or_default();
-            match KNOWN.iter().find(|(f, _)| key(f) == key(&fen)) {
+            let known =
+                if key(&fen) == key(FLAKY_FEN) || key(&fen) == key(LIMITED_FEN) { BARE_FEN } else { &fen };
+            match KNOWN.iter().find(|(f, _)| key(f) == key(known)) {
                 Some((_, body)) if target.starts_with("/standard") => {
                     ("200 OK", String::new(), (*body).to_owned())
                 }

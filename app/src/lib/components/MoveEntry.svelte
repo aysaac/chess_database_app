@@ -6,6 +6,7 @@
   import { matchMove } from "../moveInput";
   import { game } from "../stores/game.svelte";
   import { notices } from "../stores/notify.svelte";
+  import { training } from "../stores/training.svelte";
 
   /**
    * Typing a move on the board (UI-02). Opened by typing a letter or digit
@@ -27,7 +28,7 @@
     const session = game.session;
     if (session === null) return close();
     api
-      .legalMoves(session)
+      .legalMoves(session, training.board !== null)
       .then((m) => {
         moves = m;
         if (submitted) submit();

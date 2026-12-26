@@ -49,6 +49,10 @@ pub enum TbError {
     RateLimited(u64),
     #[error("couldn't reach the tablebase server ({0}). Check the internet connection and try again")]
     Unreachable(String),
+    /// A newer lookup for the same scope (window) replaced this one while it
+    /// waited its turn; nobody wants its answer.
+    #[error("a newer lookup replaced this one")]
+    Superseded,
     #[error("the tablebase server answered with an error (HTTP {0}). Try again later")]
     Status(u16),
     #[error("the tablebase server sent an answer that can't be read ({0}). Try again later")]
@@ -219,8 +223,8 @@ impl Answer {
                     uci: m.uci,
                     san: m.san,
                     category: TbCategory::from_lichess(&m.category).flipped(),
-                    dtz: m.dtz.map(|d| -d),
-                    dtm: m.dtm.map(|d| -d),
+                    dtz: m.dtz.and_then(i32::checked_neg),
+                    dtm: m.dtm.and_then(i32::checked_neg),
                     dtz_rounded: m.dtz.is_some() && m.precise_dtz.is_none(),
                     zeroing: m.zeroing,
                     checkmate: m.checkmate,
@@ -236,6 +240,13 @@ struct Memory {
     order: VecDeque<String>,
     /// No requests before this (a 429 said so).
     quiet_until: Option<Instant>,
+    /// The newest lookup of each scope (a window).
+    newest: HashMap<u64, u64>,
+    counter: u64,
+    /// A lookup that couldn't reach the server, with the newest ticket at the
+    /// time: the lookups of the same position that began before then and
+    /// waited behind it share its failure (a later one tries again).
+    unreachable: Option<(String, u64, TbError)>,
 }
 
 /// Talks to the tablebase server (or, in tests, one standing in for it).
@@ -268,8 +279,8 @@ impl Tablebase {
         let agent = Agent::config_builder()
             .user_agent(USER_AGENT)
             .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_connect(Some(Duration::from_secs(5)))
+            .timeout_global(Some(Duration::from_secs(10)))
             .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
             .build()
             .into();
@@ -298,6 +309,14 @@ impl Tablebase {
     /// A position seen before comes from the cache; one with too many pieces
     /// or a FEN that isn't one is refused without a request.
     pub fn lookup(&self, fen: &str) -> Result<TbPosition, TbError> {
+        self.lookup_scoped(None, fen)
+    }
+
+    /// The same for `scope` (a window): while a lookup waits for its turn
+    /// (one request goes at a time), a newer lookup of the same scope makes
+    /// it give up with [`TbError::Superseded`] instead of asking the server,
+    /// so stepping through a game doesn't queue a request for every move.
+    pub fn lookup_scoped(&self, scope: Option<u64>, fen: &str) -> Result<TbPosition, TbError> {
         let fen = fen.trim();
         let board = fen.split_whitespace().next().unwrap_or("");
         if board.split('/').count() != 8 || fen.split_whitespace().count() < 2 {
@@ -308,15 +327,39 @@ impl Tablebase {
             return Err(TbError::TooManyPieces(pieces));
         }
         let key = position_key(fen);
-        if let Some(done) = self.cached_or_quiet(&key) {
+        let ticket = {
+            let mut memory = self.memory();
+            memory.counter += 1;
+            if let Some(scope) = scope {
+                let n = memory.counter;
+                memory.newest.insert(scope, n);
+            }
+            memory.counter
+        };
+        if let Some(done) = self.cached_or_quiet(&key, ticket) {
             return done;
         }
         let _turn = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         // Whoever had the turn before may have asked for this, or been told to wait.
-        if let Some(done) = self.cached_or_quiet(&key) {
+        if let Some(done) = self.cached_or_quiet(&key, ticket) {
             return done;
         }
-        let found = self.fetch(fen)?;
+        if let Some(scope) = scope
+            && self.memory().newest.get(&scope) != Some(&ticket)
+        {
+            return Err(TbError::Superseded);
+        }
+        let found = match self.fetch(fen) {
+            Ok(found) => found,
+            Err(e @ TbError::Unreachable(_)) => {
+                let mut memory = self.memory();
+                let at = memory.counter;
+                memory.unreachable = Some((key, at, e.clone()));
+                drop(memory);
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        };
         let mut memory = self.memory();
         if memory.answers.insert(key.clone(), found.clone()).is_none() {
             memory.order.push_back(key);
@@ -331,10 +374,16 @@ impl Tablebase {
 
     /// The answer kept for `key`, or the refusal to ask while a 429's wait
     /// lasts; none when a request is due.
-    fn cached_or_quiet(&self, key: &str) -> Option<Result<TbPosition, TbError>> {
+    fn cached_or_quiet(&self, key: &str, ticket: u64) -> Option<Result<TbPosition, TbError>> {
         let memory = self.memory();
         if let Some(hit) = memory.answers.get(key) {
             return Some(Ok(hit.clone()));
+        }
+        if let Some((failed, at, e)) = &memory.unreachable
+            && failed == key
+            && ticket <= *at
+        {
+            return Some(Err(e.clone()));
         }
         let left = memory.quiet_until?.saturating_duration_since(Instant::now());
         (!left.is_zero()).then(|| Err(TbError::RateLimited(left.as_secs() + 1)))

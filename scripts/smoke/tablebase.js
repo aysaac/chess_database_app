@@ -74,7 +74,9 @@
     expect(button(), "a Tablebase button in the ribbon");
     button().click();
     await until(() => panels.isShowing("tablebase"), "the Tablebase tab showing");
+    const t00 = performance.now();
     await until(() => text().includes("Win for White"), "a win for White, got " + text() + " (lookups " + lookups + ", showing " + panels.isShowing("tablebase") + ", " + JSON.stringify(tablebase.current) + ")");
+    expect(performance.now() - t00 >= 700, "the first answer took the stand-in's 800 ms: start it with --delay 800");
     expect(lookups === 1, "one lookup, got " + lookups);
     expect(text().includes("DTZ 15") && text().includes("DTM 15"), "DTZ and DTM, got " + text());
     expect(rows().startsWith("♖b1 Win 14 14 | "), "Rb1 first, a win for the mover, got " + rows());
@@ -137,6 +139,21 @@
     await game.newGame(ROUNDED);
     await until(() => text().includes("DTZ ≈484"), "a rounded DTZ, got " + text(), 8000);
     await shot("t06-rounded");
+
+    // A failure that is worth another try (the server's 500, once): Try again
+    // asks again; a 429 says when to try again (the stand-in says 1 second).
+    await game.newGame("8/8/8/8/8/k7/8/K7 b - - 0 1");
+    await until(() => panel().querySelector("[role='alert']"), "a failure said, got " + text(), 8000);
+    expect(text().includes("HTTP 500"), "the server's error said, got " + text());
+    const retry = panel().querySelector("[role='alert'] button");
+    expect(retry?.textContent === "Try again", "a Try again button for a server error");
+    retry.click();
+    await until(() => text().includes("Insufficient material"), "the answer after Try again, got " + text(), 8000);
+    await game.newGame("8/8/8/8/8/1k6/8/K7 w - - 0 1");
+    await until(() => text().includes("too many requests"), "the 429 said, got " + text(), 8000);
+    await wait(1500);
+    panel().querySelector("[role='alert'] button").click();
+    await until(() => text().includes("Insufficient material"), "the answer once the wait is over, got " + text(), 8000);
 
     // The tab survives light mode.
     document.documentElement.dataset.theme = "light";

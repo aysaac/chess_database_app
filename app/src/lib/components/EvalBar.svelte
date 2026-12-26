@@ -2,6 +2,7 @@
   import { formatEval, parseEval } from "../format";
   import { analysis, whiteChance } from "../stores/analysis.svelte";
   import { game } from "../stores/game.svelte";
+  import { panels } from "../stores/panels.svelte";
 
   // The engine's current evaluation, else the one stored with the move
   // (`[%eval]`, e.g. from Lichess or a blunder check).
@@ -16,6 +17,7 @@
 
 <div
   class="bar"
+  class:hidden={panels.isShowing("training")}
   class:flipped={game.orientation === "black"}
   class:empty={!shown}
   role="meter"
@@ -40,6 +42,12 @@
     overflow: hidden;
     border-radius: 2px;
     background: var(--eval-black);
+  }
+
+  /* Replay training (TRN-03): it would tell whose move was good. It keeps
+     its place, so the board doesn't move as the tab changes. */
+  .bar.hidden {
+    visibility: hidden;
   }
 
   .bar.empty {

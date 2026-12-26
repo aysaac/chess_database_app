@@ -48,10 +48,11 @@ pub async fn tablebase_lookup(state: State<'_, AppState>, session: u32) -> AppRe
     if pieces > MAX_PIECES {
         return Ok(out);
     }
-    let found = tauri::async_runtime::spawn_blocking(move || client().lookup(&fen))
-        .await
-        .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?
-        .map_err(to_app)?;
+    let found =
+        tauri::async_runtime::spawn_blocking(move || client().lookup_scoped(Some(u64::from(session)), &fen))
+            .await
+            .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?
+            .map_err(to_app)?;
     out.position = Some(TbPositionDto::from(&found));
     Ok(out)
 }

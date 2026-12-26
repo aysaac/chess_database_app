@@ -24,7 +24,7 @@
   const data = $derived(tablebase.current);
   const position = $derived(data?.position ?? null);
   /** Whether the game goes on: distances mean nothing once it's mated, stalemated or can't be won. */
-  const over = $derived(!(position?.checkmate || position?.stalemate || position?.insufficientMaterial));
+  const ongoing = $derived(!(position?.checkmate || position?.stalemate || position?.insufficientMaterial));
   const side = $derived(game.view?.fen.split(" ")[1] === "b" ? "Black" : "White");
 
   const LABELS: Record<TbCategoryDto, string> = {
@@ -81,7 +81,7 @@
           {LABELS[position.category]} for {side}
         {/if}
       </span>
-      {#if over && position.dtz !== null && position.category !== "draw"}
+      {#if ongoing && position.dtz !== null && position.category !== "draw"}
         <span
           class="num"
           title={position.dtzRounded
@@ -89,7 +89,7 @@
             : "Plies to the next capture or pawn move (DTZ)"}>DTZ {position.dtzRounded ? "≈" : ""}{Math.abs(position.dtz)}</span
         >
       {/if}
-      {#if over && position.dtm !== null && position.category !== "draw" && position.dtm !== 0}
+      {#if ongoing && position.dtm !== null && position.category !== "draw" && position.dtm !== 0}
         <span class="num" title="Plies to mate with best play (DTM)">DTM {Math.abs(position.dtm)}</span>
       {/if}
     </header>

@@ -1,5 +1,7 @@
 <script lang="ts">
-  // The Reference tab's top games (OPEN-14 3c): the games reaching the
+  // The Reference tab's top games (OPEN-14 3c), and the Plan Explorer's
+  // games with a plan (OPEN-16; `store` and `name` tell them apart, as both
+  // tabs stay in the page): the games reaching the
   // position, strongest first (average Elo of both players). Selecting one
   // (click, ↑/↓) shows it on the mini board, where ←/→ step through it;
   // Enter or a double-click opens it on the main board where it reaches the
@@ -7,20 +9,31 @@
   // Menu key or Shift+F10) also opens it in a new tab.
   import type { TopGameDto } from "../bindings/TopGameDto";
   import { resultLabel } from "../format";
-  import { reference } from "../stores/reference.svelte";
+  import type { MiniStore } from "../stores/mini.svelte";
 
-  let { games }: { games: TopGameDto[] } = $props();
+  let {
+    games,
+    store,
+    title = "Top games",
+    name = "top",
+  }: {
+    games: TopGameDto[];
+    store: MiniStore;
+    title?: string;
+    /** Starts the ids of its elements. */
+    name?: string;
+  } = $props();
 
   let grid: HTMLElement;
   let menu = $state<{ x: number; y: number; game: TopGameDto } | null>(null);
 
-  const index = $derived(games.findIndex((g) => g.id === reference.selected));
+  const index = $derived(games.findIndex((g) => g.id === store.selected));
 
   function select(i: number) {
     const g = games[Math.max(0, Math.min(games.length - 1, i))];
     if (!g) return;
-    void reference.selectGame(g);
-    queueMicrotask(() => document.getElementById(`top-game-${g.id}`)?.scrollIntoView({ block: "nearest" }));
+    void store.selectGame(g);
+    queueMicrotask(() => document.getElementById(`${name}-game-${g.id}`)?.scrollIntoView({ block: "nearest" }));
   }
 
   function openMenu(g: TopGameDto, x: number, y: number) {
@@ -38,13 +51,13 @@
       PageDown: () => select(index + 10),
       PageUp: () => select(index - 10),
       // The selected game steps on the mini board, not on the main one.
-      ArrowLeft: () => reference.step("back"),
-      ArrowRight: () => reference.step("forward"),
-      Enter: () => g && void reference.openGame(g),
+      ArrowLeft: () => store.step("back"),
+      ArrowRight: () => store.step("forward"),
+      Enter: () => g && void store.openGame(g),
     };
     const contextKey = e.key === "ContextMenu" || (e.shiftKey && e.key === "F10");
     if (contextKey && g) {
-      const r = document.getElementById(`top-game-${g.id}`)?.getBoundingClientRect();
+      const r = document.getElementById(`${name}-game-${g.id}`)?.getBoundingClientRect();
       if (r) openMenu(g, r.left + 40, r.bottom);
     } else if (e.shiftKey || !(e.key in actions)) {
       return;
@@ -78,20 +91,20 @@
   function open(newTab: boolean) {
     const g = menu?.game;
     closeMenu(false);
-    if (g) void reference.openGame(g, newTab);
+    if (g) void store.openGame(g, newTab);
   }
 </script>
 
 <svelte:window onmousedown={() => menu && closeMenu(false)} />
 
 <div class="top-games">
-  <div class="title" id="top-games-title">Top games</div>
+  <div class="title" id="{name}-games-title" {title}>{title}</div>
   <div class="scroll">
     <table
       class="games"
       role="grid"
-      aria-labelledby="top-games-title"
-      aria-activedescendant={index >= 0 ? `top-game-${games[index].id}` : undefined}
+      aria-labelledby="{name}-games-title"
+      aria-activedescendant={index >= 0 ? `${name}-game-${games[index].id}` : undefined}
       tabindex="0"
       bind:this={grid}
       onkeydown={onKey}
@@ -110,11 +123,11 @@
       <tbody>
         {#each games as g, i (g.id)}
           <tr
-            id="top-game-{g.id}"
+            id="{name}-game-{g.id}"
             aria-selected={i === index}
             class:selected={i === index}
             onclick={() => select(i)}
-            ondblclick={() => reference.openGame(g)}
+            ondblclick={() => store.openGame(g)}
             oncontextmenu={(e) => {
               e.preventDefault();
               select(i);
@@ -162,6 +175,9 @@
   }
 
   .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 3px 10px 3px 14px;
     background: var(--panel);
     border-bottom: 1px solid var(--rule);

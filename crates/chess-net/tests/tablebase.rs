@@ -68,7 +68,7 @@ fn nonsense_is_refused_without_a_request() {
 #[test]
 fn the_server_refusing_a_position_is_a_bad_fen() {
     let (_server, tb) = pair();
-    // Legal-looking, but the stand-in only knows two positions.
+    // Legal-looking, but the stand-in only knows the positions in its table.
     assert!(matches!(tb.lookup("8/8/8/8/8/k7/8/K2R4 w - - 0 1"), Err(TbError::BadFen(_))));
 }
 
@@ -237,4 +237,84 @@ fn lookups_that_come_together_ask_once() {
         assert_eq!(t.join().unwrap(), TbCategory::Win);
     }
     assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn the_newest_lookup_of_a_scope_doesnt_wait_for_the_whole_queue() {
+    let (server, tb) = pair();
+    let delay = Duration::from_millis(300);
+    server.state.lock().unwrap().delay = delay;
+    let fens = [KRK_FEN, KPK_FEN, LOSS_FEN, CURSED_FEN, MATING_FEN];
+    let started = std::time::Instant::now();
+    let threads: Vec<_> = fens
+        .iter()
+        .map(|fen| {
+            let tb = tb.clone();
+            let fen = fen.to_string();
+            let t = std::thread::spawn(move || {
+                let found = tb.lookup_scoped(Some(1), &fen);
+                (found, started.elapsed())
+            });
+            std::thread::sleep(Duration::from_millis(40));
+            t
+        })
+        .collect();
+    let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    let (newest, took) = results.last().unwrap();
+    assert_eq!(newest.as_ref().unwrap().category, TbCategory::Win);
+    // The one in flight finishes (300 ms), then the newest asks (300 ms): far
+    // from the five in a row (1.5 s) that waiting for everyone would take.
+    assert!(*took < Duration::from_millis(1000), "{took:?}");
+    let superseded = results.iter().filter(|(r, _)| *r == Err(TbError::Superseded)).count();
+    assert_eq!(superseded, 3, "{results:?}");
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn another_scope_isnt_superseded() {
+    let (server, tb) = pair();
+    server.state.lock().unwrap().delay = Duration::from_millis(150);
+    let a = {
+        let tb = tb.clone();
+        std::thread::spawn(move || tb.lookup_scoped(Some(1), KRK_FEN))
+    };
+    std::thread::sleep(Duration::from_millis(30));
+    let b = {
+        let tb = tb.clone();
+        std::thread::spawn(move || tb.lookup_scoped(Some(2), KPK_FEN))
+    };
+    let c = tb.lookup_scoped(Some(3), LOSS_FEN);
+    assert!(a.join().unwrap().is_ok() && b.join().unwrap().is_ok() && c.is_ok());
+}
+
+#[test]
+fn waiters_for_one_position_share_a_failure_but_a_later_try_asks_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let accepted = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = accepted.clone();
+    // Takes the connection, keeps it a moment and drops it: unreachable.
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(400));
+            drop(stream);
+        }
+    });
+    let tb = Tablebase::with_base(&base);
+    let threads: Vec<_> = (0..3)
+        .map(|_| {
+            let tb = tb.clone();
+            let t = std::thread::spawn(move || tb.lookup(KRK_FEN));
+            std::thread::sleep(Duration::from_millis(50));
+            t
+        })
+        .collect();
+    for t in threads {
+        assert!(matches!(t.join().unwrap(), Err(TbError::Unreachable(_))));
+    }
+    assert_eq!(accepted.load(Ordering::SeqCst), 1, "the waiters shared the failure");
+    assert!(matches!(tb.lookup(KRK_FEN), Err(TbError::Unreachable(_))));
+    assert_eq!(accepted.load(Ordering::SeqCst), 2, "a later try asks again");
 }

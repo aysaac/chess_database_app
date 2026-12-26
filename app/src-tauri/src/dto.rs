@@ -21,6 +21,8 @@ pub mod study_sync;
 pub mod sync;
 /// Online tablebase lookup (NET-07).
 pub mod tablebase;
+/// Replay training (TRN-03).
+pub mod training;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -52,6 +54,11 @@ pub struct DbInfoDto {
     pub index: IndexStatusDto,
     /// Games marked as deleted (removed for good by compacting).
     pub deleted: u32,
+    /// Goes up with every change to the games while the database is open:
+    /// what was read from them, and game ids after a compaction, may be out
+    /// of date.
+    #[ts(type = "number")]
+    pub generation: u64,
     /// Games with medals (GAME-11): the list has a column for them if any do.
     pub medals: u32,
 }
@@ -129,8 +136,10 @@ impl DbInfoDto {
         filter: Option<FilterDto>,
         index: IndexStatusDto,
         deleted: u32,
+        generation: u64,
     ) -> DbInfoDto {
         DbInfoDto {
+            generation,
             deleted,
             filter,
             index,
@@ -1367,6 +1376,73 @@ pub struct LinesDto {
 pub enum ReferenceLinesDto {
     Ready {
         lines: Box<LinesDto>,
+    },
+    Job {
+        #[ts(type = "number")]
+        job: u64,
+        /// Games it reads.
+        games: u32,
+    },
+}
+
+/// Games behind a plan (OPEN-16), or all that reach the position.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlanStatsDto {
+    pub games: u32,
+    pub white_wins: u32,
+    pub draws: u32,
+    pub black_wins: u32,
+}
+
+/// A plan (OPEN-16): the route of one piece, and how the same piece went on.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlanDto {
+    /// Names the plan to `plan_games`.
+    #[ts(type = "number")]
+    pub key: u64,
+    /// The piece, as in SAN: `K`, `Q`, `R`, `B`, `N` or `P`.
+    pub piece: String,
+    /// Where it starts, then one square per step (castling: the king's).
+    pub squares: Vec<String>,
+    pub stats: PlanStatsDto,
+    /// Most games first.
+    pub next: Vec<PlanDto>,
+}
+
+/// The plans of both sides from a position, most games first.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlansDto {
+    pub fen: String,
+    /// How many moves of each side were looked at.
+    pub moves: u16,
+    /// Whether White is to move.
+    pub white_to_move: bool,
+    pub white: Vec<PlanDto>,
+    pub black: Vec<PlanDto>,
+    pub total: PlanStatsDto,
+    /// As in `TreeDto`.
+    pub indexed: bool,
+    pub partial: bool,
+    pub beyond_index: bool,
+    pub max_ply: u16,
+    /// The database's when they were read (`DbInfoDto`).
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+/// The plans, or the job counting them (ask again when it's done).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlanExplorerDto {
+    Ready {
+        plans: Box<PlansDto>,
     },
     Job {
         #[ts(type = "number")]
