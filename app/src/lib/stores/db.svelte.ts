@@ -298,6 +298,18 @@ class DbStore {
     }
   }
 
+  /** Limits the list to a player's games (a dossier's Show games, REF-01), and has the list pane show them. */
+  async showPlayerGames(name: string) {
+    const info = this.info;
+    if (!info) return;
+    this.quickText = "";
+    try {
+      if (this.#update(info.handle, await api.showPlayerGames(info.handle, name))) this.gamesShown++;
+    } catch (e) {
+      this.failed(info.handle, e);
+    }
+  }
+
   /**
    * Limits the list to the games of one edition of event `event` (a
    * cross-table's Show games, DB-16), and has the list pane show them.

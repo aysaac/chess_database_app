@@ -27,6 +27,7 @@ use chess_core::shakmaty::{Chess, Move, Position};
 
 use crate::blob::{mainline, move_at};
 use crate::bytes::{u16_at, u32_at, u64_at};
+use crate::crosstable::rounded_mean;
 use crate::io::{read_exact_at, write_all_at};
 use crate::record::IndexRecord;
 use crate::{Database, DbError, GameId, GameSet, GameStat, Progress};
@@ -787,6 +788,12 @@ pub struct TreeStats {
 }
 
 impl TreeStats {
+    /// The opponents' average Elo, rounded.
+    pub fn average_opponent(&self) -> Option<u16> {
+        let n = u64::from(self.opp_elo_count);
+        (n > 0).then(|| rounded_mean(self.opp_elo_sum, n) as u16)
+    }
+
     pub(crate) fn add(&mut self, g: &GameStat, white_to_move: bool) {
         self.games += 1;
         match g.result {

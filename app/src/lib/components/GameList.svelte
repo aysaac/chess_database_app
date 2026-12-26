@@ -5,10 +5,12 @@
   import type { MedalDto } from "../bindings/MedalDto";
   import type { SortKeyDto } from "../bindings/SortKeyDto";
   import type { CopyModeDto } from "../bindings/CopyModeDto";
+  import { hasDossier } from "../dossier";
   import { formatCount, resultLabel } from "../format";
   import { contains, count, normalize, span, toggle, type Ranges } from "../selection";
   import { batch } from "../stores/batch.svelte";
   import { db } from "../stores/db.svelte";
+  import { dossier } from "../stores/dossier.svelte";
   import { drag, type GamesDrag } from "../stores/drag.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
@@ -647,7 +649,7 @@
     role="menu"
     tabindex="-1"
     style:left="{menu.x}px"
-    style:top="{Math.min(menu.y, window.innerHeight - 240)}px"
+    style:top="{Math.min(menu.y, window.innerHeight - 330)}px"
     onmousedown={(e) => e.stopPropagation()}
     onkeydown={(e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -674,6 +676,17 @@
       Analyse {pickedCount > 1 ? what : "game"}…
     </button>
     <hr />
+    <!-- The dossiers of the row's players (REF-01), however many games are selected. -->
+    {#each [...new Set([row.white, row.black])].filter(hasDossier) as name (name)}
+      <button
+        role="menuitem"
+        class="dossier"
+        title="Results, openings, opponents and best games of {name}"
+        onclick={() => { if (db.info) dossier.show(db.info.handle, name); menu = null; }}
+      >
+        Dossier of {name}
+      </button>
+    {/each}
     <button
       role="menuitem"
       onclick={() => {
@@ -983,6 +996,14 @@
 
   .menu button {
     text-align: left;
+  }
+
+  /* A long name is cut off (the tooltip has it). */
+  .menu .dossier {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .menu hr {

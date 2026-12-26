@@ -97,6 +97,9 @@ async function exposeStores() {
   // The search across databases (SRCH-13), and courses (TRN-07).
   const { course } = await import("./lib/stores/course.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { cross, course });
+  // A player's dossier (REF-01).
+  const { dossier } = await import("./lib/stores/dossier.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { dossier });
   // Replay training (TRN-03).
   const { training } = await import("./lib/stores/training.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { training });
