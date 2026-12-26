@@ -600,7 +600,9 @@ fn analysis_dto(t: &Target, u: &AnalysisUpdate) -> AnalysisDto {
             for m in info.pv.iter().take(MAX_PV) {
                 let Some(mv) = parse_uci(&pos, m) else { break };
                 moves.push(PvMoveDto {
-                    uci: m.clone(),
+                    // Standard notation (e1g1), whatever the engine sent: with
+                    // UCI_Chess960 on it says e1h1, king takes own rook (ENG-06).
+                    uci: uci(mv),
                     san: san(&pos, mv),
                     move_number: pos.fullmoves().get(),
                     white: pos.turn() == Color::White,
@@ -759,6 +761,34 @@ mod tests {
 
     use super::testing::*;
     use super::*;
+
+    #[test]
+    fn a_line_with_castling_as_king_takes_rook_is_sent_in_standard_notation() {
+        let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+        let pos = position::from_fen(fen).expect("a FEN");
+        let t = Target { request: 1, session: 1, pos, fen: fen.to_owned() };
+        let info = chess_engine::Info {
+            multipv: Some(1),
+            score: Some(chess_engine::Score::Cp(10)),
+            pv: vec!["e1h1".into(), "e8a8".into()],
+            ..Default::default()
+        };
+        let update = AnalysisUpdate {
+            request: 1,
+            lines: vec![info],
+            depth: 1,
+            seldepth: 1,
+            nodes: 1,
+            nps: 1,
+            time_ms: 1,
+            hashfull: 0,
+            finished: false,
+            best: None,
+        };
+        let dto = analysis_dto(&t, &update);
+        let ucis: Vec<_> = dto.lines[0].moves.iter().map(|m| m.uci.as_str()).collect();
+        assert_eq!(ucis, ["e1g1", "e8c8"]);
+    }
 
     /// An analysis of the toy engine with the options `main`, with a threat
     /// search of it with the options `threat` attached.

@@ -69,6 +69,20 @@ function play(board: Board, uci: string): boolean {
   if (!piece) return false;
   const lower = piece.toLowerCase();
   const white = piece === piece.toUpperCase();
+  const own = board[to];
+  const takesOwnRook = lower === "k" && own !== null && own === (white ? "R" : "r");
+  if (takesOwnRook) {
+    // Castling as Chess960 writes it, king takes its own rook (the app sends
+    // standard notation, but don't draw a wrong board if one gets here):
+    // the king and that rook land on the g/f or c/d files.
+    const rank = Math.floor(from / 8) * 8;
+    const kingside = to % 8 > from % 8;
+    board[from] = null;
+    board[to] = null;
+    board[rank + (kingside ? 6 : 2)] = piece;
+    board[rank + (kingside ? 5 : 3)] = own;
+    return true;
+  }
   if (lower === "k" && Math.abs((to % 8) - (from % 8)) === 2) {
     // Castling: the rook jumps over the king.
     const rank = Math.floor(from / 8) * 8;

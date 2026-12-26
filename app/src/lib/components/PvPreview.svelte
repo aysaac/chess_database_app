@@ -15,7 +15,8 @@
     anchor,
     orientation,
     label,
-  }: { step: PvStep; anchor: HTMLElement; orientation: "white" | "black"; label: string } = $props();
+    tick = 0,
+  }: { step: PvStep; anchor: HTMLElement; orientation: "white" | "black"; label: string; tick?: number } = $props();
 
   const SIZE = 176;
 
@@ -42,6 +43,7 @@
   // Under the move, or above it with no room below; inside the window.
   $effect(() => {
     void step;
+    void tick; // a scroll moved the anchor
     pos = anchor.isConnected ? placeUnder(anchor, box) : null;
   });
 </script>

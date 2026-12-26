@@ -86,6 +86,46 @@
     const d = analysis.current.depth;
     await until(() => analysis.current && analysis.current.depth > d, "the engine deepening", 20000);
     expect(preview() || moves().length < 4, "the preview kept (or the line got shorter)");
+    // After the update the preview is still a whole board with its move marked.
+    await wait(300);
+    if (preview()) {
+      expect(preview().querySelectorAll("piece").length === 32, "32 pieces on the preview after the update");
+      expect(preview().querySelectorAll("square.last-move").length === 2, "the move marked after the update");
+    }
+
+    // A move past the edge of its cut-off line, reached by keyboard focus: the
+    // scroll that brings it into view mustn't close the preview that opens.
+    fire(moves()[3], "pointerleave");
+    const pv = moves()[0].closest(".pv");
+    pv.style.maxWidth = "120px";
+    await wait(200);
+    const far = moves().length - 1;
+    expect(pv.scrollWidth > pv.clientWidth && far >= 4, "a line wider than its room, " + moves().length + " moves");
+    moves()[far].focus();
+    await wait(500);
+    expect(pv.scrollLeft > 0, "the line scrolled to the focused move");
+    expect(preview(), "the preview kept after the focus scrolled the line");
+    const ar = moves()[far].getBoundingClientRect();
+    const pr = preview().getBoundingClientRect();
+    expect(pr.left <= ar.right && pr.right >= ar.left, "the preview under the focused move");
+    moves()[far].blur();
+    await until(() => !preview(), "the preview gone when focus left");
+    // A scroll with the pointer elsewhere closes a mouse-opened preview; a
+    // window resize does too.
+    fire(moves()[0], "pointerenter");
+    await until(() => preview(), "a preview");
+    pv.dispatchEvent(new Event("scroll"));
+    await until(() => !preview(), "a scroll with the pointer off the move closing the preview");
+    fire(moves()[0], "pointerenter");
+    await until(() => preview(), "a preview again");
+    window.dispatchEvent(new Event("resize"));
+    await until(() => !preview(), "a resize closing the preview");
+    // Escape closes a preview opened by the pointer.
+    fire(moves()[0], "pointerenter");
+    await until(() => preview(), "a preview again");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await until(() => !preview(), "Escape closing a mouse-opened preview");
+    pv.style.maxWidth = "";
 
     // Leaving, Escape and moving the board.
     fire(moves()[3], "pointerleave");
