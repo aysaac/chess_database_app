@@ -7,8 +7,8 @@
 //! closing it in the game list only takes it off the list and nothing can
 //! delete it: the app has no command that removes a database. Games come in
 //! through the copy path (DB-06), so medals and origins carry over, and a game
-//! that's in the clip already isn't added again (one changed since replaces
-//! the clip's copy).
+//! that's in the clip already isn't added again (its copy there may have been
+//! edited, so it is never overwritten).
 //!
 //! Everything that reads the clip over time (adding, saving as, emptying, and
 //! DB-06's copies and exports out of or into it) holds `AppState::clip.writing`
@@ -60,7 +60,7 @@ impl AppState {
                     "the clip is in use by another window of the app; close that one first",
                 ));
             }
-            Err(e) if path.exists() => {
+            Err(e) if e.code == ErrorCode::NotADatabase && path.exists() => {
                 let aside = (1..)
                     .map(|n| path.with_file_name(format!("Clip database (unreadable {n}).chessdb")))
                     .find(|p| !p.exists())
@@ -74,6 +74,11 @@ impl AppState {
                 std::fs::rename(&path, &aside).map_err(|r| {
                     io(format!("the clip can't be opened ({}) and can't be set aside: {r}", e.message))
                 })?;
+                *self.clip.aside.lock().expect("clip aside lock") = Some(format!(
+                    "The clip database couldn't be read ({}). It was set aside as {} and a new one made.",
+                    e.message,
+                    aside.display()
+                ));
                 self.db_at(&path, true)?.0
             }
             Err(e) => return Err(e),
@@ -84,6 +89,16 @@ impl AppState {
 
     /// The lock to hold while a job reads or writes `db` if it is the clip.
     pub fn clip_writing(&self, db: &SharedDb) -> Option<Arc<std::sync::Mutex<()>>> {
+        // The clip is open once anything asks (it may be in the list through
+        // the recents before the first command).
+        if self.clip.db.lock().expect("clip lock").is_none() {
+            let there = db.lock().expect("db lock").path().to_path_buf();
+            let there = dunce::canonicalize(&there).unwrap_or(there);
+            let clip = clip_path(self).ok().map(|p| dunce::canonicalize(&p).unwrap_or(p));
+            if clip.as_deref() == Some(there.as_path()) {
+                let _ = self.clip_db();
+            }
+        }
         let held = self.clip.db.lock().expect("clip lock");
         held.as_ref().filter(|c| Arc::ptr_eq(c, db)).map(|_| self.clip.writing.clone())
     }
@@ -108,7 +123,8 @@ fn dto(state: &AppState) -> AppResult<ClipDto> {
     let games = live_ids(&db)?.len() as u32;
     // Without an origin, what's in the clip isn't anywhere else we know.
     let only_here = if games == 0 { 0 } else { db.games_without_origin(true)?.len() as u32 };
-    Ok(ClipDto { path: path.to_string_lossy().into_owned(), games, total: db.count(), only_here })
+    let set_aside = state.clip.aside.lock().expect("clip aside lock").take();
+    Ok(ClipDto { path: path.to_string_lossy().into_owned(), games, total: db.count(), only_here, set_aside })
 }
 
 /// Where the clip is and what it holds.
@@ -118,18 +134,18 @@ pub async fn clip_info(state: State<'_, AppState>) -> AppResult<ClipDto> {
 }
 
 /// The completion message of adding games.
-fn added(n: usize, updated: usize, already: u64, skipped_deleted: u64) -> String {
-    let mut msg = match (n, updated) {
-        (0, 0) => "Nothing added to the clip".to_owned(),
-        (0, u) => format!("Updated {} in the clip", games(u as u64)),
-        (n, _) => format!("Added {} to the clip", games(n as u64)),
+fn added(n: usize, already: u64, differ: u64, skipped_deleted: u64) -> String {
+    let mut msg = match n {
+        0 => "Nothing added to the clip".to_owned(),
+        n => format!("Added {} to the clip", games(n as u64)),
     };
     let mut notes = Vec::new();
-    if updated > 0 && n > 0 {
-        notes.push(format!("{} changed since, updated", games(updated as u64)));
-    }
     if already > 0 {
-        notes.push(format!("{} already there", games(already)));
+        let mut note = format!("{} already there", games(already));
+        if differ > 0 {
+            note.push_str(&format!(", {differ} of them differ from the original and were left as they are"));
+        }
+        notes.push(note);
     }
     if skipped_deleted > 0 {
         notes.push(format!("{} marked as deleted", games(skipped_deleted)));
@@ -157,8 +173,8 @@ fn add_ids(state: &AppState, source: SharedDb, ids: Vec<GameId>) -> AppResult<u6
         }
         Ok(added(
             summary.copy.copied.len(),
-            summary.updated.len(),
             summary.already_there,
+            summary.differ,
             summary.copy.skipped_deleted,
         ))
     }))
@@ -259,6 +275,10 @@ fn empty_job(
     progress: &dyn chess_db::Progress,
 ) -> Result<String, JobError> {
     let _writing = state.clip.writing.lock().expect("clip writing lock");
+    // Checked again: an analysis may have started while this waited.
+    if state.batch.lock().expect("batch lock").is_on(clip, &state.jobs) {
+        return Err(JobError::failed("the games of the clip are being analysed: empty it after that"));
+    }
     let (summary, n, path) = {
         let mut db = clip.lock().expect("db lock");
         if db.count() != expected {
@@ -313,7 +333,15 @@ fn save_job(
     if ids.is_empty() {
         return Err(JobError::failed("the clip is empty"));
     }
-    let (dest, _) = state.db_at(target, true).map_err(|e| JobError::failed(e.message))?;
+    // Checked again under the lock: another save to this name may have come
+    // first, and a folder not made here is never written to or removed.
+    if target.exists() {
+        return Err(JobError::failed("that database exists already: choose a new name"));
+    }
+    let (dest, created) = state.db_at(target, true).map_err(|e| JobError::failed(e.message))?;
+    if !created {
+        return Err(JobError::failed("that database exists already: choose a new name"));
+    }
     let result = chess_db::copy_games_as_new(clip, &ids, &dest, progress);
     let path = dest.lock().expect("db lock").path().to_path_buf();
     let path = dunce::canonicalize(&path).unwrap_or(path);
@@ -436,5 +464,21 @@ mod tests {
         let target = dir.path().join("Saved2.chessdb");
         save_job(&state, &clip, &target, "Saved2", &NoProgress).unwrap();
         assert_eq!(Database::open(&target).unwrap().count(), 1);
+    }
+
+    /// A second save to one name is refused and the first stays (N1).
+    #[test]
+    fn a_second_save_to_a_name_is_refused_and_leaves_the_first() {
+        use chess_db::NoProgress;
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.init_dirs(dir.path().join("config"), dir.path().join("data"));
+        let clip = state.clip_db().unwrap();
+        let game = read_pgn_str("[White \"A\"]\n\n1. e4 *\n").remove(0);
+        clip.lock().unwrap().append_prepared(&[PreparedGame::new(&game)]).unwrap();
+        let target = dir.path().join("X.chessdb");
+        save_job(&state, &clip, &target, "X", &NoProgress).unwrap();
+        assert!(save_job(&state, &clip, &target, "X", &NoProgress).is_err());
+        assert_eq!(Database::open(&target).unwrap().count(), 1, "the first save is as it was");
     }
 }

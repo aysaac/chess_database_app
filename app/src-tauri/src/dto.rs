@@ -1852,4 +1852,6 @@ pub struct ClipDto {
     pub total: u32,
     /// Games with no origin: what no other database is known to have.
     pub only_here: u32,
+    /// Set once: where an unreadable clip was put aside when a new one was made.
+    pub set_aside: Option<String>,
 }

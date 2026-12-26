@@ -23,6 +23,7 @@ class ClipStore {
       const info = await api.clipInfo();
       this.#path = info.path;
       this.games = info.games;
+      if (info.setAside) notices.show(info.setAside);
       return info;
     } catch (e) {
       notices.error(e);
@@ -74,9 +75,9 @@ class ClipStore {
     const n = info.games === 1 ? "the game" : `all ${info.games} games`;
     const lost =
       info.onlyHere === 0
-        ? "Games that came from other databases stay there, but changes made to them in the clip are lost."
-        : `${info.onlyHere === 1 ? "1 game is" : `${info.onlyHere} games are`} only in the clip and will be lost. The others came from other databases and stay there, but changes made to them in the clip are lost.`;
-    if (!(await ask(`Remove ${n} in the clip? ${lost}`, {
+        ? "The others were copied or moved from other databases, which may no longer have them, and changes made to them in the clip are lost."
+        : `${info.onlyHere === 1 ? "1 game was" : `${info.onlyHere} games were`} never in another database. The others were copied or moved from databases that may no longer have them, and changes made to them in the clip are lost.`;
+    if (!(await ask(`Remove ${n} in the clip? ${lost} This can't be undone.`, {
       title: "Empty the clip",
       okLabel: "Empty",
       cancelLabel: "Cancel",

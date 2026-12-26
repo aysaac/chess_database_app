@@ -550,7 +550,9 @@ pub async fn compact_db(app: AppHandle, state: State<'_, AppState>, handle: u32)
         ));
     }
     state.clear_filter(handle);
+    let clip_writing = state.clip_writing(&db);
     Ok(state.jobs.spawn("compact", "Compacting the database", move |ctx| {
+        let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
         let summary = db.lock().expect("db lock").compact(ctx).map_err(to_job_error)?;
         app.state::<AppState>().remap_sources(handle, &summary.mapping);
         let mb = |b: u64| format!("{:.1} MB", b as f64 / 1e6);
@@ -721,8 +723,14 @@ pub async fn copy_games(
         format!("{} {} to {name}", if moving { "Moving" } else { "Copying" }, games(ids.len() as u64));
     // Reading from or writing to the clip: not while it is emptied (DB-14).
     let clip_writing = state.clip_writing(&source).or_else(|| state.clip_writing(&dest));
+    let compactions = source.lock().expect("db lock").compactions();
     Ok(state.jobs.spawn("copy", label, move |ctx| {
         let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
+        // The ids were chosen before waiting for the clip: not if it was
+        // compacted (emptied) meanwhile.
+        if clip_writing.is_some() && source.lock().expect("db lock").compactions() != compactions {
+            return Err(JobError::failed("the games were renumbered meanwhile: select them again"));
+        }
         // In a server copy an origin is the game's id on the server.
         let copy = if into_server_copy { chess_db::copy_games_as_new } else { chess_db::copy_games };
         let summary = copy(&source, &ids, &dest, ctx).map_err(to_job_error)?;

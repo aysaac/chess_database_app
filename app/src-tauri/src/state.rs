@@ -235,6 +235,8 @@ pub struct Clip {
     pub db: Mutex<Option<SharedDb>>,
     /// Held by a job writing to the clip, taken before its database.
     pub writing: Arc<Mutex<()>>,
+    /// What to tell the user once: an unreadable clip was set aside.
+    pub aside: Mutex<Option<String>>,
 }
 
 /// Lock order: a database before `sessions` (a game is opened in a session

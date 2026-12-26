@@ -19,4 +19,8 @@ total: number,
 /**
  * Games with no origin: what no other database is known to have.
  */
-onlyHere: number, };
+onlyHere: number, 
+/**
+ * Set once: where an unreadable clip was put aside when a new one was made.
+ */
+setAside: string | null, };

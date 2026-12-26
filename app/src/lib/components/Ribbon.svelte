@@ -461,7 +461,7 @@
     <RibbonButton
       icon="copy-x"
       label="Empty clip"
-      title="Remove every game from the clip (they stay in the databases they came from)"
+      title="Remove every game from the clip for good: games that were copied or moved here may no longer be anywhere else"
       {compact}
       onclick={() => void clip.empty()}
     />
