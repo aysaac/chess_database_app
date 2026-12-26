@@ -6,7 +6,7 @@
 //! **Scoring** works on winning chances (Lichess's model, as in the blunder
 //! check), so half a pawn costs less in a won position than in a level one.
 //! A guess is compared with the engine's best move and with the game's own:
-//! the game's move, or one that's no worse, always gets full points.
+//! the game's move, or one that loses hardly more, always gets full points.
 
 use std::collections::HashSet;
 
@@ -29,6 +29,13 @@ const TOLERANCE: f64 = 0.06;
 const MISTAKE: f64 = 0.2;
 /// The best move is this much better than any other: a tactical moment.
 const TACTICAL_GAP: f64 = 0.3;
+/// How the comment on a saved guess starts. It outlives the training: a
+/// repertoire opened again must not take the guess for one of its moves.
+const GUESS_MARK: &str = "Guessed in training";
+/// The comment where a saved line of analysis leaves the game, as lasting.
+const LINE_MARK: &str = "Analysed in training";
+/// How the comment starts that holds a line going on where the game's ends.
+const END_MARK: &str = "Training analysis";
 /// Half moves the radar board looks ahead.
 pub const RADAR_PLIES: usize = 6;
 
@@ -86,7 +93,7 @@ pub struct Evals {
 pub fn judge(e: &Evals) -> (Verdict, u32) {
     let yours = chances(e.yours);
     let loss = chances(e.best) - yours;
-    if loss <= TOLERANCE || yours >= chances(e.game) {
+    if loss <= TOLERANCE || yours >= chances(e.game) - TOLERANCE {
         return (Verdict::Good, FULL_POINTS);
     }
     if loss >= MISTAKE {
@@ -122,15 +129,20 @@ pub fn is_tactical(
 
 /// The moves of the game at `at` that a guess may match: the main
 /// continuation, or with `repertoire` every one. Moves put there by the
-/// training itself (`added`) or marked `?!`, `?` or `??` aren't the
-/// repertoire's.
+/// training itself (`added`, or by an earlier one, which their comments
+/// tell) or marked `?!`, `?` or `??` aren't the repertoire's.
 pub fn answers(game: &Game, at: NodeId, repertoire: bool, added: &HashSet<NodeId>) -> Vec<NodeId> {
-    let children = &game.node(at).children;
+    let own = game.node(at).children.iter().copied().filter(|c| !added.contains(c));
     if !repertoire {
-        return children.first().copied().into_iter().collect();
+        return own.take(1).collect();
     }
-    let wrong = |id: &NodeId| game.node(*id).nags.iter().any(|n| matches!(n.0, 2 | 4 | 6));
-    children.iter().copied().filter(|c| !added.contains(c) && !wrong(c)).collect()
+    let wrong = |id: &NodeId| {
+        let node = game.node(*id);
+        node.nags.iter().any(|n| matches!(n.0, 2 | 4 | 6))
+            || node.comment_after.starts_with(GUESS_MARK)
+            || node.comment_after.starts_with(LINE_MARK)
+    };
+    own.filter(|c| !wrong(c)).collect()
 }
 
 /// (moves in the subtree at `id` not in `seen`, all its moves).
@@ -282,33 +294,58 @@ pub struct SavedGuess {
     pub comment: String,
 }
 
+/// What saving did.
+#[derive(Debug, Default)]
+pub struct Saved {
+    /// The moves added.
+    pub added: Vec<NodeId>,
+    /// Anything at all: a line at the end of the game only adds a comment.
+    pub changed: bool,
+}
+
 /// Adds the guesses that weren't the game's moves as variations, with a
 /// symbol and a comment, and the analysed lines (each a game set up at the
 /// position after its node). Everything already in the game stays: a move
-/// that has comments or symbols keeps them. Returns the moves added.
-pub fn save_into(game: &mut Game, guesses: &[SavedGuess], lines: &[(NodeId, Game)]) -> Vec<NodeId> {
-    let mut added = Vec::new();
+/// that has comments or symbols keeps them, and the game's own lines get no
+/// longer, as their moves are the ones to guess: a line that goes on where
+/// one ends becomes a comment there. `earlier`: the moves added by saves
+/// before this one, which may grow.
+pub fn save_into(
+    game: &mut Game,
+    guesses: &[SavedGuess],
+    lines: &[(NodeId, Game)],
+    earlier: &HashSet<NodeId>,
+) -> Saved {
+    let mut ours = earlier.clone();
+    let mut out = Saved::default();
     for g in guesses {
-        if !game.is_attached(g.at) {
+        if !game.is_attached(g.at) || !game.position_at(g.at).is_legal(g.mv) {
             continue;
         }
-        let mut cur = g.at;
-        let mut new = false;
-        for (i, &mv) in std::iter::once(&g.mv).chain(&g.refutation).enumerate() {
+        let mut cur = match game.find_child(g.at, g.mv) {
+            // The game's own variation, with what it says about the move.
+            Some(id) if !ours.contains(&id) => continue,
+            Some(id) => id,
+            None => {
+                let id = game.add_child(g.at, g.mv);
+                let node = game.node_mut(id);
+                node.comment_after = g.comment.clone();
+                node.nags.extend(g.verdict.nag());
+                ours.insert(id);
+                out.added.push(id);
+                id
+            }
+        };
+        for &mv in &g.refutation {
             if !game.position_at(cur).is_legal(mv) {
                 break;
             }
             cur = game.find_child(cur, mv).unwrap_or_else(|| {
                 let id = game.add_child(cur, mv);
-                added.push(id);
-                new |= i == 0;
+                ours.insert(id);
+                out.added.push(id);
                 id
             });
-            if i == 0 && new {
-                let node = game.node_mut(cur);
-                node.comment_after = g.comment.clone();
-                node.nags.extend(g.verdict.nag());
-            }
         }
     }
     for (at, line) in lines {
@@ -319,27 +356,74 @@ pub fn save_into(game: &mut Game, guesses: &[SavedGuess], lines: &[(NodeId, Game
         }
         let mut stack = vec![(NodeId::ROOT, *at)];
         while let Some((from, to)) = stack.pop() {
+            if line.node(from).children.is_empty() {
+                continue;
+            }
+            if game.node(to).children.is_empty() && !ours.contains(&to) {
+                let text = format!("{END_MARK}: {}", line_text(line, from));
+                let comment = &mut game.node_mut(to).comment_after;
+                if !comment.contains(&text) {
+                    if !comment.is_empty() {
+                        comment.push(' ');
+                    }
+                    comment.push_str(&text);
+                    out.changed = true;
+                }
+                continue;
+            }
             for &child in &line.node(from).children {
                 let mv = line.node(child).mv.expect("non-root node has a move");
                 let id = game.find_child(to, mv).unwrap_or_else(|| {
                     let id = game.add_child(to, mv);
-                    added.push(id);
+                    if !ours.contains(&to) {
+                        game.node_mut(id).comment_after = LINE_MARK.to_owned();
+                    }
+                    ours.insert(id);
+                    out.added.push(id);
                     id
                 });
                 stack.push((child, id));
             }
         }
     }
-    added
+    out.changed |= !out.added.is_empty();
+    out
 }
 
-/// The comment on a saved guess: `My move: +0.12. Best was Nbd2: +0.35`,
+/// The lines after `from`, each to its end: `2... Nc6 3. Bb5; 2... d6`.
+fn line_text(line: &Game, from: NodeId) -> String {
+    let mut out = Vec::new();
+    let mut stack = vec![(from, String::new())];
+    while let Some((at, text)) = stack.pop() {
+        let children = &line.node(at).children;
+        if children.is_empty() {
+            out.push(text);
+            continue;
+        }
+        let pos = line.position_at(at);
+        for &child in children.iter().rev() {
+            let mv = line.node(child).mv.expect("non-root node has a move");
+            let n = pos.fullmoves();
+            let number = match (pos.turn(), text.is_empty()) {
+                (Color::White, true) => format!("{n}. "),
+                (Color::White, false) => format!(" {n}. "),
+                (Color::Black, true) => format!("{n}... "),
+                (Color::Black, false) => " ".to_owned(),
+            };
+            stack.push((child, format!("{text}{number}{}", san(&pos, mv))));
+        }
+    }
+    out.join("; ")
+}
+
+/// The comment on a saved guess:
+/// `Guessed in training: +0.12. Best was Nbd2: +0.35`,
 /// from White's point of view.
 pub fn saved_comment(pos: &Chess, evals: Option<&Evals>, best: Option<Move>) -> String {
-    let Some(e) = evals else { return "My move".to_owned() };
+    let Some(e) = evals else { return GUESS_MARK.to_owned() };
     let white = pos.turn() == Color::White;
     let show = |s: Score| s.for_white(white).display();
-    let mut out = format!("My move: {}", show(e.yours));
+    let mut out = format!("{GUESS_MARK}: {}", show(e.yours));
     if let Some(best) = best {
         out.push_str(&format!(". Best was {}: {}", san(pos, best), show(e.best)));
     }
@@ -369,6 +453,7 @@ mod tests {
     fn points_follow_the_winning_chances_lost() {
         assert_eq!(judge(&cp(20, 10, 35)), (Verdict::Good, 10), "close to the best");
         assert_eq!(judge(&cp(-90, -90, 40)), (Verdict::Good, 10), "no worse than the game's move");
+        assert_eq!(judge(&cp(-75, -70, 40)), (Verdict::Good, 10), "hardly worse than the game's move");
         let (v, p) = judge(&cp(-40, 30, 30));
         assert_eq!(v, Verdict::Inaccurate);
         assert!((1..10).contains(&p), "{p}");
@@ -472,7 +557,7 @@ mod tests {
             mv: parse_uci(&pos, mv).unwrap(),
             verdict,
             refutation: Vec::new(),
-            comment: "My move".into(),
+            comment: saved_comment(&pos, None, None),
         };
         let mut f6 = guess("f7f6", Verdict::Mistake);
         let mut after = pos.clone();
@@ -484,13 +569,42 @@ mod tests {
         line.add_child(d5, take);
 
         let guesses = [f6, guess("c7c5", Verdict::Good)];
-        let added = save_into(&mut game, &guesses, &[(e4, line.clone())]);
+        let added = save_into(&mut game, &guesses, &[(e4, line.clone())], &none()).added;
         assert_eq!(added.len(), 4, "f6 d4, d5 exd5; c5 was there");
         let pgn = chess_core::pgn::write_game(&game).split_whitespace().collect::<Vec<_>>().join(" ");
-        for part in ["{best}", "{sharp}", "1... f6 $2 {My move} 2. d4", "1... d5 2. exd5"] {
+        for part in [
+            "{best}",
+            "{sharp}",
+            "1... f6 $2 {Guessed in training} 2. d4",
+            "1... d5 {Analysed in training} 2. exd5",
+        ] {
             assert!(pgn.contains(part), "{part} in {pgn}");
         }
-        assert!(save_into(&mut game, &guesses, &[(e4, line)]).is_empty(), "saving again adds nothing");
+        let ours = HashSet::from_iter(added);
+        assert_eq!(answers(&game, e4, true, &ours).len(), 2, "the game's own");
+        assert_eq!(answers(&game, e4, true, &none()).len(), 2, "also once the game is opened again");
+        assert!(!save_into(&mut game, &guesses, &[(e4, line)], &ours).changed, "saving again adds nothing");
+    }
+
+    #[test]
+    fn a_line_where_the_game_ends_doesnt_make_it_longer() {
+        let mut game = read_pgn_str("1. e4 e5 {solid} *").remove(0);
+        let e5 = game.line_end(NodeId::ROOT);
+        let e4 = game.node(e5).parent.unwrap();
+        // From before the last move, through it and past it.
+        let mut line = Game::new(Default::default(), Some(game.position_at(e4)));
+        let mut at = NodeId::ROOT;
+        for mv in ["e7e5", "g1f3", "b8c6"] {
+            at = line.add_child(at, parse_uci(&line.position_at(at), mv).unwrap());
+        }
+        let nf3 = line.node(at).parent.unwrap();
+        line.add_child(nf3, parse_uci(&line.position_at(nf3), "d7d6").unwrap());
+        let saved = save_into(&mut game, &[], &[(e4, line.clone())], &none());
+        assert!(saved.changed && saved.added.is_empty());
+        assert_eq!(game.line_end(NodeId::ROOT), e5);
+        assert_eq!(game.node(e5).comment_after, "solid Training analysis: 2. Nf3 Nc6; 2. Nf3 d6");
+        assert_eq!(answers(&game, e4, true, &none()), [e5], "still a move of the repertoire");
+        assert!(!save_into(&mut game, &[], &[(e4, line)], &none()).changed, "saving again adds nothing");
     }
 
     #[test]
@@ -499,8 +613,8 @@ mod tests {
         let best = parse_uci(&pos, "g8f6").unwrap();
         assert_eq!(
             saved_comment(&pos, Some(&cp(-80, -20, -20)), Some(best)),
-            "My move: +0.80. Best was Nf6: +0.20"
+            "Guessed in training: +0.80. Best was Nf6: +0.20"
         );
-        assert_eq!(saved_comment(&pos, None, None), "My move");
+        assert_eq!(saved_comment(&pos, None, None), "Guessed in training");
     }
 }

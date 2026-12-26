@@ -64,12 +64,16 @@
     };
   });
 
+  /** The session whose position is on the board. */
+  let drawn: number | null = null;
+
   // Sync the board with the current view.
   $effect(() => {
     const view = game.view;
     void game.boardVersion;
     if (!cg || !view) return;
     if (training.active) return syncTraining(cg);
+    drawn = view.session;
     cg.set({ drawable: { enabled: true } });
     const turn = view.turn === "black" ? "black" : "white";
     cg.set({
@@ -91,8 +95,11 @@
   function syncTraining(cg: Api) {
     const view = game.view!;
     const free = training.board;
-    // The piece stays where it was put while the guess is compared.
-    if (training.busy) return cg.set({ movable: { color: undefined, dests: new Map() } });
+    // The piece stays where it was put while the guess is compared (not
+    // after a look at another game).
+    const still = training.busy && drawn === view.session;
+    drawn = view.session;
+    if (still) return cg.set({ movable: { color: undefined, dests: new Map() } });
     const at = free ?? view;
     const turn = at.turn === "black" ? "black" : "white";
     const canMove = training.canMove && !free?.frozen;

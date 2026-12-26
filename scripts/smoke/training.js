@@ -195,7 +195,7 @@
     await click("Put guesses in the notation");
     await until(() => game.view.dirty, "the game changed");
     const pgn = await api.gamePgn(game.session);
-    expect(/Qxf6 \$4 \{My move/.test(pgn.replace(/\s+/g, " ")) && pgn.includes("Two threats at once"), "saved:\n" + pgn);
+    expect(/Qxf6 \$4 \{Guessed in training/.test(pgn.replace(/\s+/g, " ")) && pgn.includes("Two threats at once"), "saved:\n" + pgn);
     panels.show("notation");
     await until(() => $("#panel-notation [data-node]"), "the notation");
     expect(evalBar() === "visible", "the evaluation bar back with another tab");
@@ -234,6 +234,10 @@
       "e5 isn't in it: " + JSON.stringify(f));
     await until(() => text().includes("isn't in your repertoire. Try again.") && !text().includes("c5"), "another try: " + text());
     await shot("t10-off-repertoire");
+    // Nor after stepping away from it.
+    key("ArrowLeft");
+    await until(() => s().cursor === 0 && !s().retry, "back at the start");
+    expect(text().includes("Still to find") && !text().includes("c5"), "the answer still hidden: " + text());
     for (let i = 0; i < 3; i++) {
       await play("c7c5");
       await myTurn();

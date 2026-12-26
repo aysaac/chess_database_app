@@ -38,6 +38,7 @@
     if (s.mode === "read") return "Reading: step through the game with its comments";
     if (s.finished) return options.repertoire ? "End of this line" : "End of the game";
     if (!s.yourTurn) return "The other side moves…";
+    if (training.hinting && !s.eval && s.engine) return "Wait for a hint…";
     if (s.hints.length) return s.hints.at(-1)!;
     if (s.tacticalMoment && options.hints) return "No hint here: check the tactics";
     if (s.inTheory) return "Opening: find the way to the radar board's position";
@@ -61,6 +62,11 @@
   ];
 
   const at = (g: GuessDto, m: JudgedMoveDto | null) => (m ? numbered(g, m.san) : "–");
+  /** Without the right move while it's still to find. */
+  const missedText = (g: GuessDto) => {
+    if (!g.yours) return `${at(g, g.game)}, shown`;
+    return g.game ? `${at(g, g.yours)}, instead of ${figurine(g.game.san)}` : `${at(g, g.yours)}, right move still to find`;
+  };
   const evalOf = (m: JudgedMoveDto | null) => (m?.eval ? formatEval(m.eval) : "");
 </script>
 
@@ -197,7 +203,7 @@
             <tr><th scope="row">Your move</th><td>{f ? at(f, f.yours) : "–"}</td><td>{f ? evalOf(f.yours) : ""}</td></tr>
             <tr
               ><th scope="row">{options.repertoire ? "Repertoire" : "Game move"}</th><td
-                >{f ? (s.retry ? "Still to find" : at(f, f.game)) : "–"}</td
+                >{f ? (f.game ? at(f, f.game) : "Still to find") : "–"}</td
               ><td>{f ? evalOf(f.game) : ""}</td></tr
             >
             <tr
@@ -230,7 +236,10 @@
         </table>
 
         {#if s.engineError}
-          <p class="note">The engine stopped ({s.engineError}): moves are only compared with the game's.</p>
+          <p class="note">
+            The engine stopped ({s.engineError}): moves are only compared with the game's.
+            <button onclick={() => training.checkEngine()}>Start the engine again</button>
+          </p>
         {:else if !s.engine}
           <p class="note">No engine is set up, so moves are only compared with the game's. Add one under Engines.</p>
         {/if}
@@ -243,7 +252,7 @@
                 <li>
                   <button onclick={() => training.goto(g.node)} title="Go back to this position">
                     <span class="dot {tone(g)}"></span>
-                    {g.yours ? `${at(g, g.yours)}, instead of ${figurine(g.game?.san ?? "")}` : `${at(g, g.game)}, shown`}
+                    {missedText(g)}
                     <span class="points">{g.points}</span>
                   </button>
                 </li>
@@ -257,7 +266,8 @@
         <button
           aria-label="Hint"
           title="Get a hint, or a clearer one (costs no points)"
-          disabled={!s.yourTurn || !s.moreHints || training.busy}
+          aria-busy={training.hinting}
+          disabled={!s.yourTurn || !s.moreHints || training.busy || training.hinting}
           onclick={() => training.hint()}><Icon name="life-buoy" size={20} /></button
         >
         {#each HELP as tool (tool.mode)}

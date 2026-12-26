@@ -11,14 +11,14 @@
 //! the position; a guess (or another position) makes it give way after
 //! [`THINK_AT_LEAST`]. Searches run outside the sessions lock.
 
-use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chess_core::game::{Game, GameEditor, GameResult, NodeId};
 use chess_core::notation::{san, uci};
-use chess_core::position::{self, find_move, parse_uci};
+use chess_core::position::{self, find_move};
 use chess_core::shakmaty::{Chess, Color, Move, Position, Square};
 use chess_engine::review::parse_line;
 use chess_engine::training::{self as rules, Evals, FULL_POINTS, SavedGuess, Verdict};
@@ -41,6 +41,11 @@ const THINK_AT_LEAST: Duration = Duration::from_millis(400);
 const COMPARE_MS: u64 = 500;
 /// Longest answer shown to a mistake, in plies.
 const MAX_REFUTATION: usize = 5;
+/// An engine that takes this much longer than asked for is stopped, and has
+/// failed if it doesn't stop.
+const OVERTIME: Duration = Duration::from_secs(5);
+/// The engine stays this long after the last training, for the next game's.
+const LINGER: Duration = Duration::from_secs(5);
 /// Positions whose search is kept.
 const THOUGHTS_KEPT: usize = 64;
 
@@ -48,7 +53,7 @@ const THOUGHTS_KEPT: usize = 64;
 
 /// The engine that judges guesses. The trainings of all games share one
 /// (`AppState::trainer`), as a training starts by itself with every game
-/// opened beside the tab. It quits with the last of them.
+/// opened beside the tab. It quits soon after the last of them ([`LINGER`]).
 pub struct Trainer {
     pub config: EngineConfig,
     engine: Mutex<Option<Engine>>,
@@ -77,6 +82,11 @@ impl Trainer {
         self.failure.lock().expect("trainer failure lock").clone()
     }
 
+    #[cfg(test)]
+    pub fn fail(&self, why: &str) {
+        *self.failure.lock().expect("trainer failure lock") = Some(why.to_owned());
+    }
+
     /// Searches a position; None if the engine failed (now or before). With `yields` it stops early for another search.
     fn search(&self, at: &SearchPosition, lines: u32, ms: u64, yields: bool) -> Option<SearchResult> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
@@ -84,8 +94,11 @@ impl Trainer {
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         let engine = slot.as_mut()?;
         let started = Instant::now();
-        let stop =
-            || yields && self.waiting.load(Ordering::SeqCst) > 0 && started.elapsed() >= THINK_AT_LEAST;
+        let longest = Duration::from_millis(ms) + OVERTIME;
+        let stop = || {
+            let wanted = yields && self.waiting.load(Ordering::SeqCst) > 0;
+            (wanted && started.elapsed() >= THINK_AT_LEAST) || started.elapsed() >= longest
+        };
         let run = |engine: &mut Engine| {
             if engine.has_option("MultiPV") {
                 engine.set_option("MultiPV", &lines.to_string())?;
@@ -107,10 +120,14 @@ impl Trainer {
     pub fn think(&self, at: &Spot, ms: u64) -> Option<Thought> {
         let result = self.search(&at.search, 2, ms, true)?;
         let depth = result.lines.first().and_then(|l| l.depth).unwrap_or(0);
-        let lines: Vec<(Move, Score)> = result
+        let lines: Vec<Line> = result
             .lines
             .iter()
-            .filter_map(|l| Some((parse_uci(&at.pos, l.pv.first()?)?, l.score?)))
+            .filter_map(|l| {
+                let mut moves = parse_line(&at.pos, &l.pv, MAX_REFUTATION + 1);
+                let score = l.score?;
+                (!moves.is_empty()).then(|| Line { mv: moves.remove(0), score, answer: moves })
+            })
             .collect();
         (!lines.is_empty()).then_some(Thought { lines, depth })
     }
@@ -138,20 +155,20 @@ impl Trainer {
 
     /// Compares a guess with the game's move and the engine's.
     pub fn compare(&self, at: &Spot, thought: &Thought, yours: Move, game: Move) -> Option<Comparison> {
-        let known = |mv: Move| thought.lines.iter().find(|(m, _)| *m == mv).map(|&(_, s)| s);
+        let known = |mv: Move| thought.lines.iter().find(|l| l.mv == mv);
         let (yours_score, refutation) = match known(yours) {
-            Some(s) => (s, Vec::new()),
+            Some(l) => (l.score, l.answer.clone()),
             None => self.try_move(at, yours)?,
         };
         let game_score = if game == yours {
             yours_score
         } else {
             match known(game) {
-                Some(s) => s,
+                Some(l) => l.score,
                 None => self.try_move(at, game)?.0,
             }
         };
-        let (best, best_score) = thought.lines[0];
+        let (best, best_score) = (thought.lines[0].mv, thought.lines[0].score);
         // A short search of one move can beat the engine's choice: then that's the best.
         let (best, best_score) = [(yours, yours_score), (game, game_score)]
             .into_iter()
@@ -191,11 +208,19 @@ impl Spot {
     }
 }
 
-/// The engine's best lines in a position (first moves and scores, for the
-/// side to move). Never empty.
+/// One of the engine's lines: its first move, the score for the side
+/// playing it, and what follows.
+#[derive(Clone)]
+struct Line {
+    mv: Move,
+    score: Score,
+    answer: Vec<Move>,
+}
+
+/// The engine's best lines in a position. Never empty.
 #[derive(Clone)]
 pub struct Thought {
-    lines: Vec<(Move, Score)>,
+    lines: Vec<Line>,
     depth: u32,
 }
 
@@ -214,7 +239,7 @@ struct Try {
 }
 
 /// A position of the game that was guessed in. The first try decides its
-/// points; with none, the move was shown.
+/// points, unless the move was shown before it.
 struct Guess {
     at: NodeId,
     /// The position's hash: an undo can give `at` to another move.
@@ -223,28 +248,79 @@ struct Guess {
     points: u32,
     tactical: bool,
     tries: Vec<Try>,
+    /// The right move was shown, and whether that was before any try.
+    shown: bool,
+    shown_first: bool,
 }
 
 impl Guess {
-    fn first(&self) -> Option<Verdict> {
-        self.tries.first().map(|t| t.verdict)
+    /// The try that counts.
+    fn first(&self) -> Option<&Try> {
+        self.tries.first().filter(|_| !self.shown_first)
+    }
+
+    /// Another try is due: the right move isn't known yet, so nothing may
+    /// say it, wherever the board is meanwhile.
+    fn open(&self) -> bool {
+        !self.shown && self.tries.last().is_some_and(|t| t.verdict.stops())
     }
 }
 
+/// Moves of the game to remember by id. An undo takes some away and a redo
+/// brings them back; another edit gives their ids to other moves. So each
+/// goes with the position after it, and only those that still match count.
+#[derive(Default)]
+struct Moves {
+    known: HashMap<NodeId, u64>,
+    live: HashSet<NodeId>,
+}
+
+impl Moves {
+    fn insert(&mut self, game: &Game, id: NodeId) {
+        self.known.insert(id, position::hash(&game.position_at(id)));
+        self.live.insert(id);
+    }
+
+    fn sync(&mut self, game: &Game) {
+        let here = |id: NodeId| game.is_attached(id).then(|| position::hash(&game.position_at(id)));
+        self.live =
+            self.known.iter().filter(|&(&id, &key)| here(id) == Some(key)).map(|(&id, _)| id).collect();
+    }
+
+    /// Forgets the moves that are gone, once no redo can bring them back.
+    fn forget_gone(&mut self) {
+        self.known.retain(|id, _| self.live.contains(id));
+    }
+}
+
+/// Numbers trainings, and their states across all of them: a game replaced
+/// in its tab gets a new training, whose states are newer than the old one's.
+static NEXT_TRAINING: AtomicU64 = AtomicU64::new(1);
+static NEXT_STATE: AtomicU64 = AtomicU64::new(1);
+
 pub struct Training {
+    /// Tells it from another training of the same session.
+    pub id: u64,
     pub options: TrainingOptionsDto,
     pub mode: Mode,
+    /// The engine that `trainer` or `start_error` came from.
+    config: Option<EngineConfig>,
     trainer: Option<Arc<Trainer>>,
     /// Why there's no engine, when it didn't start.
     start_error: Option<String>,
-    seq: u64,
     guesses: Vec<Guess>,
     /// The guess to show: its position.
     feedback: Option<NodeId>,
     /// Moves trained, which a repertoire goes around.
-    seen: HashSet<NodeId>,
-    /// Moves that saving put into the game: not a repertoire's own.
-    added: HashSet<NodeId>,
+    seen: Moves,
+    /// Moves that saving put into the game: not its own.
+    added: Moves,
+    /// The game's revision that those two were last checked against.
+    synced: Option<u64>,
+    /// There's something new to save.
+    unsaved: bool,
+    /// The game's revision after the last save: an older one is an undo.
+    saved_at: Option<u64>,
     /// Lines analysed, each a game set up at the position after its node.
     lines: Vec<(NodeId, Game)>,
     /// Where the analysis is: its line and the cursor there.
@@ -256,10 +332,14 @@ pub struct Training {
 }
 
 impl Drop for Training {
-    /// The engine takes a moment to quit; whoever drops this may hold locks.
+    /// The next game may want the engine, and it takes a moment to quit;
+    /// whoever drops this may hold locks.
     fn drop(&mut self) {
         if let Some(trainer) = self.trainer.take() {
-            std::thread::spawn(move || drop(trainer));
+            std::thread::spawn(move || {
+                std::thread::sleep(LINGER);
+                drop(trainer);
+            });
         }
     }
 }
@@ -292,19 +372,24 @@ pub enum Played {
 impl Training {
     pub fn new(
         options: TrainingOptionsDto,
+        config: Option<EngineConfig>,
         trainer: Option<Arc<Trainer>>,
         start_error: Option<String>,
     ) -> Training {
         Training {
+            id: NEXT_TRAINING.fetch_add(1, Ordering::Relaxed),
             options,
             mode: Mode::Guess,
+            config,
             trainer,
             start_error,
-            seq: 0,
             guesses: Vec::new(),
             feedback: None,
-            seen: HashSet::new(),
-            added: HashSet::new(),
+            seen: Moves::default(),
+            added: Moves::default(),
+            synced: None,
+            unsaved: false,
+            saved_at: None,
             lines: Vec::new(),
             scratch: None,
             hinted: (NodeId::ROOT, 0),
@@ -316,18 +401,55 @@ impl Training {
         self.trainer.clone()
     }
 
+    /// Whether to get the engine again: another one is preferred now (or its
+    /// options changed), or with `retry`, this one failed.
+    pub fn wants_engine(&self, preferred: Option<&EngineConfig>, retry: bool) -> bool {
+        self.config.as_ref() != preferred || (retry && self.engine_error().is_some())
+    }
+
+    /// Goes on with another engine. What the old one thought goes, so that
+    /// moves are compared by one engine.
+    pub fn set_engine(
+        &mut self,
+        config: Option<EngineConfig>,
+        trainer: Option<Arc<Trainer>>,
+        start_error: Option<String>,
+    ) {
+        let old = std::mem::replace(&mut self.trainer, trainer);
+        std::thread::spawn(move || drop(old));
+        self.config = config;
+        self.start_error = start_error;
+        self.thoughts.clear();
+    }
+
+    /// Catches up with changes to the game since the last call.
+    fn sync(&mut self, editor: &GameEditor) {
+        if self.synced == Some(editor.revision()) {
+            return;
+        }
+        self.synced = Some(editor.revision());
+        self.seen.sync(editor.game());
+        self.added.sync(editor.game());
+        // Undone, or deleted: they can be saved again.
+        if self.added.live.len() < self.added.known.len()
+            || self.saved_at.is_some_and(|saved| editor.revision() < saved)
+        {
+            self.unsaved = true;
+        }
+    }
+
     /// Forgets the guesses and what was trained; the lines stay.
     pub fn restart(&mut self) {
         self.guesses.clear();
         self.feedback = None;
-        self.seen.clear();
+        self.seen = Moves::default();
         self.hinted = (NodeId::ROOT, 0);
         self.leave_scratch();
         self.mode = Mode::Guess;
     }
 
     fn next(&self, game: &Game, at: NodeId) -> Option<NodeId> {
-        rules::next_move(game, at, self.options.repertoire, &self.added, &self.seen)
+        rules::next_move(game, at, self.options.repertoire, &self.added.live, &self.seen.live)
     }
 
     fn trains(&self, side: Color) -> bool {
@@ -356,7 +478,8 @@ impl Training {
 
     /// The position to think about, if the user is to guess in it and it
     /// wasn't searched yet; else what was found.
-    pub fn to_think(&self, editor: &GameEditor) -> Result<Spot, Option<Thought>> {
+    pub fn next_thought(&mut self, editor: &GameEditor) -> Result<Spot, Option<Thought>> {
+        self.sync(editor);
         if !self.your_turn(editor) {
             return Err(None);
         }
@@ -375,6 +498,7 @@ impl Training {
         to: Square,
         promotion: Option<chess_core::shakmaty::Role>,
     ) -> Played {
+        self.sync(editor);
         let game = editor.game();
         let pos = match self.scratch {
             Some((i, at)) => self.lines[i].1.position_at(at),
@@ -387,12 +511,15 @@ impl Training {
         let Some(mv) = find_move(&pos, from, to, promotion) else { return Played::Illegal };
         if let Some((i, at)) = self.scratch {
             let line = &mut self.lines[i].1;
-            let next = line.find_child(at, mv).unwrap_or_else(|| line.add_child(at, mv));
+            let next = line.find_child(at, mv).unwrap_or_else(|| {
+                self.unsaved = true;
+                line.add_child(at, mv)
+            });
             self.scratch = Some((i, next));
             return Played::Analysed;
         }
         let at = editor.cursor();
-        let own = rules::answers(game, at, self.options.repertoire, &self.added);
+        let own = rules::answers(game, at, self.options.repertoire, &self.added.live);
         let matches = own.iter().any(|&n| game.node(n).mv == Some(mv));
         let main = self.next(game, at).and_then(|n| game.node(n).mv);
         let Some(main) = main else { return Played::Illegal };
@@ -403,6 +530,7 @@ impl Training {
     /// Records a guess and plays the game's move, unless it's to be tried again.
     /// Nothing happens if the game moved on while it was compared.
     pub fn record(&mut self, editor: &mut GameEditor, attempt: &Attempt, compared: Option<Comparison>) {
+        self.sync(editor);
         let at = attempt.spot.node;
         let same = editor.cursor() == at
             && self.your_turn(editor)
@@ -419,12 +547,13 @@ impl Training {
             }
         };
         let guess = self.guess_at(&attempt.spot, attempt.game_move);
-        if guess.tries.is_empty() {
+        if guess.tries.is_empty() && !guess.shown_first {
             guess.points = points;
         }
         guess.game_move = attempt.game_move;
         guess.tries.push(Try { mv: attempt.mv, verdict, compared });
         self.feedback = Some(at);
+        self.unsaved |= verdict != Verdict::Game;
         if !verdict.stops() {
             self.advance(editor, next);
         }
@@ -444,6 +573,8 @@ impl Training {
                     points: 0,
                     tactical,
                     tries: Vec::new(),
+                    shown: false,
+                    shown_first: false,
                 });
                 self.guesses.len() - 1
             }
@@ -452,12 +583,13 @@ impl Training {
     }
 
     fn advance(&mut self, editor: &mut GameEditor, next: NodeId) {
-        self.seen.insert(next);
+        self.seen.insert(editor.game(), next);
         editor.goto(next);
     }
 
     /// Shows the game's move: no points, unless it was guessed already.
     pub fn show_move(&mut self, editor: &mut GameEditor) {
+        self.sync(editor);
         if !self.your_turn(editor) {
             return;
         }
@@ -465,13 +597,17 @@ impl Training {
         let Some(next) = self.next(editor.game(), at) else { return };
         let mv = editor.game().node(next).mv.expect("non-root node has a move");
         let spot = Spot::new(editor.game(), at);
-        self.guess_at(&spot, mv);
+        let guess = self.guess_at(&spot, mv);
+        guess.shown = true;
+        guess.shown_first |= guess.tries.is_empty();
+        guess.game_move = mv;
         self.feedback = Some(at);
         self.advance(editor, next);
     }
 
     /// Plays the other side's move, if it's still to play at `node`.
     pub fn reply(&mut self, editor: &mut GameEditor, node: NodeId) {
+        self.sync(editor);
         if editor.cursor() != node || self.mode != Mode::Guess || self.your_turn(editor) {
             return;
         }
@@ -494,13 +630,14 @@ impl Training {
         // In known theory and in a repertoire the game's move is the one to
         // find; later the best one is (it isn't always the game's).
         let follows_game = self.options.repertoire || self.theory(editor);
-        let mv = if follows_game { main } else { thought.map(|t| t.lines[0].0).or(main) };
+        let mv = if follows_game { main } else { thought.map(|t| t.lines[0].mv).or(main) };
         let tactical = !follows_game && thought.is_some_and(|t| is_tactical(&spot, t));
         (mv.map(|m| rules::hints(&spot.pos, m)).unwrap_or_default(), tactical)
     }
 
     /// Asks for one more hint.
     pub fn ask_hint(&mut self, editor: &GameEditor) {
+        self.sync(editor);
         let (all, tactical) = self.hints(editor);
         let shown = self.hints_shown(editor, tactical);
         self.hinted = (editor.cursor(), (shown + 1).min(all.len()));
@@ -519,7 +656,7 @@ impl Training {
     }
 
     fn theory(&self, editor: &GameEditor) -> bool {
-        rules::in_theory(editor.game(), editor.cursor(), self.options.repertoire, &self.added)
+        rules::in_theory(editor.game(), editor.cursor(), self.options.repertoire, &self.added.live)
     }
 
     fn engine_error(&self) -> Option<String> {
@@ -611,30 +748,35 @@ impl Training {
     /// Puts the wrong guesses and the analysed lines into the game as
     /// variations, as one undo step.
     pub fn save(&mut self, editor: &mut GameEditor) {
+        self.sync(editor);
         let guesses = self.to_save(editor.game());
-        let mut added = Vec::new();
+        let mut saved = rules::Saved::default();
         editor.edit_with(|game| {
-            added = rules::save_into(game, &guesses, &self.lines);
-            !added.is_empty()
+            saved = rules::save_into(game, &guesses, &self.lines, &self.added.live);
+            saved.changed
         });
-        self.added.extend(added);
+        if saved.changed {
+            // Nothing can be redone after this edit.
+            self.seen.forget_gone();
+            self.added.forget_gone();
+        }
+        for id in saved.added {
+            self.added.insert(editor.game(), id);
+        }
+        self.sync(editor);
+        self.unsaved = false;
+        self.saved_at = Some(editor.revision());
     }
 
     // ---- the page's view -----------------------------------------------------
 
-    /// After an undo, moves this knows of may be gone from the game.
-    fn prune(&mut self, game: &Game) {
-        self.added.retain(|&n| game.is_attached(n));
-        self.seen.retain(|&n| game.is_attached(n));
-    }
-
     fn score(&self) -> TrainingScoreDto {
         let mut s = TrainingScoreDto::default();
-        for g in self.guesses.iter().filter(|g| g.first() != Some(Verdict::Unjudged)) {
+        for g in self.guesses.iter().filter(|g| g.first().is_none_or(|t| t.verdict != Verdict::Unjudged)) {
             s.moves += 1;
             s.points += g.points;
             s.max += FULL_POINTS;
-            s.found += u32::from(g.first() == Some(Verdict::Game));
+            s.found += u32::from(g.first().is_some_and(|t| t.verdict == Verdict::Game));
             s.tactical += u32::from(g.tactical);
             s.tactical_found += u32::from(g.tactical && g.points == FULL_POINTS);
             let losing = g.tries.iter().any(|t| {
@@ -646,7 +788,7 @@ impl Training {
         s
     }
 
-    fn guess_dto(&self, game: &Game, g: &Guess, which: Option<&Try>, hide: bool) -> Option<GuessDto> {
+    fn guess_dto(&self, game: &Game, g: &Guess, which: Option<&Try>) -> Option<GuessDto> {
         if !game.is_attached(g.at) {
             return None;
         }
@@ -654,6 +796,7 @@ impl Training {
         if position::hash(&pos) != g.key {
             return None;
         }
+        let hide = g.open();
         let white = pos.turn() == Color::White;
         let judged = |mv: Move, score: Option<Score>| JudgedMoveDto {
             san: san(&pos, mv),
@@ -701,20 +844,18 @@ impl Training {
     }
 
     pub fn dto(&mut self, session: u32, editor: &GameEditor) -> TrainingDto {
+        self.sync(editor);
         let game = editor.game();
-        self.prune(game);
-        self.seq += 1;
         let at = editor.cursor();
         let pos = game.position_at(at);
         let your_turn = self.your_turn(editor);
         let next = self.next(game, at);
-        let retry = your_turn
-            && self.feedback == Some(at)
-            && self
-                .guesses
-                .iter()
-                .find(|g| g.at == at)
-                .is_some_and(|g| g.tries.last().is_some_and(|t| t.verdict.stops()));
+        // The last guess, if its position is still in the game.
+        let last = self.feedback.filter(|&n| game.is_attached(n)).and_then(|n| {
+            let key = position::hash(&game.position_at(n));
+            self.guesses.iter().find(|g| g.at == n && g.key == key)
+        });
+        let retry = your_turn && last.is_some_and(|g| g.at == at && g.open());
         let thought = self.thought(position::hash(&pos)).cloned();
         let (hints, tactical) = self.hints(editor);
         let shown = self.hints_shown(editor, tactical).min(hints.len());
@@ -735,12 +876,12 @@ impl Training {
             None => (Vec::new(), 0),
         };
         let progress = self.options.repertoire.then(|| {
-            let (seen, total) = rules::progress(game, &self.added, &self.seen);
+            let (seen, total) = rules::progress(game, &self.added.live, &self.seen.live);
             TrainingProgressDto { seen: seen as u32, total: total as u32 }
         });
-        let radar = rules::radar(game, at, self.options.repertoire, &self.added, &self.seen);
+        let radar = rules::radar(game, at, self.options.repertoire, &self.added.live, &self.seen.live);
         TrainingDto {
-            seq: self.seq,
+            seq: NEXT_STATE.fetch_add(1, Ordering::Relaxed),
             session,
             options: self.options,
             mode: self.mode,
@@ -752,17 +893,14 @@ impl Training {
             in_theory: self.theory(editor),
             engine: self.trainer.as_ref().filter(|t| t.failure().is_none()).map(|t| t.config.name.clone()),
             engine_error: self.engine_error(),
-            eval: thought.as_ref().map(|t| eval_dto(t.lines[0].1.for_white(pos.turn() == Color::White))),
+            eval: thought.as_ref().map(|t| eval_dto(t.lines[0].score.for_white(pos.turn() == Color::White))),
             depth: thought.as_ref().map(|t| t.depth),
-            feedback: self
-                .feedback
-                .and_then(|n| self.guesses.iter().find(|g| g.at == n))
-                .and_then(|g| self.guess_dto(game, g, g.tries.last(), retry)),
+            feedback: last.and_then(|g| self.guess_dto(game, g, g.tries.last())),
             guesses: self
                 .guesses
                 .iter()
                 .filter(|g| !(retry && g.at == at))
-                .filter_map(|g| self.guess_dto(game, g, g.tries.first(), false))
+                .filter_map(|g| self.guess_dto(game, g, g.first()))
                 .collect(),
             score: self.score(),
             hint_squares: hints[..shown].iter().filter_map(|h| h.square).map(|s| s.to_string()).collect(),
@@ -775,15 +913,16 @@ impl Training {
             lines,
             line_cursor,
             reading,
-            can_save: self.lines.iter().any(|(_, g)| !g.root().children.is_empty())
-                || self.guesses.iter().flat_map(|g| &g.tries).any(|t| t.verdict != Verdict::Game),
+            can_save: self.unsaved
+                && (self.lines.iter().any(|(_, g)| !g.root().children.is_empty())
+                    || self.guesses.iter().flat_map(|g| &g.tries).any(|t| t.verdict != Verdict::Game)),
         }
     }
 }
 
 fn is_tactical(spot: &Spot, t: &Thought) -> bool {
-    let (best, score) = t.lines[0];
-    rules::is_tactical(&spot.pos, best, score, t.lines.get(1).map(|l| l.1), spot.last_to)
+    let best = &t.lines[0];
+    rules::is_tactical(&spot.pos, best.mv, best.score, t.lines.get(1).map(|l| l.score), spot.last_to)
 }
 
 fn verdict_dto(v: Verdict) -> VerdictDto {

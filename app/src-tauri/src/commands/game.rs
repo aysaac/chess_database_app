@@ -331,11 +331,16 @@ pub async fn play_move(
 }
 
 /// The legal moves on the board, for typing a move (UI-02): at the cursor,
-/// or where a training's analysis is (TRN-03).
+/// or with `training`, where a training's analysis is (TRN-03). The board
+/// shows that only while its tab does, so the page says which.
 #[tauri::command]
-pub async fn legal_moves(state: State<'_, AppState>, session: u32) -> AppResult<Vec<LegalMoveDto>> {
+pub async fn legal_moves(
+    state: State<'_, AppState>,
+    session: u32,
+    training: bool,
+) -> AppResult<Vec<LegalMoveDto>> {
     state.with_session(session, |s| {
-        let analysed = s.training.as_ref().and_then(|t| t.scratch_position());
+        let analysed = s.training.as_ref().filter(|_| training).and_then(|t| t.scratch_position());
         let pos = analysed.unwrap_or_else(|| s.editor.game().position_at(s.editor.cursor()));
         Ok(pos
             .legal_moves()

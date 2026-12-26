@@ -255,7 +255,9 @@ export const api = {
     promotion: string | null = null,
     policy: VariationPolicyDto | null = null,
   ) => invoke<PlayResultDto>("play_move", { session, orig, dest, promotion, policy }),
-  legalMoves: (session: number) => invoke<LegalMoveDto[]>("legal_moves", { session }),
+  /** `training`: where a replay training's analysis is, when the board shows it. */
+  legalMoves: (session: number, training = false) =>
+    invoke<LegalMoveDto[]>("legal_moves", { session, training }),
   promoteVariation: (session: number, node: number) =>
     invoke<GameViewDto>("promote_variation", { session, node }),
   deleteVariation: (session: number, node: number) =>
@@ -315,6 +317,8 @@ export const api = {
   trainingStart: (session: number, options: TrainingOptionsDto | null) =>
     invoke<TrainingStepDto>("training_start", { session, options }),
   trainingState: (session: number) => invoke<TrainingDto | null>("training_state", { session }),
+  /** Gets the training the default engine again, if that changed or stopped. */
+  trainingEngine: (session: number) => invoke<TrainingDto | null>("training_engine", { session }),
   trainingOptions: (session: number, options: TrainingOptionsDto) =>
     invoke<TrainingStepDto>("training_options", { session, options }),
   /** Answers when the engine has looked at the position (seconds). */

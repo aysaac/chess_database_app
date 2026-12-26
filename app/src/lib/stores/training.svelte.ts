@@ -1,5 +1,6 @@
 import { untrack } from "svelte";
 import { api } from "../api";
+import type { GameViewDto } from "../bindings/GameViewDto";
 import type { StepDto } from "../bindings/StepDto";
 import type { TrainingBoardDto } from "../bindings/TrainingBoardDto";
 import type { TrainingDto } from "../bindings/TrainingDto";
@@ -34,13 +35,15 @@ class TrainingStore {
   #states = $state.raw<Record<number, TrainingDto>>({});
   /** The engine is starting. */
   starting = $state(false);
-  /** A guess is being compared: the board keeps the piece where it was put. */
-  busy = $state(false);
+  /** The games with a guess being compared. */
+  #busy = $state.raw<number[]>([]);
+  /** A hint was asked for; it can wait for the engine. */
+  hinting = $state(false);
   /** The game whose moves the user is entering, with the tab showing: not one to guess. */
   entering = $state<number | null>(null);
   /** Games seen without moves, or that couldn't start, while the tab showed. */
-  #empty: number | null = null;
-  #failed: number | null = null;
+  #empty = new Set<number>();
+  #failed = new Set<number>();
   /** While calculating: the position the moves lead to shows on the board. */
   peek = $state(false);
   /** While calculating: the first of a move's two squares. */
@@ -54,6 +57,11 @@ class TrainingStore {
   get state(): TrainingDto | null {
     const session = game.session;
     return session === null ? null : (this.#states[session] ?? null);
+  }
+
+  /** A guess is being compared: the board keeps the piece where it was put. */
+  get busy(): boolean {
+    return game.session !== null && this.#busy.includes(game.session);
   }
 
   /** Whether the board and the keys work for the training, or will once it has started. */
@@ -128,9 +136,37 @@ class TrainingStore {
     this.#states = states;
   }
 
-  #take(session: number, step: TrainingStepDto) {
+  /** The view a tab shows, to tell whether another one came meanwhile. */
+  #viewOf(session: number) {
+    return game.tabs.find((t) => t.session === session)?.view;
+  }
+
+  /**
+   * Shows how a command left the training and its game. `before`: the view
+   * as the command was sent. If that was replaced meanwhile (an undo, a
+   * save), the command's own may be the older one, so it's read again.
+   */
+  async #take(session: number, step: TrainingStepDto, before: GameViewDto | undefined) {
     this.#apply(session, step.training);
-    game.show(step.view);
+    let view = step.view;
+    while (this.#viewOf(session) !== before) {
+      before = this.#viewOf(session);
+      if (!before) return;
+      view = await api.gameView(session);
+    }
+    game.show(view);
+  }
+
+  /** Says what went wrong, unless the game was closed meanwhile. */
+  #error(session: number, e: unknown) {
+    if (this.#viewOf(session)) notices.error(e);
+  }
+
+  /** The session got another game (a paste): its training is gone. */
+  replaced(session: number) {
+    this.#apply(session, null);
+    this.#empty.delete(session);
+    this.#failed.delete(session);
   }
 
   async #run(f: (session: number) => Promise<TrainingStepDto>) {
@@ -138,9 +174,10 @@ class TrainingStore {
     if (session === null) return;
     this.selected = null;
     try {
-      this.#take(session, await f(session));
+      const before = this.#viewOf(session);
+      await this.#take(session, await f(session), before);
     } catch (e) {
-      notices.error(e);
+      this.#error(session, e);
     }
   }
 
@@ -148,18 +185,16 @@ class TrainingStore {
   async #start(session: number) {
     this.starting = true;
     const options = this.options;
+    const before = this.#viewOf(session);
     try {
       let step = await api.trainingStart(session, options);
       if (step.training?.finished) step = await api.trainingRestart(session);
-      // A new training counts from the start again.
-      const { [session]: _, ...others } = this.#states;
-      this.#states = others;
-      this.#take(session, step);
+      await this.#take(session, step, before);
       this.#radar = null;
       if (session === game.session) this.#turnBoard(options);
     } catch (e) {
-      this.#failed = session;
-      notices.error(e);
+      this.#failed.add(session);
+      this.#error(session, e);
     } finally {
       this.starting = false;
     }
@@ -178,8 +213,25 @@ class TrainingStore {
     return this.#run((s) => api.trainingShow(s));
   }
 
-  hint() {
-    return this.#run((s) => api.trainingHint(s));
+  async hint() {
+    if (this.hinting) return;
+    this.hinting = true;
+    try {
+      await this.#run((s) => api.trainingHint(s));
+    } finally {
+      this.hinting = false;
+    }
+  }
+
+  /** Gets the training its engine again, after that changed or stopped. */
+  async checkEngine() {
+    const session = game.session;
+    if (session === null) return;
+    try {
+      this.#apply(session, await api.trainingEngine(session));
+    } catch (e) {
+      this.#error(session, e);
+    }
   }
 
   save() {
@@ -227,27 +279,32 @@ class TrainingStore {
       return;
     }
     const guess = !this.analysing;
-    this.busy = guess;
+    if (guess) this.#busy = [...this.#busy, session];
+    const before = this.#viewOf(session);
     try {
       const result = await api.trainingMove(session, orig, dest, promotion);
       if (result.kind === "needsPromotion") {
+        if (session !== game.session) return;
         const turn = this.board?.turn ?? game.view?.turn;
         game.pendingPromotion = { orig, dest, color: turn === "black" ? "black" : "white" };
       } else if (result.kind === "done") {
         const { step } = result;
         // Another good move: said first, then the game's replaces it.
-        const moved = step.view.cursor !== game.view?.cursor;
+        const moved = step.view.cursor !== before?.cursor;
         const other = guess && moved && step.training?.feedback?.verdict !== "game";
         if (other) {
           this.#apply(session, step.training);
           await wait(REPLACE_MS);
         }
-        this.#take(session, step);
+        await this.#take(session, step, before);
+      } else {
+        // The board was behind: how it really stands.
+        this.#apply(session, await api.trainingState(session));
       }
     } catch (e) {
-      notices.error(e);
+      this.#error(session, e);
     } finally {
-      this.busy = false;
+      this.#busy = this.#busy.filter((id) => id !== session);
       game.boardVersion++;
     }
   }
@@ -274,7 +331,7 @@ class TrainingStore {
     const s = this.state;
     if (!this.active || !view || !s || this.busy) return null;
     const { white, black, repertoire } = s.options;
-    return [view.session, view.cursor, view.revision, s.mode, white, black, repertoire].join();
+    return [view.session, view.cursor, view.revision, s.mode, white, black, repertoire, s.engine].join();
   });
 
   /**
@@ -292,15 +349,27 @@ class TrainingStore {
       if (this.state || this.starting) return;
       untrack(() => {
         if (!showing || session === null) {
-          this.entering = this.#empty = this.#failed = null;
+          this.entering = null;
+          this.#empty.clear();
+          this.#failed.clear();
           return;
         }
         // A bare board that got its moves one by one is a game being
         // entered. A pasted or opened one has nothing to undo.
-        if (!hasMoves) this.#empty = session;
-        this.entering = hasMoves && canUndo && this.#empty === session ? session : null;
-        if (hasMoves && this.entering === null && this.#failed !== session) void this.#start(session);
+        if (!hasMoves) this.#empty.add(session);
+        this.entering = hasMoves && canUndo && this.#empty.has(session) ? session : null;
+        if (hasMoves && this.entering === null && !this.#failed.has(session)) void this.#start(session);
       });
+    });
+    // An engine added, changed or stopped since the training last showed.
+    $effect(() => {
+      void analysis.engines;
+      if (game.session === null || !panels.isShowing("training")) return;
+      untrack(() => this.state && void this.checkEngine());
+    });
+    // An open next-move picker would show the moves to guess.
+    $effect(() => {
+      if (this.active && game.branch) game.chooseBranch(null);
     });
     $effect(() => {
       if (!this.#situation) return;
@@ -314,12 +383,12 @@ class TrainingStore {
           this.#apply(session, s);
           if (!s || s.mode !== "guess" || s.finished) return;
           if (s.yourTurn) {
-            if (s.engine) this.#apply(session, await api.trainingThink(session));
+            this.#apply(session, await api.trainingThink(session));
           } else {
             timer = setTimeout(() => void this.#run(() => api.trainingReply(session, s.cursor)), REPLY_MS);
           }
         } catch (e) {
-          if (!left) notices.error(e);
+          if (!left) this.#error(session, e);
         }
       })();
       return () => {

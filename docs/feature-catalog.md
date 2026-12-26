@@ -291,7 +291,8 @@ the main board, for White, Black or both. The rules are in
   is ours, on winning chances (the scale of the blunder check): the game's
   move, or one that loses hardly more than it, gets 10; a worse one 1–9; a
   mistake or blunder 0, with the refutation and another try. The first try
-  decides.
+  decides, and a move that was shown gets none. Until it's found or shown,
+  the right move isn't said anywhere in the tab.
 - **Tactical moves** are positions where one move is far better than any
   other. **Losing mistakes** turn a playable position into a lost one.
 - **Hints** cost nothing and get clearer: the idea, whether it's forcing,
@@ -304,8 +305,11 @@ the main board, for White, Black or both. The rules are in
 - **Repertoire** counts the game's variations as right too. Any other move
   is taken back for another try, without the answer. It goes through every
   line (a start on OPEN-08; nothing is remembered between sessions).
-- **Saving** adds other guesses and lines as variations. Unlike ChessBase
-  it keeps the game's own comments, and Undo takes it out.
+- **Saving** adds other guesses and lines as variations, marked "Guessed
+  in training" and "Analysed in training": by that a repertoire opened again
+  leaves them out. A line that goes on where the game ends becomes a comment,
+  so it isn't one more move to guess. Unlike ChessBase it keeps the game's
+  own comments, and Undo takes it out.
 - **Not built:** Talk (spoken comments; the user doesn't want it) and
   Assisted analysis (coloured squares, a feature of its own in ChessBase).
   A training lasts until its game is closed; it isn't saved.

@@ -134,6 +134,8 @@ export interface Trainer {
   readonly active: boolean;
   play(orig: string, dest: string, promotion: string | null): Promise<void>;
   step(dir: StepDto): Promise<unknown>;
+  /** The session holds another game now. */
+  replaced(session: number): void;
 }
 
 class GameStore {
@@ -353,6 +355,7 @@ class GameStore {
           tab.notation = view.notation;
           tab.listIndex = null;
           tab.collapsed = [];
+          this.trainer?.replaced(view.session);
         } else {
           this.tabs.push({ session: view.session, view, notation: view.notation, listIndex: null, collapsed: [] });
         }

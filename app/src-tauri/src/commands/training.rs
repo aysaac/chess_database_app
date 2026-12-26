@@ -13,6 +13,7 @@ use crate::dto::training::{
     TrainingDto, TrainingModeDto, TrainingMoveDto, TrainingOptionsDto, TrainingStepDto,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
+use crate::settings::EngineConfig;
 use crate::state::{AppState, Session};
 use crate::training::{self, Played, Trainer, Training, default_options};
 use crate::view::game_view;
@@ -74,25 +75,62 @@ async fn start(
         true => Err(AppError::invalid("this game has no moves to guess")),
         false => Ok(()),
     })?;
-    let config = state.settings.lock().expect("settings lock").preferred_engine().cloned();
-    let shared = config.as_ref().and_then(|config| state.trainer(config));
-    let started = match config {
-        Some(_) if shared.is_some() => shared.map(Ok),
-        Some(config) => {
-            Some(blocking(move || Trainer::start(&config).map(Arc::new).map_err(|e| e.to_string())).await?)
-        }
-        None => None,
-    };
-    let (trainer, error) = match started {
-        Some(Ok(t)) => (Some(t), None),
-        Some(Err(e)) => (None, Some(e)),
-        None => (None, None),
-    };
+    let config = preferred(state);
+    let (trainer, error) = engine(state, config.as_ref()).await?;
     state.with_session(session, |s| {
         let options = options.unwrap_or_else(|| default_options(s.editor.game()));
-        s.training = Some(Training::new(options, trainer, error));
+        s.training = Some(Training::new(options, config, trainer, error));
         Ok(step(session, s))
     })
+}
+
+fn preferred(state: &AppState) -> Option<EngineConfig> {
+    state.settings.lock().expect("settings lock").preferred_engine().cloned()
+}
+
+/// The engine of `config`, running or newly started, or why it isn't there.
+async fn engine(
+    state: &AppState,
+    config: Option<&EngineConfig>,
+) -> AppResult<(Option<Arc<Trainer>>, Option<String>)> {
+    let Some(config) = config.cloned() else { return Ok((None, None)) };
+    if let Some(running) = state.trainer(&config) {
+        return Ok((Some(running), None));
+    }
+    let started = blocking(move || Trainer::start(&config).map(Arc::new).map_err(|e| e.to_string())).await?;
+    Ok(match started {
+        Ok(trainer) => {
+            state.share_trainer(&trainer);
+            (Some(trainer), None)
+        }
+        Err(e) => (None, Some(e)),
+    })
+}
+
+/// Gives the training of `session` the default engine if it has another (or
+/// none, or older options), and with `retry` also if its engine failed.
+async fn update_engine(state: &AppState, session: u32, retry: bool) -> AppResult<()> {
+    let config = preferred(state);
+    let outdated = state.with_session(session, |s| {
+        let training = s.training.as_ref().filter(|t| t.wants_engine(config.as_ref(), retry));
+        Ok(training.map(|t| t.id))
+    })?;
+    let Some(id) = outdated else { return Ok(()) };
+    let (trainer, error) = engine(state, config.as_ref()).await?;
+    state.with_session(session, |s| {
+        if let Some(t) = s.training.as_mut().filter(|t| t.id == id) {
+            t.set_engine(config, trainer, error);
+        }
+        Ok(())
+    })
+}
+
+/// Checks the engine of a training that's shown again, or after the engines
+/// changed: one that stopped is started again.
+#[tauri::command]
+pub async fn training_engine(state: State<'_, AppState>, session: u32) -> AppResult<Option<TrainingDto>> {
+    update_engine(&state, session, true).await?;
+    state.with_session(session, |s| Ok(s.training.as_mut().map(|t| t.dto(session, &s.editor))))
 }
 
 /// How the training stands, after the board moved some other way.
@@ -120,25 +158,26 @@ pub async fn training_think(state: State<'_, AppState>, session: u32) -> AppResu
 }
 
 async fn think(state: &AppState, session: u32) -> AppResult<()> {
+    update_engine(state, session, false).await?;
     let work = state.with_session(session, |s| {
-        let Some(t) = &s.training else { return Ok(None) };
-        Ok(t.trainer().zip(t.to_think(&s.editor).ok()))
+        let Some(t) = &mut s.training else { return Ok(None) };
+        Ok(t.trainer().zip(t.next_thought(&s.editor).ok()))
     })?;
     let Some((trainer, spot)) = work else { return Ok(()) };
     let pos = spot.pos.clone();
     let engine = trainer.clone();
     let Some(found) = blocking(move || training::think(&engine, &spot)).await? else { return Ok(()) };
     state.with_session(session, |s| {
-        if let Some(t) = same_training(s, &trainer) {
+        if let Some(t) = s.training.as_mut().filter(|t| works_with(t, &trainer)) {
             t.keep_thought(&pos, found);
         }
         Ok(())
     })
 }
 
-/// The session's training, if it's still the one `trainer` works for.
-fn same_training<'a>(s: &'a mut Session, trainer: &Arc<Trainer>) -> Option<&'a mut Training> {
-    s.training.as_mut().filter(|t| t.trainer().is_some_and(|now| Arc::ptr_eq(&now, trainer)))
+/// Whether `trainer` is still the engine of `t`.
+fn works_with(t: &Training, trainer: &Arc<Trainer>) -> bool {
+    t.trainer().is_some_and(|now| Arc::ptr_eq(&now, trainer))
 }
 
 /// A move on the board: a guess, compared and answered (this takes the
@@ -163,32 +202,31 @@ async fn guess(
 ) -> AppResult<TrainingMoveDto> {
     let (from, to, promotion) = (parse_square(orig)?, parse_square(dest)?, parse_promotion(promotion)?);
     let played = state.with_session(session, |s| {
-        let Some(t) = &mut s.training else { return Ok((Played::Illegal, None, None)) };
+        let Some(t) = &mut s.training else { return Ok((Played::Illegal, 0, None, None)) };
         let played = t.play(&s.editor, from, to, promotion);
-        Ok((played, t.trainer(), t.to_think(&s.editor).err().flatten()))
+        Ok((played, t.id, t.trainer(), t.next_thought(&s.editor).err().flatten()))
     })?;
-    let (attempt, trainer, thought) = match played {
+    let (attempt, id, trainer, thought) = match played {
         (Played::Illegal, ..) => return Ok(TrainingMoveDto::Illegal),
         (Played::NeedsPromotion, ..) => return Ok(TrainingMoveDto::NeedsPromotion),
         (Played::Analysed, ..) => {
             let step = change(state, session, |_| {})?;
             return Ok(TrainingMoveDto::Done { step: Box::new(step) });
         }
-        (Played::Guess(attempt), trainer, thought) => (attempt, trainer, thought),
+        (Played::Guess(attempt), id, trainer, thought) => (attempt, id, trainer, thought),
     };
-    let engine = trainer.clone();
+    let judge = trainer.clone();
     let (attempt, (thought, compared)) = blocking(move || {
-        let found = training::compare(engine.as_deref(), &attempt, thought);
+        let found = training::compare(judge.as_deref(), &attempt, thought);
         (attempt, found)
     })
     .await?;
     let step = change(state, session, |s| {
-        let same = match &trainer {
-            Some(trainer) => same_training(s, trainer).is_some(),
-            None => true,
-        };
-        if let Some(t) = s.training.as_mut().filter(|_| same) {
-            if let Some(thought) = thought {
+        // The game may have been replaced meanwhile.
+        if let Some(t) = s.training.as_mut().filter(|t| t.id == id) {
+            if let Some(thought) = thought
+                && trainer.as_ref().is_some_and(|engine| works_with(t, engine))
+            {
                 t.keep_thought(&attempt.spot.pos, thought);
             }
             t.record(&mut s.editor, &attempt, compared);
@@ -261,10 +299,16 @@ pub async fn training_save(state: State<'_, AppState>, session: u32) -> AppResul
     change_training(&state, session, |t, editor| t.save(editor))
 }
 
-/// Starts over at the beginning of the game, with no points.
+/// Starts over at the beginning of the game, with no points. An engine that
+/// stopped gets another chance.
 #[tauri::command]
 pub async fn training_restart(state: State<'_, AppState>, session: u32) -> AppResult<TrainingStepDto> {
-    change_training(&state, session, |t, editor| {
+    restart(&state, session).await
+}
+
+async fn restart(state: &AppState, session: u32) -> AppResult<TrainingStepDto> {
+    update_engine(state, session, true).await?;
+    change_training(state, session, |t, editor| {
         t.restart();
         editor.to_start();
     })
@@ -274,6 +318,7 @@ pub async fn training_restart(state: State<'_, AppState>, session: u32) -> AppRe
 mod tests {
     use chess_core::game::GameEditor;
     use chess_core::pgn::read_pgn_str;
+    use chess_core::position::parse_uci;
 
     use super::*;
     use crate::dto::training::{TrainingScoreDto, VerdictDto};
@@ -378,7 +423,10 @@ mod tests {
         assert!(t.can_save);
         with(&state, id, |t, e| t.save(e));
         let saved = pgn(&state, id);
-        assert!(saved.contains("{best by test}") && saved.contains("(3. Qxe5+ $4 {My move: -"), "{saved}");
+        assert!(
+            saved.contains("{best by test}") && saved.contains("(3. Qxe5+ $4 {Guessed in training: -"),
+            "{saved}"
+        );
         assert!(state.with_session(id, |s| Ok(s.editor.undo())).unwrap());
         assert_eq!(pgn(&state, id), before);
     }
@@ -496,7 +544,7 @@ mod tests {
         assert!(t.your_turn && t.board.is_none() && t.fen == start && t.can_save);
         assert!(!pgn(&state, id).contains("d4"));
         with(&state, id, |t, e| t.save(e));
-        assert!(pgn(&state, id).contains("(1. d4 d5)"));
+        assert!(pgn(&state, id).contains("(1. d4 {Analysed in training} 1... d5)"));
     }
 
     #[test]
@@ -540,5 +588,158 @@ mod tests {
         // It outlives the training that started it.
         drop(state.with_session(a, |s| Ok(s.training.take())).unwrap());
         assert_eq!(play(&state, b, "e2e4").score.points, 10);
+    }
+
+    #[test]
+    fn stepping_away_from_an_open_guess_doesnt_say_the_answer() {
+        let (state, id) = app("1. e4 e5 2. Nf3 Nc6 *", false);
+        let options = TrainingOptionsDto { white: true, black: false, hints: false, repertoire: true };
+        begin(&state, id, Some(options));
+        play(&state, id, "e2e4");
+        reply(&state, id);
+        assert!(play(&state, id, "b1c3").retry);
+        let hidden = |t: &TrainingDto| {
+            let open: Vec<_> = t.guesses.iter().chain(&t.feedback).filter(|g| g.node == 2).collect();
+            !open.is_empty() && open.iter().all(|g| g.game.is_none() && g.best.is_none())
+        };
+        for goto in [GameEditor::to_start, GameEditor::to_end] {
+            let t = with(&state, id, |_, e| {
+                goto(e);
+            });
+            assert!(!t.retry && hidden(&t), "{:?}", t.guesses);
+        }
+        // Back there the guess is still open; the right move closes it.
+        let t = with(&state, id, |_, e| {
+            e.goto(NodeId(2));
+        });
+        assert!(t.retry && hidden(&t));
+        let t = play(&state, id, "g1f3");
+        assert_eq!(t.guesses[1].game.as_ref().unwrap().san, "Nf3");
+        assert_eq!((t.score.points, t.score.max), (10, 20));
+    }
+
+    #[test]
+    fn a_move_that_was_shown_gets_no_points_later() {
+        let (state, id) = app(GAME, false);
+        begin(&state, id, None);
+        with(&state, id, |t, e| t.show_move(e));
+        with(&state, id, |_, e| {
+            e.to_start();
+        });
+        let t = play(&state, id, "e2e4");
+        assert_eq!((t.score.points, t.score.max, t.score.found), (0, 10, 0));
+        assert_eq!(t.guesses[0].verdict, VerdictDto::Shown);
+    }
+
+    #[test]
+    fn analysis_at_the_end_doesnt_become_moves_to_guess() {
+        let (state, id) = app("1. e4 e5 2. Nf3 *", false);
+        begin(&state, id, Some(BOTH));
+        with(&state, id, |t, e| {
+            e.to_end();
+            t.set_mode(e, TrainingModeDto::Analysis);
+        });
+        play(&state, id, "b8c6");
+        play(&state, id, "f1b5");
+        let t = with(&state, id, |t, e| {
+            t.set_mode(e, TrainingModeDto::Guess);
+            t.save(e);
+        });
+        assert!(t.finished && !t.can_save, "nothing more to save");
+        assert!(
+            pgn(&state, id).contains("2. Nf3 {Training analysis: 2... Nc6 3. Bb5} *"),
+            "{}",
+            pgn(&state, id)
+        );
+        assert!(state.with_session(id, |s| Ok(s.editor.undo())).unwrap());
+        assert!(with(&state, id, |_, _| {}).can_save, "or again after an undo");
+    }
+
+    #[test]
+    fn saved_guesses_stay_apart_through_undo_and_redo() {
+        let (state, id) = app("1. e4 e5 2. Nf3 *", false);
+        let options = TrainingOptionsDto { white: true, black: false, hints: false, repertoire: true };
+        begin(&state, id, Some(options));
+        play(&state, id, "d2d4");
+        let total = |t: TrainingDto| t.progress.unwrap().total;
+        assert_eq!(total(with(&state, id, |t, e| t.save(e))), 3);
+        let edit = |f: fn(&mut GameEditor) -> bool| state.with_session(id, |s| Ok(f(&mut s.editor))).unwrap();
+        assert!(edit(GameEditor::undo));
+        assert_eq!(total(with(&state, id, |_, _| {})), 3);
+        assert!(edit(GameEditor::redo));
+        assert_eq!(total(with(&state, id, |_, _| {})), 3, "d4 still isn't the repertoire's");
+
+        // Undone, and the user's own move takes its place in the game.
+        assert!(edit(GameEditor::undo));
+        assert!(edit(|e| {
+            e.edit_with(|g| {
+                let c4 = parse_uci(&g.start_position(), "c2c4").unwrap();
+                g.add_child(NodeId::ROOT, c4);
+                true
+            })
+        }));
+        let t = with(&state, id, |_, e| {
+            e.to_start();
+        });
+        assert_eq!(total(t), 4);
+        assert_eq!(play(&state, id, "c2c4").feedback.unwrap().verdict, VerdictDto::Game);
+    }
+
+    #[test]
+    fn an_engine_added_or_changed_later_takes_over() {
+        let (state, id) = app(GAME, false);
+        assert!(begin(&state, id, None).engine.is_none());
+        state.settings.lock().unwrap().engines.push(config(fake_uci(), &[]));
+        block_on(think(&state, id)).unwrap();
+        let t = with(&state, id, |_, _| {});
+        assert!(t.engine.is_some() && t.eval.is_some());
+        assert_eq!(play(&state, id, "d2d4").feedback.unwrap().verdict, VerdictDto::Good);
+        // Removed again.
+        state.settings.lock().unwrap().engines.clear();
+        assert!(block_on(restart(&state, id)).unwrap().training.unwrap().engine.is_none());
+    }
+
+    #[test]
+    fn an_engine_that_failed_is_tried_again_when_asked() {
+        let (state, id) = app(GAME, true);
+        begin(&state, id, None);
+        let trainer =
+            || state.with_session(id, |s| Ok(s.training.as_ref().unwrap().trainer())).unwrap().unwrap();
+        let first = trainer();
+        first.fail("killed");
+        assert!(with(&state, id, |_, _| {}).engine_error.is_some());
+        block_on(think(&state, id)).unwrap();
+        assert!(Arc::ptr_eq(&trainer(), &first), "not with every position");
+        block_on(update_engine(&state, id, true)).unwrap();
+        let t = with(&state, id, |_, _| {});
+        assert!(t.engine.is_some() && t.engine_error.is_none());
+    }
+
+    #[test]
+    fn the_next_game_gets_the_engine_of_the_last() {
+        let (state, a) = app(GAME, true);
+        begin(&state, a, None);
+        let trainer =
+            |id| state.with_session(id, |s| Ok(s.training.as_ref().unwrap().trainer().unwrap())).unwrap();
+        let first = Arc::downgrade(&trainer(a));
+        state.remove_session(a);
+        let b = state.add_session(Session::new(GameEditor::new(read_pgn_str(GAME).remove(0)), None)).unwrap();
+        begin(&state, b, None);
+        assert!(std::ptr::eq(first.as_ptr(), Arc::as_ptr(&trainer(b))));
+    }
+
+    #[test]
+    fn a_guess_for_a_game_that_was_replaced_is_dropped() {
+        let (state, id) = app(GAME, false);
+        let old = begin(&state, id, None);
+        state
+            .with_session(id, |s| {
+                *s = Session::new(GameEditor::new(read_pgn_str(GAME).remove(0)), None);
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(try_guess(&state, id, "e2e4"), TrainingMoveDto::Illegal), "not trained");
+        let new = begin(&state, id, None);
+        assert!(new.seq > old.seq, "its states are newer than the old game's");
     }
 }
