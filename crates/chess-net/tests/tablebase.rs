@@ -318,3 +318,54 @@ fn waiters_for_one_position_share_a_failure_but_a_later_try_asks_again() {
     assert!(matches!(tb.lookup(KRK_FEN), Err(TbError::Unreachable(_))));
     assert_eq!(accepted.load(Ordering::SeqCst), 2, "a later try asks again");
 }
+
+#[test]
+fn a_position_with_too_many_pieces_still_supersedes_the_lookups_waiting() {
+    let (server, tb) = pair();
+    server.state.lock().unwrap().delay = Duration::from_millis(300);
+    let first = {
+        let tb = tb.clone();
+        std::thread::spawn(move || tb.lookup_scoped(Some(1), KRK_FEN))
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    let waiting = {
+        let tb = tb.clone();
+        std::thread::spawn(move || tb.lookup_scoped(Some(1), KPK_FEN))
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    assert_eq!(tb.lookup_scoped(Some(1), start), Err(TbError::TooManyPieces(32)));
+    assert!(first.join().unwrap().is_ok());
+    assert_eq!(waiting.join().unwrap(), Err(TbError::Superseded));
+    assert_eq!(server.requests().len(), 1, "no request for the one that waited");
+}
+
+#[test]
+fn a_failure_is_shared_by_waiters_asking_for_other_positions() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let accepted = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = accepted.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(400));
+            drop(stream);
+        }
+    });
+    let tb = Tablebase::with_base(&base);
+    let threads: Vec<_> = [KRK_FEN, KPK_FEN, LOSS_FEN]
+        .into_iter()
+        .map(|fen| {
+            let tb = tb.clone();
+            let t = std::thread::spawn(move || tb.lookup(fen));
+            std::thread::sleep(Duration::from_millis(50));
+            t
+        })
+        .collect();
+    for t in threads {
+        assert!(matches!(t.join().unwrap(), Err(TbError::Unreachable(_))));
+    }
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+}

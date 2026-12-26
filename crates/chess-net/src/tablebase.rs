@@ -50,7 +50,8 @@ pub enum TbError {
     #[error("couldn't reach the tablebase server ({0}). Check the internet connection and try again")]
     Unreachable(String),
     /// A newer lookup for the same scope (window) replaced this one while it
-    /// waited its turn; nobody wants its answer.
+    /// waited its turn; nobody wants its answer (the UI drops it: the newer
+    /// question made it stale before it could be shown).
     #[error("a newer lookup replaced this one")]
     Superseded,
     #[error("the tablebase server answered with an error (HTTP {0}). Try again later")]
@@ -244,9 +245,10 @@ struct Memory {
     newest: HashMap<u64, u64>,
     counter: u64,
     /// A lookup that couldn't reach the server, with the newest ticket at the
-    /// time: the lookups of the same position that began before then and
-    /// waited behind it share its failure (a later one tries again).
-    unreachable: Option<(String, u64, TbError)>,
+    /// time: the lookups that began before then and waited behind it share
+    /// its failure, whatever they asked for (they'd each wait out a timeout
+    /// too); a later one tries again.
+    unreachable: Option<(u64, TbError)>,
 }
 
 /// Talks to the tablebase server (or, in tests, one standing in for it).
@@ -322,11 +324,8 @@ impl Tablebase {
         if board.split('/').count() != 8 || fen.split_whitespace().count() < 2 {
             return Err(TbError::BadFen(fen.to_owned()));
         }
-        let pieces = piece_count(fen);
-        if pieces > MAX_PIECES {
-            return Err(TbError::TooManyPieces(pieces));
-        }
         let key = position_key(fen);
+        // The ticket first: even a position that gets no request supersedes the ones waiting.
         let ticket = {
             let mut memory = self.memory();
             memory.counter += 1;
@@ -336,6 +335,10 @@ impl Tablebase {
             }
             memory.counter
         };
+        let pieces = piece_count(fen);
+        if pieces > MAX_PIECES {
+            return Err(TbError::TooManyPieces(pieces));
+        }
         if let Some(done) = self.cached_or_quiet(&key, ticket) {
             return done;
         }
@@ -354,7 +357,7 @@ impl Tablebase {
             Err(e @ TbError::Unreachable(_)) => {
                 let mut memory = self.memory();
                 let at = memory.counter;
-                memory.unreachable = Some((key, at, e.clone()));
+                memory.unreachable = Some((at, e.clone()));
                 drop(memory);
                 return Err(e);
             }
@@ -379,8 +382,7 @@ impl Tablebase {
         if let Some(hit) = memory.answers.get(key) {
             return Some(Ok(hit.clone()));
         }
-        if let Some((failed, at, e)) = &memory.unreachable
-            && failed == key
+        if let Some((at, e)) = &memory.unreachable
             && ticket <= *at
         {
             return Some(Err(e.clone()));
