@@ -144,7 +144,7 @@
     </section>
     <section class="bottom" aria-label="Top games and mini board">
       <div class="games-cell" inert={stale}><OnlineGames games={data.topGames} /></div>
-      <div class="mini-cell"><MiniBoard /></div>
+      <div class="mini-cell"><MiniBoard store={reference} /></div>
     </section>
   </div>
 {:else if explorer.loading}

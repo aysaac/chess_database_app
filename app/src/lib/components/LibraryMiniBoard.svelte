@@ -8,7 +8,7 @@
   import type { Key } from "@lichess-org/chessground/types";
   import type { GameLineDto } from "../bindings/GameLineDto";
   import { figurine } from "../format";
-  import { moveLabel } from "../stores/reference.svelte";
+  import { moveLabel } from "../stores/mini.svelte";
 
   let { line, loading }: { line: GameLineDto | null; loading: boolean } = $props();
 

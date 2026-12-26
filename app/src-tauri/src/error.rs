@@ -14,6 +14,9 @@ pub enum ErrorCode {
     InvalidInput,
     Io,
     Corrupt,
+    /// The games were renumbered (a compaction) since what's asked about was
+    /// read: read it again.
+    Changed,
     /// An engine failed to start or stopped responding.
     Engine,
     /// An online server (NET-01) couldn't be reached or failed.

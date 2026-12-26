@@ -192,11 +192,14 @@ pub async fn explorer_tree(
 }
 
 /// The window no longer shows an online tree: its lookups are given up (not
-/// a game on its way to being opened).
+/// a game on its way to being opened). `tree_only`: just the position's, as
+/// the board is back where the tree on screen is for.
 #[tauri::command]
-pub async fn explorer_stop(webview: Webview, state: State<'_, AppState>) -> AppResult<()> {
+pub async fn explorer_stop(webview: Webview, state: State<'_, AppState>, tree_only: bool) -> AppResult<()> {
     state.online_trees.start(webview.label(), Wanted::Tree);
-    state.online_trees.start(webview.label(), Wanted::Line);
+    if !tree_only {
+        state.online_trees.start(webview.label(), Wanted::Line);
+    }
     Ok(())
 }
 

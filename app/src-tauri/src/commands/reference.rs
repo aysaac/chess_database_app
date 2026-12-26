@@ -3,13 +3,15 @@
 //! main line and lines (`reference_lines`, a job for common positions), and
 //! a game's main line for the mini board (`game_line`).
 
+use std::sync::MutexGuard;
+
 use chess_core::notation::{san, uci};
 use chess_core::openings;
 use chess_core::position;
 use chess_core::shakmaty::{Chess, Move, Position};
 use chess_db::reference::LINES_JOB_GAMES;
 use chess_db::{
-    Line, NoProgress, ReferenceLines, ReferenceOverview, find_position, game_mainline,
+    Database, Line, NoProgress, ReferenceLines, ReferenceOverview, TopGame, find_position, game_mainline,
     reference_lines as count_lines, reference_overview,
 };
 use tauri::{AppHandle, Manager, State};
@@ -33,8 +35,22 @@ pub(crate) fn year_of(date: &str) -> Option<u16> {
     date.get(..4).and_then(|y| y.parse().ok()).filter(|&y| y > 0)
 }
 
-fn internal(e: impl std::fmt::Display) -> AppError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> AppError {
     AppError::new(ErrorCode::Internal, e.to_string())
+}
+
+pub(crate) fn top_game_dto(g: TopGame) -> TopGameDto {
+    TopGameDto {
+        id: g.row.id,
+        year: year_of(&g.row.date),
+        white: g.row.white,
+        white_elo: g.row.white_elo,
+        black: g.row.black,
+        black_elo: g.row.black_elo,
+        result: g.row.result.as_str().to_owned(),
+        event: g.row.event,
+        ply: g.ply,
+    }
 }
 
 fn view_dto(pos: &Chess, o: ReferenceOverview, indexed: bool, beyond_index: bool) -> ReferenceDto {
@@ -57,21 +73,7 @@ fn view_dto(pos: &Chess, o: ReferenceOverview, indexed: bool, beyond_index: bool
                 .collect(),
         })
         .collect();
-    let top_games = o
-        .top_games
-        .into_iter()
-        .map(|g| TopGameDto {
-            id: g.row.id,
-            year: year_of(&g.row.date),
-            white: g.row.white,
-            white_elo: g.row.white_elo,
-            black: g.row.black,
-            black_elo: g.row.black_elo,
-            result: g.row.result.as_str().to_owned(),
-            event: g.row.event,
-            ply: g.ply,
-        })
-        .collect();
+    let top_games = o.top_games.into_iter().map(top_game_dto).collect();
     ReferenceDto {
         fen: position::to_fen(pos),
         opening: openings::at_position(pos).map(OpeningDto::from),
@@ -181,10 +183,12 @@ fn lines_dto(pos: &Chess, lines: &ReferenceLines) -> LinesDto {
 #[tauri::command]
 pub async fn reference_lines(
     app: AppHandle,
+    webview: tauri::Webview,
     state: State<'_, AppState>,
     handle: u32,
     session: u32,
 ) -> AppResult<ReferenceLinesDto> {
+    let page = state.page(webview.label());
     let pos = position_of(&state, session)?;
     let db = state.db(handle)?;
     let key = LinesKey::new(handle, position::hash(&pos), &db.lock().expect("db lock"));
@@ -193,7 +197,9 @@ pub async fn reference_lines(
         if let Some(lines) = cache.get(&key) {
             return Ok(ReferenceLinesDto::Ready { lines: Box::new(lines) });
         }
-        if let Some((job, games)) = cache.running(&key, &state.jobs) {
+        if let Some((job, games)) = cache.running(&key, &state.jobs, &page) {
+            drop(cache);
+            state.leave_if_gone(&page, job);
             return Ok(ReferenceLinesDto::Job { job, games });
         }
     }
@@ -221,7 +227,9 @@ pub async fn reference_lines(
     if let Some(lines) = cache.get(&key) {
         return Ok(ReferenceLinesDto::Ready { lines: Box::new(lines) });
     }
-    if let Some((job, games)) = cache.running(&key, &state.jobs) {
+    if let Some((job, games)) = cache.running(&key, &state.jobs, &page) {
+        drop(cache);
+        state.leave_if_gone(&page, job);
         return Ok(ReferenceLinesDto::Job { job, games });
     }
     let label = format!("Counting the lines of {} games", thousands(games as u64));
@@ -231,7 +239,9 @@ pub async fn reference_lines(
         app.state::<AppState>().lines.lock().expect("lines lock").put(key, dto);
         Ok(format!("Counted the lines of {} games", thousands(u64::from(lines.games))))
     });
-    cache.add_job(key, job, games as u32);
+    cache.add_job(key, job, games as u32, &page);
+    drop(cache);
+    state.leave_if_gone(&page, job);
     Ok(ReferenceLinesDto::Job { job, games: games as u32 })
 }
 
@@ -248,9 +258,14 @@ pub async fn game_line(
 }
 
 fn line_of_game(state: &AppState, handle: u32, game: u32, session: u32) -> AppResult<GameLineDto> {
-    let target = position::hash(&position_of(state, session)?);
+    let pos = position_of(state, session)?;
     let db = state.db(handle)?;
-    let db = db.lock().expect("db lock");
+    line_to(db.lock().expect("db lock"), game, &pos)
+}
+
+/// A game's main line as positions, with where it reaches `pos`.
+pub(crate) fn line_to(db: MutexGuard<'_, Database>, game: u32, pos: &Chess) -> AppResult<GameLineDto> {
+    let target = position::hash(pos);
     let row = db.row(game)?;
     let (start, moves) = game_mainline(&db, game)?;
     drop(db);
@@ -274,7 +289,7 @@ mod tests {
     use crate::state::{DbUse, Session};
     use chess_core::game::{Game, GameEditor};
     use chess_core::pgn::read_pgn_str;
-    use chess_db::{Database, update_position_index};
+    use chess_db::update_position_index;
 
     #[test]
     fn surnames() {

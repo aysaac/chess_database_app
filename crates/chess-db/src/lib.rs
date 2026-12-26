@@ -14,6 +14,7 @@ pub mod course;
 pub mod cross;
 pub mod crosstable;
 mod database;
+pub mod dossier;
 mod duplicates;
 mod export;
 mod import;
@@ -22,6 +23,7 @@ mod links;
 mod material;
 mod medals;
 mod names;
+pub mod plans;
 pub mod positions;
 pub mod record;
 pub mod reference;
@@ -43,6 +45,9 @@ pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, sea
 pub use database::{
     CompactSummary, Database, DbInfo, DbSummary, EXTENSION, GameRow, GameStat, NameKind, PreparedGame,
 };
+pub use dossier::{
+    Dossier, Opponent, PlayerGames, PlayerTree, Tally, YearScore, player_dossier, player_tree,
+};
 pub use duplicates::{
     DeletedCopies, DuplicateGroup, DuplicateOptions, Duplicates, Filled, delete_copies, fill_kept_games,
     find_duplicates, unfill,
@@ -56,6 +61,7 @@ pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
 pub use material::search_material;
 pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use names::NameTable;
+pub use plans::{Plan, PlanKey, PlanStats, Plans, plan_games, plan_tree};
 pub use positions::{
     IndexPlan, IndexSummary, PositionHits, PositionIndex, PositionTree, TreeStats, find_position,
     position_tree, rebuild_position_index, scan_position, update_position_index,

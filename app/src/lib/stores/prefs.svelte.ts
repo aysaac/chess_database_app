@@ -23,6 +23,8 @@ const PER_WINDOW: ReadonlySet<string> = new Set([
   "referenceSizes",
   // Whether it reads a database or an online tree (OPEN-02).
   "referenceSource",
+  // The Plan explorer's divider (OPEN-16).
+  "planShare",
   // Which side of the board is at the bottom.
   "orientation",
   // Which database the opening tree reads.

@@ -5,7 +5,7 @@ use chess_core::notation;
 use chess_core::pgn::{PgnReader, PgnWarning, write_game};
 use chess_core::position;
 use chess_core::shakmaty::{Position, Role, Square};
-use chess_db::PreparedGame;
+use chess_db::{Database, PreparedGame};
 use tauri::{State, Webview};
 
 use crate::dto::{
@@ -41,24 +41,34 @@ pub(crate) fn open(
     ply: Option<u32>,
 ) -> AppResult<GameViewDto> {
     let db = state.db(handle)?;
-    let id = {
-        // The session is added before the database's lock is let go: a
-        // delete of duplicates (DB-08) leaves the groups whose kept game is
-        // open in a tab, looked up under that lock, so a kept game is
-        // either open by then (and left as it is) or read after it was
-        // filled in. Read before and opened after, saving the tab would
-        // write over what it took from its deleted copies (R5-1).
-        let db = db.lock().expect("db lock");
-        let mut editor = GameEditor::new(db.read_game(game)?);
-        for _ in 0..ply.unwrap_or(0) {
-            if !editor.forward() {
-                break;
-            }
-        }
-        let home = state.game_home(handle, &db, game);
-        state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })?
-    };
+    let id = open_in(state, page, handle, &db.lock().expect("db lock"), game, ply)?;
     state.with_session(id, |s| Ok(game_view(id, s, true)))
+}
+
+/// Adds the session of a game of `db`, which is `handle`, and returns its id.
+///
+/// The session is added before the database's lock is let go: a delete of
+/// duplicates (DB-08) leaves the groups whose kept game is open in a tab,
+/// looked up under that lock, so a kept game is either open by then (and
+/// left as it is) or read after it was filled in. Read before and opened
+/// after, saving the tab would write over what it took from its deleted
+/// copies (R5-1).
+pub(crate) fn open_in(
+    state: &AppState,
+    page: Option<Page>,
+    handle: u32,
+    db: &Database,
+    game: u32,
+    ply: Option<u32>,
+) -> AppResult<u32> {
+    let mut editor = GameEditor::new(db.read_game(game)?);
+    for _ in 0..ply.unwrap_or(0) {
+        if !editor.forward() {
+            break;
+        }
+    }
+    let home = state.game_home(handle, db, game);
+    state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })
 }
 
 /// Starts a new game, from `fen` if given, in a new session: a tab of the
@@ -279,8 +289,16 @@ pub async fn step(state: State<'_, AppState>, session: u32, dir: StepDto) -> App
     })
 }
 
-fn parse_square(s: &str) -> AppResult<Square> {
+pub(crate) fn parse_square(s: &str) -> AppResult<Square> {
     s.parse().map_err(|_| AppError::invalid(format!("bad square {s:?}")))
+}
+
+pub(crate) fn parse_promotion(promotion: Option<&str>) -> AppResult<Option<Role>> {
+    let role = |p: &str| {
+        let role = p.chars().next().and_then(Role::from_char);
+        role.ok_or_else(|| AppError::invalid(format!("bad promotion {p:?}")))
+    };
+    promotion.map(role).transpose()
 }
 
 /// Plays `orig`→`dest` at the cursor. `promotion` is a piece letter
@@ -298,15 +316,7 @@ pub async fn play_move(
 ) -> AppResult<PlayResultDto> {
     let from = parse_square(&orig)?;
     let to = parse_square(&dest)?;
-    let promotion = match promotion.as_deref() {
-        Some(p) => Some(
-            p.chars()
-                .next()
-                .and_then(Role::from_char)
-                .ok_or_else(|| AppError::invalid(format!("bad promotion {p:?}")))?,
-        ),
-        None => None,
-    };
+    let promotion = parse_promotion(promotion.as_deref())?;
     state.with_session(session, |s| {
         let pos = s.editor.game().position_at(s.editor.cursor());
         if promotion.is_none() && position::is_promotion(&pos, from, to) {
@@ -330,11 +340,18 @@ pub async fn play_move(
     })
 }
 
-/// The legal moves at the cursor, for typing a move (UI-02).
+/// The legal moves on the board, for typing a move (UI-02): at the cursor,
+/// or with `training`, where a training's analysis is (TRN-03). The board
+/// shows that only while its tab does, so the page says which.
 #[tauri::command]
-pub async fn legal_moves(state: State<'_, AppState>, session: u32) -> AppResult<Vec<LegalMoveDto>> {
+pub async fn legal_moves(
+    state: State<'_, AppState>,
+    session: u32,
+    training: bool,
+) -> AppResult<Vec<LegalMoveDto>> {
     state.with_session(session, |s| {
-        let pos = s.editor.game().position_at(s.editor.cursor());
+        let analysed = s.training.as_ref().filter(|_| training).and_then(|t| t.scratch_position());
+        let pos = analysed.unwrap_or_else(|| s.editor.game().position_at(s.editor.cursor()));
         Ok(pos
             .legal_moves()
             .iter()

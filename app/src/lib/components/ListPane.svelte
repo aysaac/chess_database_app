@@ -38,26 +38,15 @@
   });
 
   const enabled = (id: Tab) => id === "games" || id === "results" || !!db.info;
-
-  function onTabKey(e: KeyboardEvent) {
-    const i = tabs.findIndex((t) => t.id === tab);
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = tabs[(i + step + tabs.length) % tabs.length];
-    if (enabled(next.id)) tab = next.id;
-    (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.focus();
-  }
 </script>
 
 <div class="pane">
-  <div class="tabs" role="tablist" aria-label="Lists" tabindex="-1" onkeydown={onTabKey}>
+  <div class="tabs" role="tablist" aria-label="Lists" tabindex="-1">
     {#each tabs as t (t.id)}
       <button
         role="tab"
         data-tab={t.id}
         aria-selected={tab === t.id}
-        tabindex={tab === t.id ? 0 : -1}
         disabled={!enabled(t.id)}
         onclick={() => (tab = t.id)}>{t.label}</button
       >

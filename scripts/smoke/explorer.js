@@ -121,7 +121,7 @@
     // A divider dragged: the tab still shows, so nothing is dropped.
     let stops = 0;
     const explorerStop = api.explorerStop;
-    api.explorerStop = () => (stops++, explorerStop());
+    api.explorerStop = (...args) => (stops++, explorerStop(...args));
     const zones = panels.layout.zones;
     const side = Object.keys(zones).find((z) => JSON.stringify(zones[z].groups).includes('"reference"'));
     const size = zones[side].size;
@@ -149,6 +149,18 @@
     $$(".online-games tbody tr")[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await until(() => game.view.headers.white === "Wall, G.", "Wall's game opened");
     await until(() => caption() === "The position on the board", "the mini board back, got " + caption());
+
+    // ---- Back before the answer came: that lookup is given up.
+    await game.newGame();
+    await until(() => settled() && explorer.current && !explorer.loading, "the start position's tree");
+    await game.playUci("a2a4");
+    await until(() => explorer.loading, "1.a4 being looked up");
+    const stopped = stops;
+    await game.step("back");
+    void explorer.refresh();
+    expect(stops === stopped + 1 && !explorer.loading, "1.a4's lookup given up");
+    await wait(500);
+    expect(settled() && moves().length === 2, "the start position's moves still there, got " + moves());
     await game.newGame();
     for (const m of ["e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4"]) await game.playUci(m);
 

@@ -5,10 +5,11 @@ import type { ExplorerQueryDto } from "../bindings/ExplorerQueryDto";
 import { type ExplorerFilters, parseFilters, parseSource, type ReferenceSource } from "../explorer";
 import { game } from "./game.svelte";
 import { lichess } from "./lichess.svelte";
+import { gameTitle } from "./mini.svelte";
 import { notices } from "./notify.svelte";
 import { panels } from "./panels.svelte";
 import { prefs } from "./prefs.svelte";
-import { gameTitle, reference } from "./reference.svelte";
+import { reference } from "./reference.svelte";
 
 /** Why there's no tree for the position on the board. */
 export type ExplorerProblem =
@@ -98,6 +99,8 @@ class ExplorerStore {
     if (held && !retry && held.asked === this.asked && held.account === lichess.account) return;
     const seq = ++this.#seq;
     if (this.current) {
+      // Back before another position's answer came: that one isn't wanted.
+      if (this.loading) void api.explorerStop(true).catch(() => {});
       this.#settle(null);
       return;
     }

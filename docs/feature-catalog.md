@@ -198,6 +198,7 @@ Two sides of one program:
 | OPEN-13 | Tree statistics inline in notation (game counts next to moves) | CB | P3 | OPEN-01 | |
 | OPEN-14 | Reference tab: moves with "hot" and best players, main variations, top games by rating, mini board | CB | P2 | OPEN-01, DB-13, UI-19 | Done (2026-10-01): the third panel tab, reading the reference database (or the open one, with a note). Moves with Hot (↑/↓) and Best players, the main line and up to 12 lines (a job from ~50,000 games, cached), the top 100 games by average Elo, a view-only mini board. Resizable sections, stacked when narrow. Spec: [workspace-ui.md](workspace-ui.md). Overlaps OPEN-09, which keeps plans and novelties |
 | OPEN-15 | Reference tab sub-tabs: Popularity, Endgames | CB | P3 | OPEN-14 | Ticket T-2 in [workspace-ui.md](workspace-ui.md); ask the user what each shows |
+| OPEN-16 | Plan explorer: where each side's pieces go in the games reaching the position, whenever they get there | CB | P2 | OPEN-14, SRCH-04 | Done (2026-12-25): the fourth panel tab, reading what the Reference tab reads. A tree of piece routes (up to 5 moves) with games and score beside the whole routes, a look-ahead of 1–40 moves of each side (10 by default), a threshold in percent of the most played plan (10 by default), either side's plans or the side to move's. Choosing a plan draws it on the board and lists its 100 strongest games beside a mini board. Counted from the games (a job from ~50,000, cached). How it compares with ChessBase's: [workspace-ui.md](workspace-ui.md) |
 
 ### ENG — Engines & tablebases
 
@@ -238,7 +239,7 @@ Two sides of one program:
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| REF-01 | Player dossier: results, openings per color (tree), score by year, top opponents, best games | CB | P2 | DB-04, SRCH-04 | |
+| REF-01 | Player dossier: results, openings per color (tree), score by year, top opponents, best games | CB | P2 | DB-04, SRCH-04 | Built (2026-12-25): a dialog opened from a player's name in the game header, the game list's menu and the Players list. Overview: results with each colour with average opponent and FIDE performance (as in DB-16: forfeits and opponents without an Elo left out), score by year, the 100 opponents met most, each opening their own dossier. Openings: the player's tree with either colour, by any move order, with the strongest games and a mini board; the score is the player's whoever is to move. Best games: the 100 wins against the strongest opponents. Goes by the name as the database spells it: other spellings are other players until merged (DB-09). `chess-db` `dossier.rs` |
 | REF-02 | **Opponent preparation**: collect games (local + online), per-color repertoire tree, weak lines, recent changes | CB | P2 | REF-01, NET-01 | Main reason club players buy CB |
 | REF-03 | Rating-list import (FIDE) & Elo history graphs | CB | P3 | DB-04 | |
 | REF-04 | Player encyclopedia: photos, bios, titles, FIDE IDs | CB | P5 | REF-03 | Content/licensing problem, not code |
@@ -267,13 +268,51 @@ Two sides of one program:
 |---|---|---|---|---|---|
 | TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M) |
 | TRN-02 | Puzzles from your own mistakes (auto-extracted) | — | P3 | ANL-03 | Strong differentiator |
-| TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | |
+| TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | The Replay training tab, see [TRN-03 replay training](#trn-03-replay-training) |
 | TRN-04 | Training-annotation quiz mode (plays GAME-10 content) | CB | P3 | GAME-10 | |
 | TRN-05 | Endgame trainer: play out positions vs tablebase | FR | P3 | ENG-08 | |
 | TRN-06 | Opening drills (= OPEN-08) | CB | P2 | OPEN-08 | |
 | TRN-07 | Video courses synced to board (ChessBase media format) | CB+FR | P5 | GAME-13 | Content ecosystem. A course's texts, games, databases and positions are read (`docs/courses.md`); its videos and exercises are left to ChessBase |
 | TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | |
 | TRN-09 | Unified spaced-repetition scheduler for all training types | — | P3 | TRN-01, OPEN-08 | |
+
+#### TRN-03 replay training
+
+The Replay training tab, after ChessBase's: guess the moves of the game on
+the main board, for White, Black or both. The rules are in
+`crates/chess-engine/src/training.rs`.
+
+- **It starts by itself:** showing the tab with a game on the board is
+  training; there's no button. A game whose moves are being entered with
+  the tab showing is left alone.
+- **No evaluation bar** while the tab shows. A guess's evaluations are
+  shown once it's made.
+- **Points:** 10 a move. ChessBase doesn't publish its formula, so this one
+  is ours, on winning chances (the scale of the blunder check): the game's
+  move, or one that loses hardly more than it, gets 10; a worse one 1–9; a
+  mistake or blunder 0, with the refutation and another try. The first try
+  decides, and a move that was shown gets none. Until it's found or shown,
+  the right move isn't said anywhere in the tab.
+- **Tactical moves** are positions where one move is far better than any
+  other. **Losing mistakes** turn a playable position into a lost one.
+- **Hints** cost nothing and get clearer: the idea, whether it's forcing,
+  the piece, the square. With Hints on they come by themselves, except in
+  the opening and at a tactical moment (which it says).
+- **Radar board:** the position three moves later, shown by itself in the
+  opening.
+- **Analyse** tries moves on the board; **Calculate** does with the pieces
+  standing still (part of TRN-08). **Read** steps through the comments.
+- **Repertoire** counts the game's variations as right too. Any other move
+  is taken back for another try, without the answer. It goes through every
+  line (a start on OPEN-08; nothing is remembered between sessions).
+- **Saving** adds other guesses and lines as variations, marked "Guessed
+  in training" and "Analysed in training": by that a repertoire opened again
+  leaves them out. A line that goes on where the game ends becomes a comment,
+  so it isn't one more move to guess. Unlike ChessBase it keeps the game's
+  own comments, and Undo takes it out.
+- **Not built:** Talk (spoken comments; the user doesn't want it) and
+  Assisted analysis (coloured squares, a feature of its own in ChessBase).
+  A training lasts until its game is closed; it isn't saved.
 
 ### UI — Board & windows
 

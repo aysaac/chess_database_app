@@ -1,7 +1,7 @@
 //! Player, event, site and annotator lists (DB-04): browse a name table,
 //! show the games of one name, rename a name in every game.
 
-use chess_db::{NameKind, NoProgress, fold, games_with_name};
+use chess_db::{Database, NameKind, NoProgress, fold, games_with_name};
 use tauri::State;
 
 use crate::commands::db::thousands;
@@ -74,12 +74,26 @@ pub async fn show_name_games(
     kind: NameKindDto,
     id: u32,
 ) -> AppResult<DbInfoDto> {
+    limit_to_name(state, handle, kind, move |_| Ok(id)).await
+}
+
+/// Limits the game list to the games of the name `find` gives the id of.
+pub(crate) async fn limit_to_name(
+    state: State<'_, AppState>,
+    handle: u32,
+    kind: NameKindDto,
+    find: impl FnOnce(&Database) -> AppResult<u32> + Send + 'static,
+) -> AppResult<DbInfoDto> {
     let db = state.db(handle)?;
     let table = kind;
     let kind: NameKind = kind.into();
     let (ids, name) = tauri::async_runtime::spawn_blocking(move || {
-        let name = db.lock().expect("db lock").names(kind).get(id).to_owned();
-        games_with_name(&db, kind, id, &NoProgress).map(|ids| (ids, name))
+        let (id, name) = {
+            let db = db.lock().expect("db lock");
+            let id = find(&db)?;
+            (id, db.names(kind).get(id).to_owned())
+        };
+        games_with_name(&db, kind, id, &NoProgress).map(|ids| (ids, name)).map_err(AppError::from)
     })
     .await
     .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))??;

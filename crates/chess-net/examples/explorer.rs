@@ -22,7 +22,9 @@ fn main() -> Result<(), NetError> {
         }
     };
     let fen = args.next().unwrap_or_else(|| START.to_owned());
-    let token = std::env::var("LICHESS_TOKEN").ok().map(|t| Token::new(&t));
+    // Only the players' database wants it.
+    let token =
+        std::env::var("LICHESS_TOKEN").ok().filter(|_| source == Source::Lichess).map(|t| Token::new(&t));
     let query = Query { source, fen, speeds: Vec::new(), ratings: Vec::new() };
     let explorer = Explorer::new(&Client::new());
     match explorer.lookup(&query, token.as_ref(), &|| false)? {
