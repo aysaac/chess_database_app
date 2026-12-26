@@ -643,18 +643,25 @@ class DbStore {
   async compact() {
     const info = this.info;
     if (!info) return;
+    // Another database may be opened during any of the waits.
+    const gone = () => this.info?.handle !== info.handle;
     try {
       const done = await jobs.waitFor(await api.compactDb(info.handle));
-      if (this.info?.handle !== info.handle) return;
+      if (gone()) return;
+      const after = await api.dbInfo(info.handle);
+      if (gone()) return;
       this.quickText = "";
-      this.info = await api.dbInfo(info.handle);
+      this.info = after;
       this.order = null;
       this.filterVersion++;
       this.listVersion++;
       await game.refreshSources();
       // The warnings' game ids were renumbered too.
-      if (this.importReport) this.importReport = await api.importReport(info.handle);
-      if (done.state === "done") void this.ensureIndex();
+      if (!gone() && this.importReport) {
+        const report = await api.importReport(info.handle);
+        if (!gone()) this.importReport = report;
+      }
+      if (!gone() && done.state === "done") void this.ensureIndex();
     } catch (e) {
       notices.error(e);
     }
@@ -809,7 +816,8 @@ class DbStore {
       this.#importJobs.add(id);
       const done = await jobs.waitFor(id);
       this.#importJobs.delete(id);
-      if (this.info?.handle === handle) this.importReport = await api.importReport(handle);
+      const report = await api.importReport(handle);
+      if (this.info?.handle === handle) this.importReport = report;
       await this.refresh();
       if (this.sort.key !== "id") await this.setSort(this.sort, true);
       void this.ensureIndex();

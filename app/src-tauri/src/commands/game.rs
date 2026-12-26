@@ -535,13 +535,15 @@ pub(crate) fn save(
     mode: SaveModeDto,
     handle: Option<u32>,
 ) -> AppResult<GameViewDto> {
-    let (game, source, home) =
-        state.with_session(session, |s| Ok((s.editor.game().clone(), s.source, s.home.clone())))?;
+    let (game, revision, source, home) = state.with_session(session, |s| {
+        Ok((s.editor.game().clone(), s.editor.revision(), s.source, s.home.clone()))
+    })?;
     // Called under the lock the game was written in: a compaction after that
     // finds the tab with its game's number, and maps it.
     let saved = |source: (u32, GameId), home: Option<GameHome>| {
         state.with_session(session, |s| {
-            s.editor.mark_saved();
+            // Not what was edited while this waited for the database.
+            s.editor.mark_saved_at(revision);
             s.source = Some(source);
             s.home = home;
             Ok(game_view(session, s, true))
@@ -702,6 +704,42 @@ mod tests {
                 SaveModeDto::New => assert_eq!((games, source), (vec![b.clone(), c, b], Some(2))),
             }
             assert_eq!(state.with_session(tab, |s| Ok(s.source)).unwrap().map(|s| s.1), source);
+        }
+    }
+
+    /// What's edited while a save waits for the database isn't in it, so the
+    /// tab still has unsaved changes.
+    #[test]
+    fn an_edit_while_a_save_waits_stays_unsaved() {
+        for mode in [SaveModeDto::Replace, SaveModeDto::New] {
+            let dir = tempfile::tempdir().unwrap();
+            let state = AppState::default();
+            let handle =
+                state.add_db(Database::create(&dir.path().join("Busy")).unwrap(), crate::state::DbUse::List);
+            let db = state.db(handle).unwrap();
+            db.lock().unwrap().append(&Game::default()).unwrap();
+            let tab = open(&state, None, handle, 0, None).unwrap().session;
+            let edit = |event: &str| {
+                let headers = Headers { event: event.into(), ..Headers::default() };
+                state
+                    .with_session(tab, |s| {
+                        s.editor.set_headers(headers);
+                        Ok(())
+                    })
+                    .unwrap();
+            };
+            edit("first");
+            let view = std::thread::scope(|threads| {
+                let busy = db.lock().unwrap();
+                let saving = threads.spawn(|| save(&state, tab, mode, None).unwrap());
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                edit("second");
+                drop(busy);
+                saving.join().unwrap()
+            });
+            let db = db.lock().unwrap();
+            let stored = db.read_game(db.count() - 1).unwrap().headers.event;
+            assert_eq!((stored.as_str(), view.headers.event.as_str(), view.dirty), ("first", "second", true));
         }
     }
 

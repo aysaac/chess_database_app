@@ -296,6 +296,43 @@
     await db.clearFilter();
   };
 
+  /** Another database opened while a compaction's answers are slow to come: it stays the one shown, with no report. */
+  const switchMeanwhile = async () => {
+    for (const which of ["dbInfo", "importReport"]) {
+      await db.createAt(OUT + "/From " + which + ".chessdb");
+      await db.importFrom(ROOT + "/testdata/pgn/malformed.pgn");
+      await settled();
+      await until(() => db.importReport, "the import's warnings");
+      const { handle } = db.info;
+      await api.setDeleted(handle, [0], true);
+      const real = api[which];
+      let asked = 0;
+      let answered = 0;
+      api[which] = async (h) => {
+        const answer = await real(h);
+        if (h === handle) {
+          asked++;
+          await wait(2500);
+          answered++;
+        }
+        return answer;
+      };
+      try {
+        const compacted = db.compact();
+        await until(() => asked, "the compaction asks: " + which);
+        await db.createAt(OUT + "/To " + which + ".chessdb");
+        const now = db.info.handle;
+        expect(now !== handle, "another database");
+        await compacted;
+        await until(() => answered === asked, "every late answer");
+        await wait(200);
+        same([db.info?.handle, db.importReport], [now, null], "the database opened meanwhile, after " + which);
+      } finally {
+        api[which] = real;
+      }
+    }
+  };
+
   try {
     await log("start");
     await db.createAt(OUT + "/Marks.chessdb");
@@ -466,6 +503,7 @@
     await until(() => db.info.marks === 0 && !column(), "no mark and no column left");
     await closePicker();
     await slowReload();
+    await switchMeanwhile();
     await twoWindows();
     await log("done");
   } catch (e) {

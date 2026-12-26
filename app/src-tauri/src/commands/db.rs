@@ -646,8 +646,12 @@ pub async fn set_deleted(
     deleted: bool,
 ) -> AppResult<()> {
     let db = state.db(handle)?;
-    crate::commands::sync::note_local_edits(&state, handle, &ids);
-    db.lock().expect("db lock").set_deleted_many(&ids, deleted)?;
+    let path = state.list_path(handle);
+    let mut db = db.lock().expect("db lock");
+    if let Some(path) = path {
+        crate::commands::sync::note_local_edits_in(&state, &path, &mut db, &ids);
+    }
+    db.set_deleted_many(&ids, deleted)?;
     Ok(())
 }
 
