@@ -690,7 +690,7 @@
     role="menu"
     tabindex="-1"
     style:left="{menu.x}px"
-    style:top="{Math.min(menu.y, window.innerHeight - 360)}px"
+    style:top="{Math.min(menu.y, window.innerHeight - 400)}px"
     onmousedown={(e) => e.stopPropagation()}
     onkeydown={(e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
