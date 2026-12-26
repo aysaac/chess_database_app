@@ -10,7 +10,7 @@
 
 use std::sync::Mutex;
 
-use crate::{Database, DbError, GameId, Progress};
+use crate::{Database, DbError, GameId, GameRow, Progress};
 
 /// Games per commit to the target, and per read lock on the source.
 const CHUNK: usize = 2_000;
@@ -102,6 +102,118 @@ pub fn copy_listed(
     Ok(summary)
 }
 
+/// What [`copy_games_once`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnceSummary {
+    pub copy: CopySummary,
+    /// Games left out because `target` already holds a copy of them (by
+    /// origin), or because they were asked for twice.
+    pub already_there: u64,
+    /// Of those, how many differ from the original now: changed there, or
+    /// edited in `target`. Left as they are.
+    pub differ: u64,
+}
+
+/// Passes cancellation on and nothing else: [`copy_games_once`] reports its
+/// own progress.
+struct CancelOnly<'a>(&'a dyn Progress);
+
+impl Progress for CancelOnly<'_> {
+    fn report(&self, _: u64, _: u64) {}
+    fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
+/// Whether `source`'s game `id` and `target`'s game `there` differ: the
+/// stored bytes or what the list shows (medals and the deleted mark aside).
+fn differs(source: &Database, id: GameId, target: &Database, there: GameId) -> Result<bool, DbError> {
+    if source.read_blob(id)? != target.read_blob(there)? {
+        return Ok(true);
+    }
+    // Not what the index adds (the opening), nor medals or the deleted mark.
+    let plain = |r: GameRow| GameRow {
+        id: 0,
+        deleted: false,
+        medals: Default::default(),
+        marks: Default::default(),
+        opening: None,
+        ..r
+    };
+    Ok(plain(source.row(id)?) != plain(target.row(there)?))
+}
+
+/// [`copy_games`] for a collecting database (DB-14's clip): a game that
+/// `target` already holds a live copy of, which names the game's permanent
+/// id as its origin, isn't copied again, nor is one asked for twice. A copy
+/// is never overwritten: it may have been edited in `target`, and nothing
+/// says which side changed. A copy marked as deleted in `target` doesn't
+/// count, so the game can be added again. The caller must keep other
+/// writers to `target` out meanwhile.
+///
+/// `ids` were chosen when `source` had been compacted `compactions` times
+/// ([`Database::compactions`]); if it was since, they may name other games,
+/// and nothing is copied. Works in chunks, with the databases unlocked and
+/// cancellation checked between them.
+pub fn copy_games_once(
+    source: &Mutex<Database>,
+    ids: &[GameId],
+    compactions: u64,
+    target: &Mutex<Database>,
+    progress: &dyn Progress,
+) -> Result<OnceSummary, DbError> {
+    if std::ptr::eq(source, target) {
+        return Err(DbError::Invalid("the games are already in this database".into()));
+    }
+    let present = target.lock().expect("db lock").live_games_by_origin()?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = OnceSummary::default();
+    let total = ids.len() as u64;
+    let mut done = 0;
+    for chunk in ids.chunks(CHUNK) {
+        if progress.is_cancelled() {
+            out.copy.cancelled = true;
+            break;
+        }
+        let mut fresh = Vec::with_capacity(chunk.len());
+        {
+            let db = source.lock().expect("db lock");
+            db.check_numbering(compactions)?;
+            for &id in chunk {
+                // A game marked as deleted is left to `copy`, which counts it.
+                if db.record(id)?.is_deleted() {
+                    fresh.push(id);
+                    continue;
+                }
+                let uid = db.uid(id)?;
+                if !seen.insert(uid) {
+                    out.already_there += 1;
+                    continue;
+                }
+                match present.get(&uid) {
+                    None => fresh.push(id),
+                    Some(&there) => {
+                        out.already_there += 1;
+                        if differs(&db, id, &target.lock().expect("db lock"), there)? {
+                            out.differ += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let part = copy_listed(source, &fresh, compactions, target, true, &CancelOnly(progress))?;
+        out.copy.copied.extend(part.copied);
+        out.copy.skipped_deleted += part.skipped_deleted;
+        out.copy.cancelled |= part.cancelled;
+        if part.cancelled {
+            break;
+        }
+        done += chunk.len() as u64;
+        progress.report(done, total);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -152,6 +264,60 @@ mod tests {
             assert!(!a.deleted);
         }
         assert_eq!(src.count(), n, "the source is unchanged");
+    }
+
+    #[test]
+    fn a_game_is_not_added_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = fixture_db(dir.path(), "Source");
+        let target = Mutex::new(Database::create(&dir.path().join("Clip")).unwrap());
+        let once = |ids: &[GameId]| {
+            let compactions = source.lock().unwrap().compactions();
+            copy_games_once(&source, ids, compactions, &target, &NoProgress).unwrap()
+        };
+
+        let first = once(&[0, 1, 1, 2]);
+        assert_eq!((first.copy.copied, first.already_there), (vec![0, 1, 2], 1), "asked for twice");
+        let again = once(&[2, 3, 0]);
+        assert_eq!((again.copy.copied, again.already_there), (vec![3], 2), "0 and 2 are there");
+        assert_eq!(again.differ, 0);
+        assert_eq!(target.lock().unwrap().count(), 4);
+
+        // Taking a copy out (marked as deleted) lets the game come back.
+        target.lock().unwrap().set_deleted(0, true).unwrap();
+        let back = once(&[0]);
+        assert_eq!((back.copy.copied, back.already_there), (vec![0], 0));
+        assert_eq!(target.lock().unwrap().count(), 5);
+
+        // A game changed in the source since, or edited in the clip, is left alone.
+        let mut g = source.lock().unwrap().read_game(2).unwrap();
+        g.headers.white = "Changed".into();
+        source.lock().unwrap().replace(2, &g).unwrap();
+        let kept = once(&[2, 3]);
+        assert_eq!((kept.already_there, kept.differ, kept.copy.copied.len()), (2, 1, 0));
+        assert_ne!(target.lock().unwrap().read_game(2).unwrap().headers.white, "Changed");
+        assert_eq!(target.lock().unwrap().count(), 5);
+
+        // A game marked as deleted in the source is counted as such.
+        source.lock().unwrap().set_deleted(4, true).unwrap();
+        let gone = once(&[4]);
+        assert_eq!((gone.copy.skipped_deleted, gone.already_there), (1, 0));
+        assert!(copy_games_once(&target, &[0], 0, &target, &NoProgress).is_err());
+        // Ids chosen before a compaction of the source aren't used.
+        let before = source.lock().unwrap().compactions();
+        assert!(copy_games_once(&source, &[0], before + 1, &target, &NoProgress).is_err());
+        // Cancelled before the first chunk: nothing happens.
+        struct Stop;
+        impl Progress for Stop {
+            fn report(&self, _: u64, _: u64) {}
+            fn is_cancelled(&self) -> bool {
+                true
+            }
+        }
+        let n = target.lock().unwrap().count();
+        let stopped = copy_games_once(&source, &[3], before, &target, &Stop).unwrap();
+        assert!(stopped.copy.cancelled && stopped.copy.copied.is_empty());
+        assert_eq!(target.lock().unwrap().count(), n);
     }
 
     #[test]

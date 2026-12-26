@@ -59,7 +59,7 @@ export async function inDocuments(name = ""): Promise<string | undefined> {
 
 /** Rows of the list: as a menu, dialog or drag took them (`selectionOf`), or of the list as it is now. */
 export type Rows = Ranges | ListSelectionDto;
-const rowCount = (rows: Rows) => count(Array.isArray(rows) ? rows : rows.ranges);
+export const rowCount = (rows: Rows) => count(Array.isArray(rows) ? rows : rows.ranges);
 
 class DbStore {
   #info = $state<DbInfoDto | null>(null);
@@ -667,6 +667,26 @@ class DbStore {
     }
   }
 
+  /**
+   * After a job renumbered games (DB-14's emptying of the clip): the list of
+   * `handle`, if it is the one shown, starts again, and the open games, in
+   * any database, follow their new ids.
+   */
+  async renumbered(handle: number | null) {
+    if (handle === null || this.info?.handle !== handle) {
+      await game.refreshSources();
+      return;
+    }
+    const after = await api.dbInfo(handle);
+    if (this.info?.handle !== handle) return;
+    this.quickText = "";
+    this.info = after;
+    this.order = null;
+    this.filterVersion++;
+    this.listVersion++;
+    await game.refreshSources();
+  }
+
   /** Closes the open database (the game on the board stays). */
   close(): Promise<void> {
     return this.#inTurn(() => this.#close());
@@ -1089,6 +1109,11 @@ class DbStore {
       notices.error(e);
       return null;
     }
+  }
+
+  /** Starts adding the selected rows to the clip database (DB-14); resolves with the job. */
+  clipRows(rows: Rows): Promise<number> {
+    return this.onRows(rows, (h, sel) => api.clipAddRows(h, sel));
   }
 
   /** Asks where to create a database, then copies or moves the selected rows into it. */

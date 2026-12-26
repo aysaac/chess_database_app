@@ -2,6 +2,7 @@ pub mod batch;
 pub mod book;
 pub mod check;
 pub mod chessbase;
+pub mod clip;
 pub mod clipboard;
 pub mod course;
 pub mod cross;

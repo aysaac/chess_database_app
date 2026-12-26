@@ -416,8 +416,14 @@ pub(crate) fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
 /// The format version and id in `dir`'s `db.meta`, if it's a database this
 /// version can open.
 pub(crate) fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
-    let meta =
-        std::fs::read_to_string(dir.join(META_FILE)).map_err(|_| DbError::NotADatabase(dir.to_path_buf()))?;
+    // Only a missing or unreadable-as-text `db.meta` says it isn't a
+    // database; a permission or sharing error is an error to report.
+    let meta = std::fs::read_to_string(dir.join(META_FILE)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData => {
+            DbError::NotADatabase(dir.to_path_buf())
+        }
+        _ => DbError::Io(e),
+    })?;
     let mut lines = meta.lines();
     let version = lines
         .next()
@@ -1830,6 +1836,36 @@ impl Database {
         // The last entry for an id wins, as in `origin`; an entry for an id
         // no committed game has is left out.
         Ok(entries.into_iter().filter_map(|(id, origin)| Some((origin, *slots.get(&id)?))).collect())
+    }
+
+    /// Like [`games_by_origin`](Self::games_by_origin), but for the live
+    /// games only, and every origin's last live game: a restored older copy
+    /// beside a deleted newer one still counts.
+    pub fn live_games_by_origin(&self) -> Result<HashMap<GameUid, GameId>, DbError> {
+        let entries = self.origins.all()?;
+        if entries.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut origin_of = HashMap::with_capacity(entries.len());
+        for (id, origin) in entries {
+            origin_of.insert(id, origin);
+        }
+        let mut out = HashMap::new();
+        let mut start = 0;
+        while start < self.count {
+            let n = (self.count - start).min(64 * 1024);
+            for (slot, (uid, rec)) in
+                (start..).zip(self.ids.range(start, n)?.into_iter().zip(self.records(start, n)?))
+            {
+                if !rec.is_deleted()
+                    && let Some(&origin) = origin_of.get(&uid)
+                {
+                    out.insert(origin, slot);
+                }
+            }
+            start += n;
+        }
+        Ok(out)
     }
 
     // ---- integrity check and repair (DB-12, `crate::check`) ---------------

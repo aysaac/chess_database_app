@@ -117,8 +117,9 @@ pub(crate) fn peek<T>(
     f: impl FnOnce(&Database) -> AppResult<T>,
 ) -> AppResult<T> {
     let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if let Some(handle) = state.find_db(&path) {
-        let db = state.db(handle)?;
+    // Also a database a job or the app (the clip, DB-14) holds open: a
+    // second `Database` would fail on its lock.
+    if let Some(db) = state.open_db_at(&path) {
         let db = db.lock().expect("db lock");
         return f(&db);
     }
@@ -583,7 +584,9 @@ pub async fn compact_db(app: AppHandle, state: State<'_, AppState>, handle: u32)
         ));
     }
     state.clear_filter(handle);
+    let clip_writing = state.clip_writing(&db);
     Ok(state.jobs.spawn("compact", "Compacting the database", move |ctx| {
+        let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
         let summary = compact(&app.state::<AppState>(), handle, &db, ctx).map_err(to_job_error)?;
         let mb = |b: u64| format!("{:.1} MB", b as f64 / 1e6);
         let games = match summary.removed {
@@ -611,6 +614,9 @@ pub async fn export_pgn(
     ids: Option<Vec<u32>>,
 ) -> AppResult<u64> {
     let db = state.db(handle)?;
+    // The ids are those of the database as it is now; a compaction while the
+    // job waits for the clip (DB-14) would renumber them.
+    let compactions = db.lock().expect("db lock").compactions();
     let ids = match ids {
         Some(ids) => Some(ids),
         None => {
@@ -632,7 +638,13 @@ pub async fn export_pgn(
     };
     let path = PathBuf::from(path);
     let label = format!("Exporting {}", file_label(&path));
+    let clip_writing = state.clip_writing(&db);
     Ok(state.jobs.spawn("export", label, move |ctx| {
+        // Reading the clip: not while it is being emptied (DB-14).
+        let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
+        if clip_writing.is_some() && db.lock().expect("db lock").compactions() != compactions {
+            return Err(JobError::failed("the games were renumbered meanwhile: select them again"));
+        }
         let n = export_db(&db, ids, &path, ctx).map_err(to_job_error)?;
         Ok(format!("Exported {} games to {}", thousands(n), file_label(&path)))
     }))
@@ -737,7 +749,7 @@ pub(crate) fn row_ids(
 }
 
 /// `1 game`, `1,234 games`.
-fn games(n: u64) -> String {
+pub(crate) fn games(n: u64) -> String {
     if n == 1 { "1 game".to_owned() } else { format!("{} games", thousands(n)) }
 }
 
@@ -789,7 +801,10 @@ pub async fn copy_games(
     let moving = mode == CopyModeDto::Move;
     let label =
         format!("{} {} to {name}", if moving { "Moving" } else { "Copying" }, games(listed.ids.len() as u64));
+    // Reading from or writing to the clip: not while it is emptied (DB-14).
+    let clip_writing = state.clip_writing(&source).or_else(|| state.clip_writing(&dest));
     Ok(state.jobs.spawn("copy", label, move |ctx| {
+        let _clip = clip_writing.as_ref().map(|w| w.lock().expect("clip writing lock"));
         // In a server copy an origin is the game's id on the server.
         let (ids, compactions) = (&listed.ids, listed.compactions);
         let compacted = |e| match e {

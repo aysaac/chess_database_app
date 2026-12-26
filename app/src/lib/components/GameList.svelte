@@ -18,6 +18,7 @@
   import { drag, type GamesDrag } from "../stores/drag.svelte";
   import { game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
+  import { clip } from "../stores/clip.svelte";
   import { onboarding } from "../stores/onboarding.svelte";
   import { online } from "../stores/online.svelte";
   import CopyGamesDialog from "./CopyGamesDialog.svelte";
@@ -689,7 +690,7 @@
     role="menu"
     tabindex="-1"
     style:left="{menu.x}px"
-    style:top="{Math.min(menu.y, window.innerHeight - 360)}px"
+    style:top="{Math.min(menu.y, window.innerHeight - 400)}px"
     onmousedown={(e) => e.stopPropagation()}
     onkeydown={(e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -708,6 +709,9 @@
     </button>
     <button role="menuitem" onclick={() => { menu = null; copyDialog = { rows: db.selectionOf(picked), mode: "move" }; }}>
       Move {pickedCount > 1 ? what : "game"} to database…
+    </button>
+    <button role="menuitem" onclick={() => { menu = null; void clip.addRows(db.selectionOf(picked)); }}>
+      Add {pickedCount > 1 ? what : "game"} to the clip
     </button>
     <button role="menuitem" onclick={() => { menu = null; lichess.exportDialog = { rows: db.selectionOf(picked) }; }}>
       Send {pickedCount > 1 ? what : "game"} to a Lichess study…
