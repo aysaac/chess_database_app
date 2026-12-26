@@ -13,6 +13,8 @@ pub mod drop;
 pub mod explorer;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
+/// Marks on games (DB-11).
+pub mod mark;
 /// Material search (SRCH-06).
 pub mod material;
 /// Medals on games (GAME-11).
@@ -33,6 +35,7 @@ use chess_jobs::{JobState, JobStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::dto::mark::{MarkDto, mark_dtos, mark_set};
 use crate::dto::medal::{MedalDto, medal_dtos, medal_set};
 use crate::error::AppError;
 use crate::settings::{DbView, FilterStep};
@@ -61,6 +64,8 @@ pub struct DbInfoDto {
     pub generation: u64,
     /// Games with medals (GAME-11): the list has a column for them if any do.
     pub medals: u32,
+    /// Games with marks (DB-11), likewise.
+    pub marks: u32,
 }
 
 /// The reference database (DB-13) from the settings.
@@ -119,7 +124,7 @@ impl From<&DbView> for DbViewDto {
             _ => None,
         };
         DbViewDto {
-            sort: v.sort,
+            sort: v.sort(),
             columns: v.columns.clone(),
             filter: v.filter.as_ref().map(|f| f.description.clone()),
             quick_text,
@@ -151,6 +156,7 @@ impl DbInfoDto {
             events: info.events,
             size_bytes: info.size_bytes,
             medals: info.medals,
+            marks: info.marks,
         }
     }
 }
@@ -181,6 +187,7 @@ pub struct GameRowDto {
     pub opening: String,
     pub opening_eco: String,
     pub medals: Vec<MedalDto>,
+    pub marks: Vec<MarkDto>,
 }
 
 impl From<GameRow> for GameRowDto {
@@ -207,6 +214,7 @@ impl From<GameRow> for GameRowDto {
             opening: r.opening.map(|o| o.name.to_owned()).unwrap_or_default(),
             opening_eco: r.opening.map(|o| o.eco.to_owned()).unwrap_or_default(),
             medals: medal_dtos(r.medals),
+            marks: mark_dtos(r.marks),
         }
     }
 }
@@ -217,6 +225,9 @@ impl From<GameRow> for GameRowDto {
 pub struct GamePage {
     pub total: u32,
     pub offset: u32,
+    /// Which game is on which row, to send back with a selection
+    /// (`ListSelectionDto`); it changes when rows become other games.
+    pub order: String,
     pub rows: Vec<GameRowDto>,
 }
 
@@ -292,11 +303,17 @@ pub struct SearchPageDto {
 /// Selected rows of the game list as shown: `[start, end)` row ranges in
 /// `sort` order, of the filtered list when a filter is active. A selection
 /// of a million rows is still a few numbers over IPC (DB-06, QOL-04).
+/// Another window can sort, filter or compact the same database, so it says
+/// which order its rows are of; with another by now, commands fail with
+/// `listChanged` rather than act on other games.
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ListSelectionDto {
     pub sort: SortSpecDto,
+    /// `GamePage::order` of the rows on screen; null (none were loaded) is
+    /// refused.
+    pub order: Option<String>,
     pub ranges: Vec<(u32, u32)>,
 }
 
@@ -417,6 +434,7 @@ pub enum SortKeyDto {
     Result,
     Eco,
     Plies,
+    Marks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -441,6 +459,7 @@ impl From<SortSpecDto> for SortSpec {
             SortKeyDto::Result => SortKey::Result,
             SortKeyDto::Eco => SortKey::Eco,
             SortKeyDto::Plies => SortKey::Plies,
+            SortKeyDto::Marks => SortKey::Marks,
         };
         SortSpec::new(key, s.descending)
     }
@@ -1055,6 +1074,8 @@ pub struct HeaderQueryDto {
     pub skip_deleted: bool,
     /// Games with at least one of these medals (GAME-11).
     pub medals: Vec<MedalDto>,
+    /// Games with at least one of these marks (DB-11).
+    pub marks: Vec<MarkDto>,
 }
 
 impl From<HeaderQueryDto> for HeaderQuery {
@@ -1089,6 +1110,7 @@ impl From<HeaderQueryDto> for HeaderQuery {
             annotated_only: d.annotated_only,
             skip_deleted: d.skip_deleted,
             medals: medal_set(&d.medals),
+            marks: mark_set(&d.marks),
         }
     }
 }

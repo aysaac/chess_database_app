@@ -4,8 +4,9 @@
   import { onMount, untrack } from "svelte";
   import { batchEstimate } from "../batch";
   import type { BatchGamesDto } from "../bindings/BatchGamesDto";
+  import type { ListSelectionDto } from "../bindings/ListSelectionDto";
   import { formatCount } from "../format";
-  import { count, type Ranges } from "../selection";
+  import { count } from "../selection";
   import { analysis } from "../stores/analysis.svelte";
   import { batch } from "../stores/batch.svelte";
   import { db } from "../stores/db.svelte";
@@ -13,11 +14,11 @@
   import Modal from "./Modal.svelte";
 
   /** The rows selected in the list; null when opened from the ribbon. */
-  let { ranges, onClose }: { ranges: Ranges | null; onClose: () => void } = $props();
+  let { rows, onClose }: { rows: ListSelectionDto | null; onClose: () => void } = $props();
 
   // Copied once: the props are live, and the list's selection can change.
-  const selection = untrack(() => db.selectionOf(ranges));
-  const selected = untrack(() => (ranges ? count(ranges) : 0));
+  const selection = untrack(() => $state.snapshot(rows));
+  const selected = selection ? count(selection.ranges) : 0;
 
   const n = (games: number) => `${formatCount(games)} ${games === 1 ? "game" : "games"}`;
   type Scope = BatchGamesDto["kind"];

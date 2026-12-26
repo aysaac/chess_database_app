@@ -225,7 +225,7 @@
     const recent = await api.recentDatabases();
     expect(recent[0].name === "source" && recent[1].name === "clip", "clip remembered second: " + recent.map((r) => r.name));
     // Copying into the same database is refused.
-    const same = await api.copyGames(source, { sort: db.sort, ranges: [[0, 1]] }, db.info.path, false, "copy").then(
+    const same = await api.copyGames(source, db.selectionOf([[0, 1]]), db.info.path, false, "copy").then(
       () => "",
       (e) => e.message,
     );

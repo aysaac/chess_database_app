@@ -2,11 +2,15 @@
   import { onMount, untrack } from "svelte";
   import { api, isAppError } from "../api";
   import type { GameRowDto } from "../bindings/GameRowDto";
+  import type { ListSelectionDto } from "../bindings/ListSelectionDto";
+  import type { MarkDto } from "../bindings/MarkDto";
   import type { MedalDto } from "../bindings/MedalDto";
   import type { SortKeyDto } from "../bindings/SortKeyDto";
   import type { CopyModeDto } from "../bindings/CopyModeDto";
   import { hasDossier } from "../dossier";
   import { formatCount, resultLabel } from "../format";
+  import { MARKS, changeMarks, markColor } from "../marks";
+  import { MEDALS } from "../medals";
   import { contains, count, normalize, span, toggle, type Ranges } from "../selection";
   import { batch } from "../stores/batch.svelte";
   import { db } from "../stores/db.svelte";
@@ -18,8 +22,9 @@
   import { online } from "../stores/online.svelte";
   import CopyGamesDialog from "./CopyGamesDialog.svelte";
   import FilterBar from "./FilterBar.svelte";
+  import MarkBadges from "./MarkBadges.svelte";
   import MedalMarks from "./MedalMarks.svelte";
-  import MedalPicker from "./MedalPicker.svelte";
+  import TagPicker from "./TagPicker.svelte";
 
   const ROW = 26;
   const PAGE = 200;
@@ -67,6 +72,8 @@
     { id: "plies", key: "plies", label: "Moves", name: "Moves", num: true, min: 50 },
     // Only in a database whose games have some (GAME-11).
     { id: "medals", key: null, label: "Medals", name: "Medals", min: 66 },
+    // Likewise (DB-11).
+    { id: "marks", key: "marks", label: "Marks", name: "Marks", title: "Sort by your marks: colours, then flags", min: 76 },
     {
       id: "flags",
       key: null,
@@ -88,6 +95,7 @@
     ["result"],
     ["date"],
     ["whiteElo", "blackElo"],
+    ["marks"],
     ["medals"],
     ["event"],
     ["id"],
@@ -107,7 +115,7 @@
   const shown = $derived.by(() => {
     // The rows' padding and the scrollbar.
     const room = listW - 16 - 14;
-    const some = db.info?.medals ? columns : columns.filter((c) => c.id !== "medals");
+    const some = columns.filter((c) => (c.id !== "medals" && c.id !== "marks") || db.info?.[c.id]);
     if (listW <= 0) return some;
     const keep = new Set<string>();
     let used = 0;
@@ -139,7 +147,9 @@
   let anchor: number | null = null;
   let menu = $state<{ x: number; y: number; row: GameRowDto } | null>(null);
   /** The medals of the rows it was opened on (GAME-11); the cursor row's show as on. */
-  let medalMenu = $state<{ x: number; y: number; ranges: Ranges; medals: MedalDto[]; label: string } | null>(null);
+  let medalMenu = $state<{ x: number; y: number; rows: ListSelectionDto; medals: MedalDto[]; label: string } | null>(null);
+  /** The same for their marks (DB-11). */
+  let markMenu = $state<{ x: number; y: number; rows: ListSelectionDto; marks: MarkDto[]; label: string } | null>(null);
   let headMenu = $state<{ x: number; y: number; column: Column } | null>(null);
   /** Id of the column whose edge is being dragged. */
   let resizing = $state<string | null>(null);
@@ -190,7 +200,7 @@
     menu = null;
     headMenu = { x: e.clientX, y: e.clientY, column };
   }
-  let copyDialog = $state<{ ranges: Ranges; mode: CopyModeDto } | null>(null);
+  let copyDialog = $state<{ rows: ListSelectionDto; mode: CopyModeDto } | null>(null);
   const pickedCount = $derived(count(picked));
 
   let cache = new Map<number, GameRowDto[]>();
@@ -265,17 +275,23 @@
     cache = new Map();
     loading = new Set();
     if (!sameList) {
-      selected = null;
-      picked = [];
-      anchor = null;
-      medalMenu = null;
+      forgetRows();
       virtualTop = 0;
       if (viewport) viewport.scrollTop = 0;
-      // Row numbers now mean other games.
-      game.listIndex = null;
     }
     cacheVersion++;
   });
+
+  /** Row numbers now mean other games: lets go of the ones it has. */
+  function forgetRows() {
+    selected = null;
+    picked = [];
+    anchor = null;
+    menu = null;
+    medalMenu = null;
+    markMenu = null;
+    game.forgetRows();
+  }
 
   // Fetch pages for the visible window.
   $effect(() => {
@@ -291,10 +307,22 @@
   async function load(handle: number, p: number) {
     const key = cacheKey;
     const sort = { ...db.sort };
-    loading.add(p);
+    const among = loading;
+    among.add(p);
     try {
       const page = await api.listGames(handle, sort, p * PAGE, PAGE);
-      if (key !== cacheKey) return;
+      if (key !== cacheKey || among !== loading) return;
+      if (db.order !== null && page.order !== db.order) {
+        // The rows are other games than those on screen: a game was edited,
+        // or another window sorted, filtered or compacted the database. This
+        // page is the first of the new order; the others are asked for again.
+        forgetRows();
+        cache = new Map();
+        stale = new Map();
+        loading = new Set();
+        if (page.total !== total) void db.refresh();
+      }
+      db.order = page.order;
       cache.set(p, page.rows);
       if (cache.size > MAX_CACHED_PAGES) cache.delete(cache.keys().next().value!);
       cacheVersion++;
@@ -306,7 +334,7 @@
         db.failed(handle, e);
       }
     } finally {
-      loading.delete(p);
+      among.delete(p);
     }
   }
 
@@ -346,7 +374,7 @@
     const one = n === 1 ? rowAt(picked[0][0]) : undefined;
     return {
       handle: db.info.handle,
-      ranges: $state.snapshot(picked),
+      rows: db.selectionOf(picked),
       count: n,
       label: one ? players(one) : n === 1 ? "1 game" : `${formatCount(n)} games`,
     };
@@ -382,13 +410,13 @@
   }
 
   /** The rows the menu and Delete act on: the selection if it has `index`, else that row alone. */
-  function rowsFor(index: number): Ranges {
+  function rowsFor(index: number): ListSelectionDto {
     if (!contains(picked, index)) {
       picked = [[index, index + 1]];
       anchor = index;
     }
     selected = index;
-    return $state.snapshot(picked);
+    return db.selectionOf(picked);
   }
 
   function openMenuAt(index: number, x: number, y: number) {
@@ -399,7 +427,14 @@
 
   /** Opens a row's game; `newTab` (Ctrl) opens it next to the current one. */
   async function openRow(row: GameRowDto | undefined, index: number, newTab = false) {
-    if (row && db.info) await game.open(db.info.handle, row.id, index, newTab ? "tab" : "auto");
+    if (!row || !db.info) return;
+    // The number of a row on screen is another game's once another window
+    // compacted the database; the list then loads again.
+    // `rowAt` says so itself, unless the list is already too short to ask.
+    if (index >= db.listTotal) return db.sayListChanged();
+    const now = await db.rowAt(index);
+    if (now && now.id !== row.id) db.sayListChanged();
+    else if (now && db.info) await game.open(db.info.handle, row.id, index, newTab ? "tab" : "auto");
   }
 
   // Follow next/previous game (opened from the board) in the list. A game
@@ -493,6 +528,8 @@
     <span class="cell num">{Math.ceil(row.plies / 2)}</span>
   {:else if c.id === "medals"}
     <span class="cell"><MedalMarks medals={row.medals} /></span>
+  {:else if c.id === "marks"}
+    <span class="cell"><MarkBadges marks={row.marks} /></span>
   {:else if c.id === "flags"}
     <span class="cell flags">{flags(row)}</span>
   {/if}
@@ -571,12 +608,15 @@
     <div class="window" style:height="{viewH}px">
       <div style:transform="translateY({-offset}px)">
         {#each visible as { index, row } (index)}
+          {@const color = row && markColor(row.marks)}
           <div
             class="row"
             class:selected={contains(picked, index)}
             class:cursor={selected === index && pickedCount > 1}
             class:deleted={row?.deleted}
             class:open={row && isOpen(row)}
+            class:marked={color}
+            style:--mark={color ? `var(--mark-${color})` : null}
             role="row"
             aria-selected={contains(picked, index)}
             tabindex="-1"
@@ -649,7 +689,7 @@
     role="menu"
     tabindex="-1"
     style:left="{menu.x}px"
-    style:top="{Math.min(menu.y, window.innerHeight - 330)}px"
+    style:top="{Math.min(menu.y, window.innerHeight - 360)}px"
     onmousedown={(e) => e.stopPropagation()}
     onkeydown={(e) => {
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -663,16 +703,16 @@
     <button role="menuitem" onclick={() => { openRow(row, selected ?? 0); menu = null; }}>Open game</button>
     <button role="menuitem" onclick={() => { openRow(row, selected ?? 0, true); menu = null; }}>Open in a new tab</button>
     <hr />
-    <button role="menuitem" onclick={() => { menu = null; copyDialog = { ranges: $state.snapshot(picked), mode: "copy" }; }}>
+    <button role="menuitem" onclick={() => { menu = null; copyDialog = { rows: db.selectionOf(picked), mode: "copy" }; }}>
       Copy {pickedCount > 1 ? what : "game"} to database…
     </button>
-    <button role="menuitem" onclick={() => { menu = null; copyDialog = { ranges: $state.snapshot(picked), mode: "move" }; }}>
+    <button role="menuitem" onclick={() => { menu = null; copyDialog = { rows: db.selectionOf(picked), mode: "move" }; }}>
       Move {pickedCount > 1 ? what : "game"} to database…
     </button>
-    <button role="menuitem" onclick={() => { menu = null; lichess.exportDialog = { ranges: $state.snapshot(picked) }; }}>
+    <button role="menuitem" onclick={() => { menu = null; lichess.exportDialog = { rows: db.selectionOf(picked) }; }}>
       Send {pickedCount > 1 ? what : "game"} to a Lichess study…
     </button>
-    <button role="menuitem" onclick={() => { menu = null; batch.dialog = { ranges: $state.snapshot(picked) }; }}>
+    <button role="menuitem" onclick={() => { menu = null; batch.dialog = { rows: db.selectionOf(picked) }; }}>
       Analyse {pickedCount > 1 ? what : "game"}…
     </button>
     <hr />
@@ -692,13 +732,24 @@
       onclick={() => {
         const { x, y } = menu!;
         const label = pickedCount > 1 ? `Medals of ${what}` : `Medals of ${players(row)}`;
-        medalMenu = { x, y, ranges: $state.snapshot(picked), medals: row.medals, label };
+        medalMenu = { x, y, rows: db.selectionOf(picked), medals: row.medals, label };
         menu = null;
       }}
     >
       Medals{pickedCount > 1 ? ` of ${what}` : ""}…
     </button>
-    <button role="menuitem" onclick={() => { db.setDeletedRows($state.snapshot(picked), !row.deleted); menu = null; }}>
+    <button
+      role="menuitem"
+      onclick={() => {
+        const { x, y } = menu!;
+        const label = pickedCount > 1 ? `Marks of ${what}` : `Marks of ${players(row)}`;
+        markMenu = { x, y, rows: db.selectionOf(picked), marks: row.marks, label };
+        menu = null;
+      }}
+    >
+      Marks{pickedCount > 1 ? ` of ${what}` : ""}…
+    </button>
+    <button role="menuitem" onclick={() => { db.setDeletedRows(db.selectionOf(picked), !row.deleted); menu = null; }}>
       {row.deleted ? `Restore ${what}` : `Mark ${what} as deleted`}
     </button>
   </div>
@@ -706,8 +757,11 @@
 
 {#if medalMenu}
   {@const at = medalMenu}
-  <MedalPicker
-    medals={at.medals}
+  <TagPicker
+    items={MEDALS}
+    given={at.medals}
+    rows={8}
+    removeAll="Remove all medals"
     label={at.label}
     opener={() => viewport}
     place={(box) => ({
@@ -715,12 +769,34 @@
       top: Math.max(8, Math.min(at.y, window.innerHeight - box.offsetHeight - 8)),
     })}
     onChange={async (change, on) => {
-      if (!(await db.setMedalsRows(at.ranges, change, on))) return false;
+      if (!(await db.setMedalsRows($state.snapshot(at.rows), change, on))) return false;
       const rest = at.medals.filter((m) => !change.includes(m));
       if (medalMenu) medalMenu.medals = on ? [...rest, ...change] : rest;
       return true;
     }}
     onClose={() => (medalMenu = null)}
+  />
+{/if}
+
+{#if markMenu}
+  {@const at = markMenu}
+  <TagPicker
+    items={MARKS}
+    given={at.marks}
+    rows={6}
+    removeAll="Remove all marks"
+    label={at.label}
+    opener={() => viewport}
+    place={(box) => ({
+      left: Math.max(8, Math.min(at.x, window.innerWidth - box.offsetWidth - 8)),
+      top: Math.max(8, Math.min(at.y, window.innerHeight - box.offsetHeight - 8)),
+    })}
+    onChange={async (change, on) => {
+      if (!(await db.setMarksRows($state.snapshot(at.rows), change, on))) return false;
+      if (markMenu) markMenu.marks = changeMarks(at.marks, change, on);
+      return true;
+    }}
+    onClose={() => (markMenu = null)}
   />
 {/if}
 
@@ -753,7 +829,7 @@
 
 {#if copyDialog}
   <CopyGamesDialog
-    ranges={copyDialog.ranges}
+    rows={copyDialog.rows}
     mode={copyDialog.mode}
     onClose={() => {
       copyDialog = null;
@@ -896,6 +972,11 @@
   .num {
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* In the colour the user marked it with (DB-11). */
+  .row.marked {
+    background: color-mix(in srgb, var(--mark) 20%, transparent);
   }
 
   .row:not(.head):hover {

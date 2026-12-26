@@ -15,13 +15,13 @@
   // sent. A database linked already isn't linked again: Sync is offered.
   import { onMount, untrack } from "svelte";
   import { api, errorMessage } from "../api";
+  import type { ListSelectionDto } from "../bindings/ListSelectionDto";
   import type { StudyExportReportDto } from "../bindings/StudyExportReportDto";
   import type { StudyInfoDto } from "../bindings/StudyInfoDto";
   import type { SyncReportDto } from "../bindings/SyncReportDto";
   import type { StudyVisibilityDto } from "../bindings/StudyVisibilityDto";
   import { formatCount } from "../format";
   import { sentence } from "../online";
-  import type { Ranges } from "../selection";
   import { count } from "../selection";
   import { AutoListing, MAX_STUDY_NAME, studyNameProblem } from "../studies";
   import { keepProblem, stoppedText } from "../studySync";
@@ -33,11 +33,11 @@
   import Modal from "./Modal.svelte";
 
   /** The rows to send; null: the list's games. */
-  let { ranges, onClose }: { ranges: Ranges | null; onClose: () => void } = $props();
+  let { rows: from, onClose }: { rows: ListSelectionDto | null; onClose: () => void } = $props();
 
   // Copied once: the props are live, and the list's selection can change.
-  const rows = untrack(() => ranges)?.map(([a, b]) => [a, b] as [number, number]) ?? null;
-  const selected = rows ? count(rows) : 0;
+  const rows = untrack(() => $state.snapshot(from));
+  const selected = rows ? count(rows.ranges) : 0;
   const listed = db.info ? (db.info.filter ? db.info.filter.count : db.info.games) : 0;
   const games = rows ? selected : listed;
   const what = rows
@@ -161,7 +161,10 @@
           : { kind: "existing" as const, study: study.trim() };
       let id: number;
       try {
-        id = await api.sendToStudy(info.handle, db.selectionOf(rows), { ...db.sort }, target);
+        const sort = { ...db.sort };
+        id = rows
+          ? await db.onRows(rows, (h, selection) => api.sendToStudy(h, selection, sort, target))
+          : await api.sendToStudy(info.handle, null, sort, target);
       } catch (e) {
         error = errorMessage(e);
         void lichess.checkError(e);

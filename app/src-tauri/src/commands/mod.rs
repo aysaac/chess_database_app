@@ -17,6 +17,7 @@ pub mod game;
 pub mod image;
 pub mod jobs;
 pub mod lichess;
+pub mod marks;
 pub mod medals;
 pub mod names;
 pub mod onboarding;

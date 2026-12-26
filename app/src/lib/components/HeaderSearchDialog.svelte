@@ -1,14 +1,17 @@
 <script lang="ts">
   import type { EloModeDto } from "../bindings/EloModeDto";
   import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
+  import type { MarkDto } from "../bindings/MarkDto";
   import type { MedalDto } from "../bindings/MedalDto";
   import type { ResultFilterDto } from "../bindings/ResultFilterDto";
   import { formatCount } from "../format";
+  import { MARKS } from "../marks";
   import { MEDALS } from "../medals";
   import { blankMaterial, materialForm, materialQuery, needsPieces } from "../material";
   import { cross } from "../stores/cross.svelte";
   import { db } from "../stores/db.svelte";
   import { game } from "../stores/game.svelte";
+  import Icon from "./Icon.svelte";
   import MaterialFields from "./MaterialFields.svelte";
   import Modal from "./Modal.svelte";
 
@@ -35,6 +38,7 @@
     annotatedOnly: false,
     skipDeleted: false,
     medals: [] as MedalDto[],
+    marks: [] as MarkDto[],
   };
   const str = (n: number | null | undefined) => (n == null ? "" : String(n));
   const last = db.lastQuery;
@@ -53,9 +57,14 @@
   let within = $state(false);
   // Open from the start when the last search was for medals.
   let medalsOpen = $state(!!last.medals?.length);
+  let marksOpen = $state(!!last.marks?.length);
 
   function toggleMedal(id: MedalDto) {
     q.medals = q.medals.includes(id) ? q.medals.filter((m) => m !== id) : [...q.medals, id];
+  }
+
+  function toggleMark(id: MarkDto) {
+    q.marks = q.marks.includes(id) ? q.marks.filter((m) => m !== id) : [...q.marks, id];
   }
   let error = $state("");
 
@@ -106,6 +115,7 @@
         annotatedOnly: q.annotatedOnly,
         skipDeleted: q.skipDeleted,
         medals: $state.snapshot(q.medals),
+        marks: $state.snapshot(q.marks),
       };
     } catch (e) {
       error = (e as Error).message;
@@ -207,6 +217,26 @@
           </label>
         </div>
       </details>
+      <details class="wide medals marks" bind:open={marksOpen}>
+        <summary>Marks{q.marks.length ? `: any of ${q.marks.length} chosen` : ""}</summary>
+        <div class="medal-grid" role="group" aria-label="Games with any of these marks">
+          {#each MARKS as m (m.id)}
+            <label class="check">
+              <input type="checkbox" checked={q.marks.includes(m.id)} onchange={() => toggleMark(m.id)} />
+              {#if m.color}<span class="swatch" style:background="var(--mark-{m.id})"></span>{/if}
+              {#if m.icon}<Icon name={m.icon} size={13} />{/if}
+              {m.name}
+            </label>
+          {/each}
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={q.marks.length === MARKS.length}
+              onchange={(e) => (q.marks = e.currentTarget.checked ? MARKS.map((m) => m.id) : [])}
+            /> Any mark
+          </label>
+        </div>
+      </details>
       <label class="check wide" class:disabled={!db.info?.filter || several}>
         <input type="checkbox" bind:checked={within} disabled={!db.info?.filter || several} /> Search within the current
         results
@@ -303,6 +333,13 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 4px 12px;
     margin-top: 6px;
+  }
+
+  .swatch {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
   }
 
   .dbs {

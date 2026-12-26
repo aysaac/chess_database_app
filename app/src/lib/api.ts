@@ -67,6 +67,7 @@ import type { StudyPreviewDto } from "./bindings/StudyPreviewDto";
 import type { StudyTargetDto } from "./bindings/StudyTargetDto";
 import type { StudyVisibilityDto } from "./bindings/StudyVisibilityDto";
 import type { ListSelectionDto } from "./bindings/ListSelectionDto";
+import type { MarkDto } from "./bindings/MarkDto";
 import type { MedalDto } from "./bindings/MedalDto";
 import type { NameKindDto } from "./bindings/NameKindDto";
 import type { NameListDto } from "./bindings/NameListDto";
@@ -132,8 +133,9 @@ export const api = {
   dbInfo: (handle: number) => invoke<DbInfoDto>("db_info", { handle }),
   listGames: (handle: number, sort: SortSpecDto, offset: number, limit: number) =>
     invoke<GamePage>("list_games", { handle, sort, offset, limit }),
-  sortGames: (handle: number, sort: SortSpecDto) =>
-    invoke<number | null>("sort_games", { handle, sort }),
+  /** `fresh`: also when the order is there but marks changed since (DB-11). */
+  sortGames: (handle: number, sort: SortSpecDto, fresh: boolean) =>
+    invoke<number | null>("sort_games", { handle, sort, fresh }),
   importPgn: (handle: number, path: string) => invoke<number>("import_pgn", { handle, path }),
   /** Imports a ChessBase database (IO-03), given its `.cbh` file. */
   importCb: (handle: number, path: string) => invoke<number>("import_cb", { handle, path }),
@@ -144,11 +146,17 @@ export const api = {
     invoke<void>("set_deleted", { handle, ids, deleted }),
   setDeletedRows: (handle: number, selection: ListSelectionDto, deleted: boolean) =>
     invoke<number>("set_deleted_rows", { handle, selection, deleted }),
+  // Marks on games (DB-11), as medals below.
+  gameMarks: (session: number) => invoke<MarkDto[]>("game_marks", { session }),
+  setMarks: (session: number, marks: MarkDto[], on: boolean) =>
+    invoke<void>("set_marks", { session, marks, on }),
+  setMarksRows: (handle: number, selection: ListSelectionDto, marks: MarkDto[], on: boolean) =>
+    invoke<number>("set_marks_rows", { handle, selection, marks, on }),
   // Medals on games (GAME-11).
-  gameMedals: (handle: number, game: number) => invoke<MedalDto[]>("game_medals", { handle, game }),
+  gameMedals: (session: number) => invoke<MedalDto[]>("game_medals", { session }),
   /** Gives a game `medals`, or takes them. */
-  setMedals: (handle: number, game: number, medals: MedalDto[], on: boolean) =>
-    invoke<void>("set_medals", { handle, game, medals, on }),
+  setMedals: (session: number, medals: MedalDto[], on: boolean) =>
+    invoke<void>("set_medals", { session, medals, on }),
   /** The same for the selected rows; resolves with how many games changed. */
   setMedalsRows: (handle: number, selection: ListSelectionDto, medals: MedalDto[], on: boolean) =>
     invoke<number>("set_medals_rows", { handle, selection, medals, on }),

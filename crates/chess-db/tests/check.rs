@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use chess_core::game::Game;
 use chess_core::pgn::read_pgn_str;
 use chess_db::{
-    CheckReport, Database, DbError, FindingKind, GameUid, NoProgress, PreparedGame, Progress, Remedy,
-    RepairOutcome, Severity, StudyLink, SyncMode, check_database, check_path, repair_database, repair_path,
-    update_position_index,
+    CheckReport, Database, DbError, FindingKind, GameUid, Mark, Marks, Medal, Medals, NoProgress,
+    PreparedGame, Progress, Remedy, RepairOutcome, Severity, StudyLink, SyncMode, check_database, check_path,
+    repair_database, repair_path, update_position_index,
 };
 use proptest::prelude::*;
 
@@ -573,6 +573,36 @@ fn links_that_cannot_be_read_are_left_to_the_user() {
     edit(&path, "games.links", |b| b[8] = 2);
     let r = check(&path);
     assert_eq!((kinds(&r), r.errors()), (vec![FindingKind::UnknownVersion], 0));
+}
+
+#[test]
+fn medals_and_marks_that_cannot_be_read_are_left_to_the_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = sound(dir.path());
+    {
+        let mut db = Database::open(&path).unwrap();
+        db.change_medals(&[1], Medal::Novelty.into(), Medals::NONE).unwrap();
+        db.change_marks(&[1], Mark::Red.into(), Marks::NONE).unwrap();
+    }
+    assert_sound(&check(&path));
+    for file in ["games.medals", "games.marks"] {
+        let good = std::fs::read(path.join(file)).unwrap();
+        edit(&path, file, |b| b[0] = b'X');
+        let r = check(&path);
+        assert_eq!((kinds(&r), r.errors()), (vec![FindingKind::TagsUnreadable], 1));
+        assert!(matches!(&r.findings[0].remedy, Remedy::Manual(what) if what.contains(file)));
+        assert!(repair(&path).changes.is_empty());
+        // A newer version's, which is no damage.
+        std::fs::write(path.join(file), &good).unwrap();
+        edit(&path, file, |b| b[8] = 2);
+        let r = check(&path);
+        assert_eq!((kinds(&r), r.errors()), (vec![FindingKind::UnknownVersion], 0));
+        std::fs::write(path.join(file), &good).unwrap();
+        // Left by a write cut short.
+        std::fs::write(path.join(format!("{file}.tmp")), "left").unwrap();
+        assert_eq!(kinds(&check(&path)), [FindingKind::LeftoverFile]);
+        assert_sound(&check(&path));
+    }
 }
 
 fn index_file(path: &Path) -> String {
