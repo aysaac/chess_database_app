@@ -87,7 +87,7 @@
     await newDatabase("Sent games");
 
     // ---- Some of the games: no sync, and why ----------------------------------
-    lichess.exportDialog = { ranges: [[0, 2]] };
+    lichess.exportDialog = { rows: db.selectionOf([[0, 2]]) };
     await until(sendDialog, "the send dialog for two games");
     button(sendDialog, "Log in to Lichess…").click();
     await until(() => lichess.username === "SmokeUser", "logged in as SmokeUser: " + lichess.loginError, 20000);
