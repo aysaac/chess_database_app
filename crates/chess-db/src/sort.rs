@@ -150,9 +150,7 @@ fn sort_games(
     let perm = Arc::new(keyed.into_iter().map(|(_, id)| id).collect::<Vec<_>>());
 
     let mut db = db.lock().expect("db lock");
-    // One covering more games, built meanwhile by another call, stays.
-    let longer = db.sort_is_current(spec) && db.cached_sort(spec).is_some_and(|p| p.len() > perm.len());
-    if db.sort_epoch() == epoch && !longer {
+    if db.sort_epoch() == epoch {
         db.store_sort(spec, perm.clone(), marks_version);
     }
     Ok(perm)
@@ -176,6 +174,34 @@ pub fn page_ids(db: &Database, spec: SortSpec, offset: u32, limit: u32) -> Resul
     let perm = db.cached_sort(spec).ok_or(DbError::NotSorted)?;
     let sorted = perm.len() as u32;
     Ok((offset..end).map(|i| if i < sorted { perm[i as usize] } else { i }).collect())
+}
+
+/// Which game is on which row of the list in `spec` order, as one number:
+/// while it's the same, a row number still means the same game (games added
+/// after the others change nothing for the rows before them). A window that
+/// refers to games by their rows sends the one its rows came with, because
+/// another window can sort, or compact, the same database meanwhile. An order
+/// built again that comes out the same has the same one. Fails with
+/// [`DbError::NotSorted`] like [`page_ids`].
+pub fn order_id(db: &Database, spec: SortSpec) -> Result<u64, DbError> {
+    if !spec.is_natural_order() {
+        return db.cached_sort_id(spec).ok_or(DbError::NotSorted);
+    }
+    // Backwards, a game added moves every row.
+    let last = if spec.descending { db.count() } else { 0 };
+    Ok(list_id(db.compactions(), &[GameId::from(spec.descending), last]))
+}
+
+/// [`order_id`] for a list of `ids` that isn't the whole database.
+/// `compactions` is the database's: each renumbers the games.
+pub fn list_id(compactions: u64, ids: &[GameId]) -> u64 {
+    // FxHash's steps, then a mix of the high bits into the low ones. Fast
+    // enough for ten million ids, and nobody gains from a collision.
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let step = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(K);
+    let h =
+        ids.iter().fold(step(step(0, compactions), ids.len() as u64), |h, &id| step(h, u64::from(id) + 1));
+    (h ^ (h >> 32)).wrapping_mul(K) ^ (h >> 29)
 }
 
 /// `ids` (ascending, e.g. a search result) in `spec` order. Needs the
@@ -336,5 +362,112 @@ mod tests {
         assert_eq!(*build_sort(&db, spec, &MarkMeanwhile(&db)).unwrap(), [0, 2, 1, 3]);
         assert!(!db.lock().unwrap().sort_is_current(spec));
         assert_eq!(sorted(&db, SortKey::Marks, false), [0, 1, 2, 3]);
+
+        // Two builds at once: the one with older marks doesn't replace the
+        // other, whichever ends last.
+        struct SortMeanwhile<'a>(&'a Mutex<Database>, SortSpec);
+        impl Progress for SortMeanwhile<'_> {
+            fn report(&self, done: u64, total: u64) {
+                if done == total {
+                    self.0.lock().unwrap().change_marks(&[3], Mark::Red.into(), Marks::NONE).unwrap();
+                    build_sort(self.0, self.1, &NoProgress).unwrap();
+                }
+            }
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        let down = SortSpec::new(SortKey::Marks, true);
+        build_sort(&db, down, &SortMeanwhile(&db, down)).unwrap();
+        let db = db.lock().unwrap();
+        assert!(db.sort_is_current(down));
+        assert_eq!(page_ids(&db, down, 0, 100).unwrap(), [0, 1, 2, 3]);
+    }
+
+    /// DB-11: marks aren't in the headers, so edits of those leave the order
+    /// by marks as it is, out of date or not; a compaction doesn't.
+    #[test]
+    fn header_edits_keep_the_order_by_marks() {
+        use crate::{Mark, Marks};
+        let (_dir, db) = db_with(PGN);
+        let spec = SortSpec::new(SortKey::Marks, false);
+        let white = SortSpec::new(SortKey::White, false);
+        let mark = |id: GameId| {
+            db.lock().unwrap().change_marks(&[id], Mark::Red.into(), Marks::NONE).unwrap();
+        };
+        mark(2);
+        assert_eq!(sorted(&db, SortKey::Marks, false), [2, 0, 1, 3]);
+        mark(3);
+        let id = order_id(&db.lock().unwrap(), spec).unwrap();
+        let kept = |what: &str| {
+            let db = db.lock().unwrap();
+            assert_eq!(page_ids(&db, spec, 0, 100).unwrap(), [2, 0, 1, 3], "{what}");
+            assert_eq!(order_id(&db, spec).unwrap(), id, "{what}");
+            assert!(!db.has_sort(white), "{what}: the others go");
+        };
+        build_sort(&db, white, &NoProgress).unwrap();
+        {
+            let mut db = db.lock().unwrap();
+            let mut game = db.read_game(0).unwrap();
+            game.headers.event = "Edited".into();
+            db.replace(0, &game).unwrap();
+        }
+        kept("a game replaced");
+        for name in ["Bobby", "Zoe"] {
+            build_sort(&db, white, &NoProgress).unwrap();
+            let mut db = db.lock().unwrap();
+            let bob = db.names(NameKind::Player).id_of(if name == "Zoe" { "Bobby" } else { "bob" }).unwrap();
+            db.rename_name(NameKind::Player, bob, name).unwrap();
+            drop(db);
+            kept("a name changed");
+        }
+        db.lock().unwrap().compact(&NoProgress).unwrap();
+        assert!(!db.lock().unwrap().has_sort(spec), "the games may have other numbers");
+    }
+
+    /// The same number as long as the rows are the same games.
+    #[test]
+    fn an_order_is_known_by_its_rows() {
+        use crate::{Mark, Marks};
+        let (_dir, db) = db_with(PGN);
+        let id = |key, desc| order_id(&db.lock().unwrap(), SortSpec::new(key, desc)).unwrap();
+        let (up, down) = (id(SortKey::Id, false), id(SortKey::Id, true));
+        assert_ne!(up, down);
+        assert!(matches!(
+            order_id(&db.lock().unwrap(), SortSpec::new(SortKey::White, false)),
+            Err(DbError::NotSorted)
+        ));
+        sorted(&db, SortKey::White, false);
+        let white = id(SortKey::White, false);
+        // An edit that moves no row: made again, it's the same order.
+        {
+            let mut db = db.lock().unwrap();
+            let game = db.read_game(0).unwrap();
+            db.replace(0, &game).unwrap();
+        }
+        sorted(&db, SortKey::White, false);
+        assert_eq!(id(SortKey::White, false), white);
+        // One by marks, made again with others.
+        db.lock().unwrap().change_marks(&[2], Mark::Red.into(), Marks::NONE).unwrap();
+        sorted(&db, SortKey::Marks, false);
+        let marks = id(SortKey::Marks, false);
+        db.lock().unwrap().change_marks(&[3], Mark::Red.into(), Marks::NONE).unwrap();
+        assert_eq!(id(SortKey::Marks, false), marks);
+        db.lock().unwrap().change_marks(&[1], Mark::Red.into(), Marks::NONE).unwrap();
+        sorted(&db, SortKey::Marks, false);
+        assert_ne!(id(SortKey::Marks, false), marks);
+        // Games added go last, but first when the list runs backwards.
+        {
+            let mut db = db.lock().unwrap();
+            let game = db.read_game(0).unwrap();
+            db.append(&game).unwrap();
+        }
+        assert_eq!((id(SortKey::Id, false), id(SortKey::White, false)), (up, white));
+        assert_ne!(id(SortKey::Id, true), down);
+        // A compaction renumbers.
+        db.lock().unwrap().set_deleted(0, true).unwrap();
+        assert_eq!(id(SortKey::Id, false), up);
+        db.lock().unwrap().compact(&NoProgress).unwrap();
+        assert_ne!(id(SortKey::Id, false), up);
     }
 }

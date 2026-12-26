@@ -70,10 +70,13 @@
     const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: rows, ArrowLeft: -rows };
     const step = steps[e.key];
     if (!step) return;
+    const aside = Math.abs(step) !== 1;
     e.preventDefault();
     e.stopPropagation();
     const buttons = [...box.querySelectorAll<HTMLElement>("button")];
     const i = buttons.indexOf(document.activeElement as HTMLElement);
+    // Sideways only to an item next to it; up and down through all of them.
+    if (aside && (i >= items.length || i + step < 0 || i + step >= items.length)) return;
     buttons[(i + step + buttons.length) % buttons.length]?.focus();
   }
 </script>

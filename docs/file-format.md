@@ -320,9 +320,10 @@ reads or writes the file:
 The medals of each game that has any (GAME-11; code:
 `crates/chess-db/src/medals.rs`, the file itself `uid_table.rs`). Like
 `games.links` it needs no format version of its own in `db.meta`: it's keyed
-by permanent id, so an app from before it can't make it wrong. Such an app shows no medals and copies games
-without them; its compaction leaves the medals of the games it removed,
-with ids no game has, until the next compaction here.
+by permanent id, so an app from before it can't make it wrong. Such an app
+shows no medals and copies games without them; its compaction leaves the
+medals of the games it removed, with ids no game has, until the next
+compaction here.
 
 The file exists once a game was given a medal. It's read when the database
 is opened, and no handle to it is kept.
@@ -411,14 +412,16 @@ Opening a version 1 or 2 database:
    ones too), fsyncs it and renames it to `games.ids`.
 2. Writes an empty `games.origins` the same way, and deletes a
    `games.links`, a `games.medals` and a `games.marks` (only a version 3
-   database set back to 2 by hand has them: they name the ids replaced in step 1).
+   database set back to 2 by hand has them: they name the ids replaced in
+   step 1).
 3. Writes `db.meta` with version 3 (temp file + rename).
 
 No id is handed out before step 3. After a crash before it, the database is
 still version 2 and the next open does it all again, replacing a
 `games.ids` already there (an older app may have changed the games since).
 Temp files left over (`games.ids.tmp`, `games.origins.tmp`,
-`games.links.tmp`, `games.medals.tmp`, `games.marks.tmp`, `db.tmp`) are deleted on open. What it costs is under
+`games.links.tmp`, `games.medals.tmp`, `games.marks.tmp`, `db.tmp`) are
+deleted on open. What it costs is under
 [Measured](#measured-prototype-release-build-sep-2026).
 
 ## Position index (SRCH-04)
@@ -521,8 +524,8 @@ Opening a database:
   names an id no game has: it's never given out, its chapter is free, and
   the next compaction drops it.
 - Entries past the committed count of `games.medals` or `games.marks` are
-  ignored, and the next ones are written over them. Medals and marks of an id no game has are never looked
-  up.
+  ignored, and the next ones are written over them. Medals and marks of an
+  id no game has are never looked up.
 - Blob bytes nobody references are harmless.
 - `games.ids` holding fewer ids than there are games, or missing (no crash
   does this: ids are synced before the count), gives the games without one
@@ -537,8 +540,9 @@ Compacting (DB-06) writes the new files next to the old ones as `*.new`:
 ids, in their new slots), `games.origins` (the kept games' entries; only
 when the table has any entries) and `games.links` (the kept games' links;
 only when there is the file, and this app can read it), likewise
-`games.medals` and `games.marks`, and fsyncs them. Then `compact.commit` is written, the `.new`
-files are renamed over the old ones and the marker is removed. Opening a
+`games.medals` and `games.marks`, and fsyncs them. Then `compact.commit` is
+written, the `.new` files are renamed over the old ones and the marker is
+removed. Opening a
 database finishes the renames if the marker exists, and deletes `.new` files
 otherwise.
 

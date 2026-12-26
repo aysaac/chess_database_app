@@ -43,7 +43,7 @@ use crate::record::{
     FLAG_ANNOTATIONS, FLAG_COMMENTS, FLAG_DELETED, FLAG_SETUP, FLAG_VARIATIONS, IndexRecord, RECORD_SIZE,
     pack_date, pack_eco, pack_round, result_from_u8, result_to_u8, unpack_date, unpack_eco, unpack_round,
 };
-use crate::sort::{SortKey, SortSpec};
+use crate::sort::{SortKey, SortSpec, list_id};
 use crate::uid::{GameUid, IDS_FILE, IdsFile, ORIGINS_FILE, Origins, UidIndex, mint, tmp_path};
 use crate::{DbError, GameId};
 
@@ -327,8 +327,7 @@ pub struct Database {
     marks_version: u64,
     count: u32,
     blob_len: u64,
-    /// Each with the `marks_version` it was made at.
-    sorts: HashMap<SortSpec, (Arc<Vec<GameId>>, u64)>,
+    sorts: HashMap<SortSpec, CachedSort>,
     /// Bumped when cached sort orders become invalid (game replaced).
     sort_epoch: u64,
     generation: u64,
@@ -872,7 +871,8 @@ impl Database {
 
     /// Replaces a game: the new blob is appended and the record repointed.
     /// The deleted flag is kept, and so are its marks ([`marks`](Self::marks))
-    /// and its medals ([`medals`](Self::medals)): a `Medals` tag in `game`, there since it was read from PGN, is dropped.
+    /// and its medals ([`medals`](Self::medals)): a `Medals` tag in `game`,
+    /// there since it was read from PGN, is dropped.
     pub fn replace(&mut self, id: GameId, game: &Game) -> Result<(), DbError> {
         let old = self.record(id)?;
         let prepared = PreparedGame::new(game);
@@ -1085,7 +1085,8 @@ impl Database {
     /// it does, then they're synced with one fsync. However that ends (an
     /// I/O error partway leaves some records written, R5-4), once one was
     /// tried the generation moves on, and with `headers` (fields other than
-    /// the deleted flag) the cached sort orders go, so nothing made from the
+    /// the deleted flag) the cached sort orders go (not those by marks, which
+    /// aren't in the records), so nothing made from the
     /// records as they were is trusted after. After an error the cached
     /// per-game stats go too, to be read again from what is on disk.
     /// Returns how many were tried (all of them, unless it fails).
@@ -1101,8 +1102,7 @@ impl Database {
         }
         if tried > 0 {
             if headers {
-                self.sorts.clear();
-                self.sort_epoch += 1;
+                self.drop_header_sorts();
             }
             self.generation += 1;
             if out.is_err() {
@@ -1239,8 +1239,7 @@ impl Database {
             None => table.rename(id, new_name)?,
         }
         // Name order and cached lists changed.
-        self.sorts.clear();
-        self.sort_epoch += 1;
+        self.drop_header_sorts();
         self.generation += 1;
         Ok(repointed)
     }
@@ -2086,7 +2085,7 @@ impl Database {
     /// from it, until [`build_sort`](crate::build_sort) makes it again.
     pub fn sort_is_current(&self, spec: SortSpec) -> bool {
         spec.key != SortKey::Marks
-            || self.sorts.get(&spec).is_none_or(|&(_, version)| version == self.marks_version)
+            || self.sorts.get(&spec).is_none_or(|s| s.marks_version == self.marks_version)
     }
 
     pub(crate) fn marks_version(&self) -> u64 {
@@ -2094,18 +2093,51 @@ impl Database {
     }
 
     pub(crate) fn cached_sort(&self, spec: SortSpec) -> Option<Arc<Vec<GameId>>> {
-        self.sorts.get(&spec).map(|(perm, _)| perm.clone())
+        self.sorts.get(&spec).map(|s| s.perm.clone())
     }
 
-    /// Keeps a permutation made with the marks of `marks_version`. In place
-    /// of one that's out of date, what was made from that one is too, so the
-    /// [`sort_epoch`](Self::sort_epoch) goes on.
+    /// See [`order_id`](crate::order_id).
+    pub(crate) fn cached_sort_id(&self, spec: SortSpec) -> Option<u64> {
+        self.sorts.get(&spec).map(|s| s.id)
+    }
+
+    /// Keeps a permutation made with the marks of `marks_version`, unless
+    /// there's a better one, made meanwhile by another call: with newer marks,
+    /// or with these and more games. In place of one that's out of date, what
+    /// was made from that one is too, so the [`sort_epoch`](Self::sort_epoch)
+    /// goes on.
     pub(crate) fn store_sort(&mut self, spec: SortSpec, perm: Arc<Vec<GameId>>, marks_version: u64) {
+        if let Some(old) = self.sorts.get(&spec) {
+            // Other orders don't depend on marks.
+            let newer = spec.key == SortKey::Marks && old.marks_version > marks_version;
+            let as_new = spec.key != SortKey::Marks || old.marks_version == marks_version;
+            if newer || (as_new && old.perm.len() > perm.len()) {
+                return;
+            }
+        }
         if !self.sort_is_current(spec) {
             self.sort_epoch += 1;
         }
-        self.sorts.insert(spec, (perm, marks_version));
+        let id = list_id(self.compactions, &perm);
+        self.sorts.insert(spec, CachedSort { perm, marks_version, id });
     }
+
+    /// Drops the sort orders a change of headers or names can make wrong:
+    /// all but those by marks (DB-11), whose rows stay in place until that
+    /// order is asked for again.
+    fn drop_header_sorts(&mut self) {
+        self.sorts.retain(|spec, _| spec.key == SortKey::Marks);
+        self.sort_epoch += 1;
+    }
+}
+
+/// A sort order's permutation ([`build_sort`](crate::build_sort)).
+#[derive(Debug)]
+struct CachedSort {
+    perm: Arc<Vec<GameId>>,
+    /// The `Database::marks_version` it was made at.
+    marks_version: u64,
+    id: u64,
 }
 
 #[cfg(test)]

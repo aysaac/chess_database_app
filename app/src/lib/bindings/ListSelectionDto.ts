@@ -5,5 +5,13 @@ import type { SortSpecDto } from "./SortSpecDto";
  * Selected rows of the game list as shown: `[start, end)` row ranges in
  * `sort` order, of the filtered list when a filter is active. A selection
  * of a million rows is still a few numbers over IPC (DB-06, QOL-04).
+ * Another window can sort, filter or compact the same database, so it says
+ * which order its rows are of; with another by now, commands fail with
+ * `listChanged` rather than act on other games.
  */
-export type ListSelectionDto = { sort: SortSpecDto, ranges: Array<[number, number]>, };
+export type ListSelectionDto = { sort: SortSpecDto, 
+/**
+ * `GamePage::order` of the rows on screen; null (none were loaded) is
+ * refused.
+ */
+order: string | null, ranges: Array<[number, number]>, };

@@ -9,6 +9,9 @@ pub enum ErrorCode {
     NotFound,
     Locked,
     NotSorted,
+    /// The selected rows may be other games by now (another window sorted,
+    /// filtered or compacted the database): nothing was done.
+    ListChanged,
     AlreadyExists,
     NotADatabase,
     InvalidInput,

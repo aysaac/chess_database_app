@@ -362,7 +362,7 @@
       title="Evaluate the games of the list (filtered or all) with the engine, in the background, and store the evaluations in them"
       {compact}
       disabled={!db.info || db.info.games === 0}
-      onclick={() => (batch.dialog = { ranges: null })}
+      onclick={() => (batch.dialog = { rows: null })}
     />
     <RibbonButton
       icon="shield-check"
@@ -415,7 +415,7 @@
       title="Send the games of the list (filtered or all) to a Lichess study, each as a chapter, once or kept in sync"
       {compact}
       disabled={!db.info || db.info.games === 0}
-      onclick={() => (lichess.exportDialog = { ranges: null })}
+      onclick={() => (lichess.exportDialog = { rows: null })}
     />
     <!-- NET-13: the database kept in step with a study. -->
     <RibbonButton
@@ -562,11 +562,11 @@
 {/if}
 
 {#if lichess.exportDialog}
-  <StudyExportDialog ranges={lichess.exportDialog.ranges} onClose={() => (lichess.exportDialog = null)} />
+  <StudyExportDialog rows={lichess.exportDialog.rows} onClose={() => (lichess.exportDialog = null)} />
 {/if}
 
 {#if batch.dialog}
-  <BatchDialog ranges={batch.dialog.ranges} onClose={() => (batch.dialog = null)} />
+  <BatchDialog rows={batch.dialog.rows} onClose={() => (batch.dialog = null)} />
 {/if}
 
 <style>

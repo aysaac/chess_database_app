@@ -57,9 +57,20 @@ export async function inDocuments(name = ""): Promise<string | undefined> {
   }
 }
 
+/** Rows of the list: as a menu, dialog or drag took them (`selectionOf`), or of the list as it is now. */
+export type Rows = Ranges | ListSelectionDto;
+const rowCount = (rows: Rows) => count(Array.isArray(rows) ? rows : rows.ranges);
+
 class DbStore {
   info = $state<DbInfoDto | null>(null);
   sort = $state<SortSpecDto>({ key: "id", descending: false });
+  /**
+   * Which game is on which row of the list on screen (`GamePage.order`), sent
+   * with the rows a command acts on. Another window can sort, filter or
+   * compact the same database: the list then finds another one and lets go
+   * of its selection. Null until the list's first rows are loaded.
+   */
+  order = $state<string | null>(null);
   /** Bumped whenever cached list rows may be stale. */
   listVersion = $state(0);
   sortingKey = $state<SortKeyDto | null>(null);
@@ -479,6 +490,7 @@ class DbStore {
     this.#unrestored = info.handle;
     this.importReport = null;
     this.sort = { key: "id", descending: false };
+    this.order = null;
     this.sortingKey = null;
     this.columns = {};
     this.restoring = null;
@@ -493,6 +505,7 @@ class DbStore {
   #update(handle: number, info: DbInfoDto): boolean {
     if (this.info?.handle !== handle) return false;
     this.info = info;
+    this.order = null;
     this.filterVersion++;
     this.listVersion++;
     return true;
@@ -585,6 +598,7 @@ class DbStore {
       if (this.info?.handle !== info.handle) return;
       this.quickText = "";
       this.info = await api.dbInfo(info.handle);
+      this.order = null;
       this.filterVersion++;
       this.listVersion++;
       await game.refreshAll();
@@ -722,11 +736,13 @@ class DbStore {
     return this.#addGames((handle) => api.importStudy(handle, link), started);
   }
 
-  /** The selected rows as the list shows them, for a command (null: none). */
-  selectionOf(ranges: Ranges | null): ListSelectionDto | null {
-    return ranges && ranges.length
-      ? { sort: { ...this.sort }, ranges: ranges.map(([a, b]) => [a, b]) }
-      : null;
+  /**
+   * Rows of the list as it is on screen now, for a command. What holds on to
+   * rows (a menu, a dialog, a drag) takes this when it starts, not when it
+   * runs its command: their numbers can mean other games by then.
+   */
+  selectionOf(ranges: Ranges): ListSelectionDto {
+    return { sort: { ...this.sort }, order: this.order, ranges: ranges.map(([a, b]) => [a, b]) };
   }
 
   /** Runs a job that adds games to the open database, the list growing as it goes. */
@@ -775,7 +791,8 @@ class DbStore {
    * (with `save`) remembers it for the database. Only the latest call wins.
    * `force` puts back the order the list is in, once it's gone: one by marks
    * (DB-11) then stays as it was made, so the rows someone is marking don't
-   * move; asked for, it's made with the marks as they are.
+   * move; asked for, it's made with the marks as they are. A view put back
+   * (not `save`) takes the order another window has the database in.
    */
   async setSort(spec: SortSpecDto, force = false, save = true) {
     if (!this.info) return;
@@ -785,13 +802,15 @@ class DbStore {
     const seq = ++this.#sortSeq;
     try {
       this.sortingKey = spec.key;
-      const job = await api.sortGames(handle, spec, !force);
+      const job = await api.sortGames(handle, spec, !force && save);
       if (job !== null) {
         const done = await jobs.waitFor(job);
         if (done.state !== "done") return;
       }
       if (seq !== this.#sortSeq || this.info?.handle !== handle) return;
       this.sort = spec;
+      // Put back, it may be the same order still: the list compares.
+      if (!same) this.order = null;
       this.listVersion++;
       if (save) this.saveLayout();
     } catch (e) {
@@ -855,11 +874,19 @@ class DbStore {
     }
   }
 
-  /** The row at `index` of the list as shown (sort and filter applied). */
-  async rowAt(index: number): Promise<GameRowDto | null> {
+  /**
+   * The row at `index` of the list as shown (sort and filter applied), or of
+   * the `list` a selection was made in. Null, with the list loaded again, if
+   * its rows are other games by now.
+   */
+  async rowAt(index: number, list = this.selectionOf([])): Promise<GameRowDto | null> {
     if (!this.info || index < 0 || index >= this.listTotal) return null;
     try {
-      const page = await api.listGames(this.info.handle, this.sort, index, 1);
+      const page = await api.listGames(this.info.handle, list.sort, index, 1);
+      if (list.order !== null && page.order !== list.order) {
+        await this.refresh();
+        return null;
+      }
       return page.rows[0] ?? null;
     } catch (e) {
       notices.error(e);
@@ -880,30 +907,38 @@ class DbStore {
   }
 
   /**
-   * Runs `f` on the selected rows (`ranges` of the list as shown). If a
-   * saved game invalidated the list's sort order meanwhile, it's rebuilt and
-   * `f` runs again.
+   * Runs `f` on rows (`selectionOf`; plain ranges are of the list as it is).
+   * If a saved game invalidated the list's sort order meanwhile, it's rebuilt
+   * and `f` runs again; that's refused too if the rows came out as other
+   * games. After a refusal the list loads again, and drops its selection.
    */
-  async #onRows<T>(ranges: Ranges, f: (handle: number, selection: ListSelectionDto) => Promise<T>): Promise<T> {
+  async onRows<T>(rows: Rows, f: (handle: number, selection: ListSelectionDto) => Promise<T>): Promise<T> {
     const info = this.info;
     if (!info) throw new Error("No database is open");
-    const selection: ListSelectionDto = { sort: { ...this.sort }, ranges: ranges.map(([a, b]) => [a, b]) };
+    const selection = Array.isArray(rows) ? this.selectionOf(rows) : rows;
+    // No row was on screen yet, so none was taken for another game.
+    selection.order ??= (await api.listGames(info.handle, selection.sort, 0, 1)).order;
     try {
-      return await f(info.handle, selection);
+      try {
+        return await f(info.handle, selection);
+      } catch (e) {
+        if (!isAppError(e) || e.code !== "notSorted") throw e;
+        await this.setSort(selection.sort, true);
+        return await f(info.handle, selection);
+      }
     } catch (e) {
-      if (!isAppError(e) || e.code !== "notSorted") throw e;
-      await this.setSort(selection.sort, true);
-      return f(info.handle, selection);
+      if (isAppError(e) && e.code === "listChanged" && this.info?.handle === info.handle) await this.refresh();
+      throw e;
     }
   }
 
   /** Marks the selected rows as deleted, or restores them. */
-  async setDeletedRows(ranges: Ranges, deleted: boolean) {
-    if (!this.info || !ranges.length) return;
+  async setDeletedRows(rows: Rows, deleted: boolean) {
+    if (!this.info || !rowCount(rows)) return;
     try {
-      const changed = await this.#onRows(ranges, (h, sel) => api.setDeletedRows(h, sel, deleted));
+      const changed = await this.onRows(rows, (h, sel) => api.setDeletedRows(h, sel, deleted));
       await this.refresh();
-      const n = count(ranges);
+      const n = rowCount(rows);
       const what = n === 1 ? "game" : `${formatCount(n)} games`;
       if (changed === 0) notices.show(deleted ? "Already marked as deleted" : "Not marked as deleted");
       else notices.show(deleted ? `Marked ${what} as deleted` : `Restored ${what}`);
@@ -916,10 +951,10 @@ class DbStore {
    * Gives the games of the selected rows medals, or takes them (GAME-11).
    * Resolves with whether it worked.
    */
-  async setMedalsRows(ranges: Ranges, medals: MedalDto[], on: boolean): Promise<boolean> {
-    if (!this.info || !ranges.length) return false;
+  async setMedalsRows(rows: Rows, medals: MedalDto[], on: boolean): Promise<boolean> {
+    if (!this.info || !rowCount(rows)) return false;
     try {
-      await this.#onRows(ranges, (h, sel) => api.setMedalsRows(h, sel, medals, on));
+      await this.onRows(rows, (h, sel) => api.setMedalsRows(h, sel, medals, on));
       await this.refresh();
       return true;
     } catch (e) {
@@ -944,10 +979,10 @@ class DbStore {
    * Marks the games of the selected rows (DB-11), a colour replacing the one
    * they have, or takes marks. Resolves with whether it worked.
    */
-  async setMarksRows(ranges: Ranges, marks: MarkDto[], on: boolean): Promise<boolean> {
-    if (!this.info || !ranges.length) return false;
+  async setMarksRows(rows: Rows, marks: MarkDto[], on: boolean): Promise<boolean> {
+    if (!this.info || !rowCount(rows)) return false;
     try {
-      await this.#onRows(ranges, (h, sel) => api.setMarksRows(h, sel, marks, on));
+      await this.onRows(rows, (h, sel) => api.setMarksRows(h, sel, marks, on));
       await this.refresh();
       return true;
     } catch (e) {
@@ -973,11 +1008,11 @@ class DbStore {
    * as dropping them on it does (QOL-04); `create` makes the database first
    * if it doesn't exist. Resolves with the finished job, or null on error.
    */
-  async copyRows(ranges: Ranges, target: string, mode: CopyModeDto, create = false): Promise<JobDto | null> {
+  async copyRows(rows: Rows, target: string, mode: CopyModeDto, create = false): Promise<JobDto | null> {
     const info = this.info;
-    if (!info || !ranges.length) return null;
+    if (!info || !rowCount(rows)) return null;
     try {
-      const job = await this.#onRows(ranges, (h, sel) => api.copyGames(h, sel, target, create, mode));
+      const job = await this.onRows(rows, (h, sel) => api.copyGames(h, sel, target, create, mode));
       const done = await jobs.waitFor(job);
       // Moved games are marked as deleted here now.
       if (mode === "move" && this.info?.handle === info.handle) await this.refresh();
@@ -991,17 +1026,17 @@ class DbStore {
   }
 
   /** Asks where to create a database, then copies or moves the selected rows into it. */
-  async copyRowsToNewDialog(ranges: Ranges, mode: CopyModeDto): Promise<JobDto | null> {
+  async copyRowsToNewDialog(rows: ListSelectionDto, mode: CopyModeDto): Promise<JobDto | null> {
     const path = await save({
       title: mode === "move" ? "Move the games to a new database" : "Copy the games to a new database",
       defaultPath: await inDocuments("Clip.chessdb"),
     });
-    return path ? this.copyRows(ranges, path, mode, true) : null;
+    return path ? this.copyRows(rows, path, mode, true) : null;
   }
 
-  /** The rows at `indexes` of the list as shown (null where there's none). */
-  rowsAt(indexes: number[]): Promise<(GameRowDto | null)[]> {
-    return Promise.all(indexes.map((i) => this.rowAt(i)));
+  /** The rows at `indexes` of the list a selection was made in (null where there's none). */
+  rowsAt(indexes: number[], list: ListSelectionDto): Promise<(GameRowDto | null)[]> {
+    return Promise.all(indexes.map((i) => this.rowAt(i, list)));
   }
 }
 

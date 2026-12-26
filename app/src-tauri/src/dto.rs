@@ -115,7 +115,7 @@ impl From<&DbView> for DbViewDto {
             _ => None,
         };
         DbViewDto {
-            sort: v.sort,
+            sort: v.sort(),
             columns: v.columns.clone(),
             filter: v.filter.as_ref().map(|f| f.description.clone()),
             quick_text,
@@ -214,6 +214,9 @@ impl From<GameRow> for GameRowDto {
 pub struct GamePage {
     pub total: u32,
     pub offset: u32,
+    /// Which game is on which row, to send back with a selection
+    /// (`ListSelectionDto`); it changes when rows become other games.
+    pub order: String,
     pub rows: Vec<GameRowDto>,
 }
 
@@ -289,11 +292,17 @@ pub struct SearchPageDto {
 /// Selected rows of the game list as shown: `[start, end)` row ranges in
 /// `sort` order, of the filtered list when a filter is active. A selection
 /// of a million rows is still a few numbers over IPC (DB-06, QOL-04).
+/// Another window can sort, filter or compact the same database, so it says
+/// which order its rows are of; with another by now, commands fail with
+/// `listChanged` rather than act on other games.
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ListSelectionDto {
     pub sort: SortSpecDto,
+    /// `GamePage::order` of the rows on screen; null (none were loaded) is
+    /// refused.
+    pub order: Option<String>,
     pub ranges: Vec<(u32, u32)>,
 }
 

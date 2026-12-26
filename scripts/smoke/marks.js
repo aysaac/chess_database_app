@@ -3,10 +3,13 @@
 // game has a mark), sorting by it with the rows staying put while they're
 // marked, the open game's Marks button, the search dialog's Marks criterion
 // and that filter back after reopening, and the marks after an edit, a
-// compaction and a copy, but not in a PGN file.
+// compaction and a copy, but not in a PGN file. Then a second window on the
+// same database sorts, filters and compacts it: rows selected in the first
+// one are refused, not taken for the games on them now.
 //
 // The main window is the library (DB-07): there the driver only opens an
-// editor window, which runs the same script and does the checks.
+// editor window, which runs the same script and does the checks. The second
+// window runs it too; they take turns through a preference (`turn`).
 (async () => {
   const ROOT = "__ROOT__";
   const OUT = "__OUT__";
@@ -97,6 +100,115 @@
     await wait(400);
     await filled();
     return rows().map(number);
+  };
+
+  // Whose turn it is, set and awaited through the Rust side (see library.js).
+  const step = (name) => api.setUiPref("smokeStep", name);
+  const saved = async () => (await api.uiPrefs()).values.smokeStep;
+  const turn = async (name) => {
+    for (let i = 0; i < 600 && (await saved()) !== name; i++) await wait(50);
+    expect((await saved()) === name, "the other window to reach " + name);
+  };
+
+  if ((await saved()) === "second") {
+    try {
+      await until(() => db.info?.name === "Two" && db.sort.key === "marks" && !db.sortingKey, "the view put back here");
+      await settled();
+      await step("opened");
+      await turn("sort");
+      await sortByMarks();
+      await sortByMarks();
+      await step("sorted");
+      await turn("filter");
+      await db.search({ marks: ["red"] });
+      await step("filtered");
+      await turn("compact");
+      await db.clearFilter();
+      await api.setDeleted(db.info.handle, [0], true);
+      await db.compact();
+      await step("compacted");
+    } catch (e) {
+      await log("FAILED: second window: " + (e?.message ?? JSON.stringify(e)));
+    }
+    return;
+  }
+
+  /** DB-11 review: another window changes which games the rows are. */
+  const twoWindows = async () => {
+    await db.createAt(OUT + "/Two.chessdb");
+    for (const f of ["variations.pgn", "setup.pgn", "lichess.pgn"]) await db.importFrom(ROOT + "/testdata/pgn/" + f);
+    await settled();
+    const { handle, path } = db.info;
+    await api.setMarks(handle, 3, ["red"], true);
+    await db.refresh();
+    await until(column, "the Marks column");
+    same(await sortByMarks(), [4, 1, 2, 3, 5, 6], "game 4 first");
+    // Out of date, but in place.
+    await api.setMarks(handle, 1, ["red"], true);
+    await db.refresh();
+    await filled();
+    const viewport = () => list().querySelector(".viewport");
+    const picked = () => rows().flatMap((r, i) => (r.getAttribute("aria-selected") === "true" ? [i] : []));
+    const pressDelete = () =>
+      viewport().dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    const deleted = async () =>
+      (await api.listGames(handle, { key: "id", descending: false }, 0, 100)).rows.filter((r) => r.deleted).map((r) => r.id + 1);
+    const refused = async (what) => {
+      await until(() => !picked().length, "the selection dropped: " + what);
+      await filled();
+      same(await deleted(), [], "no game deleted: " + what);
+    };
+
+    // The same window: a header edit moves no row, and keeps the selection.
+    press(rows()[1]);
+    await choose(rows()[1], "Open game");
+    await until(() => game.view?.source?.game === 0, "game 1 open");
+    await game.setHeaders({ ...game.view.headers, event: "Edited" });
+    await game.save();
+    await wait(800);
+    await filled();
+    same(rows().map(number), [4, 1, 2, 3, 5, 6], "no row moved by an edit");
+    same(picked(), [1], "game 1 still selected");
+
+    press(rows()[0]);
+    await step("second");
+    await api.openEditorWindow(path);
+    await turn("opened");
+    same((await api.listGames(handle, db.sort, 0, 10)).rows.map((r) => r.id + 1), [4, 1, 2, 3, 5, 6], "opening it again sorts nothing");
+    same(picked(), [0], "game 4 still selected");
+    // A menu opened before the other window sorts keeps its rows' order.
+    await openPicker(rows()[0]);
+    await step("sort");
+    await turn("sorted");
+    same((await api.listGames(handle, db.sort, 0, 10)).rows.map((r) => r.id + 1), [2, 4, 1, 3, 5, 6], "sorted anew there");
+    item("Blue").click();
+    await refused("marks");
+    same(await marksOf(), ["", "red", "", "red", "", ""], "no game marked");
+    if (picker()) await closePicker();
+    same(rows().map(number), [2, 4, 1, 3, 5, 6], "the list as it is now");
+    await shot("07-list-changed");
+
+    press(rows()[2]);
+    await step("filter");
+    await turn("filtered");
+    pressDelete();
+    await refused("a filter set there");
+    await until(() => rows().length === 2 && db.info.filter?.count === 2, "the filtered list here too");
+
+    press(rows()[1]);
+    await step("compact");
+    await turn("compacted");
+    // Game 4 is game 3 now.
+    pressDelete();
+    await refused("compacted there");
+    // Selected again, it's what is on screen that goes.
+    await until(() => rows().length === 5, "five games left");
+    await filled();
+    const last = number(rows()[4]);
+    press(rows()[4]);
+    pressDelete();
+    await until(() => db.info.deleted === 1, "a game deleted");
+    same(await deleted(), [last], "the game selected");
   };
 
   try {
@@ -269,6 +381,7 @@
     item("Remove all marks").click();
     await until(() => db.info.marks === 0 && !column(), "no mark and no column left");
     await closePicker();
+    await twoWindows();
     await log("done");
   } catch (e) {
     await log("FAILED: " + (e?.message ?? JSON.stringify(e)));

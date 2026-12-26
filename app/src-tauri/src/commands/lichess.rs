@@ -13,7 +13,7 @@ use chess_net::study::{self, ExportSummary, ExportTarget, StudyImport};
 use chess_net::{Login, NetError, Token, oauth};
 use tauri::{AppHandle, Manager, State};
 
-use crate::commands::db::{selected_ids, thousands, to_job_error};
+use crate::commands::db::{row_ids, selected_ids, thousands, to_job_error};
 use crate::commands::online::claim_download;
 use crate::dto::lichess::{
     LichessAccountDto, LogoutDto, SentStudyDto, StudyExportReportDto, StudyInfoDto, StudyPreviewDto,
@@ -340,7 +340,7 @@ fn listed_ids(state: &AppState, handle: u32, sort: SortSpecDto) -> AppResult<Vec
         // their order doesn't matter.
         return Ok((0..count as GameId).collect());
     }
-    let ids = selected_ids(state, handle, &ListSelectionDto { sort, ranges: vec![(0, count as u32)] })?;
+    let (ids, _) = row_ids(state, handle, sort.into(), &[(0, count as u32)])?;
     let db = db.lock().expect("db lock");
     let mut keep = Vec::with_capacity(ids.len());
     for id in ids {
