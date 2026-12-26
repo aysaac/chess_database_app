@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 04fd4c2e67eb240922afadf511e49858f1ca22d8a015d7eeaef1f9aafa768e6f # shrinks to damage = [("events.names", Index(0), 0), ("events.names", Index(5902958103587056518), 1)], cut = None
