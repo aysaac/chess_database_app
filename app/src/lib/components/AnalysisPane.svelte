@@ -47,8 +47,29 @@
   function onScroll() {
     if (!hover) return;
     const el = hover.el;
-    if (el.isConnected && (el === document.activeElement || el.matches(":hover"))) tick++;
+    if (el.isConnected && (el === document.activeElement || el.matches(":hover")) && visibleInClips(el)) tick++;
     else hidePreview();
+  }
+
+  // Whether the move is inside what its line and its panel show of it: the
+  // preview is fixed, so it would float over other panels once the move was
+  // scrolled out of sight.
+  function visibleInClips(el: HTMLElement): boolean {
+    const r = el.getBoundingClientRect();
+    for (const clip of [el.closest(".pv"), el.closest(".panel")]) {
+      if (!clip) continue;
+      const c = clip.getBoundingClientRect();
+      if (r.right <= c.left || r.left >= c.right || r.bottom <= c.top || r.top >= c.bottom) return false;
+    }
+    return true;
+  }
+
+  // The pointer left a move: the preview goes back to the focused move, if any.
+  function leavePreview() {
+    const f = document.activeElement;
+    if (f instanceof HTMLElement && f.dataset.pvIndex !== undefined) {
+      hover = { multipv: Number(f.dataset.pvLine), index: Number(f.dataset.pvIndex), el: f };
+    } else hidePreview();
   }
 
   // A line that was redrawn without its move leaves nothing to follow.
@@ -109,10 +130,12 @@
         <span class="pv"
           >{#each line.moves as m, i (i)}<button
               class="pvmove"
+              data-pv-line={line.multipv}
+              data-pv-index={i}
               title={hover ? undefined : "Play up to this move"}
               onclick={() => analysis.playLine(line, i)}
               onpointerenter={(e) => showPreview(e, line.multipv, i)}
-              onpointerleave={hidePreview}
+              onpointerleave={leavePreview}
               onfocus={(e) => showPreview(e, line.multipv, i)}
               onblur={hidePreview}
               >{#if m.white || i === 0}<span class="num">{m.moveNumber}{m.white ? "." : "…"}</span>{/if}{figurine(

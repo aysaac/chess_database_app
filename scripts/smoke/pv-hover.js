@@ -110,12 +110,38 @@
     expect(pr.left <= ar.right && pr.right >= ar.left, "the preview under the focused move");
     moves()[far].blur();
     await until(() => !preview(), "the preview gone when focus left");
-    // A scroll with the pointer elsewhere closes a mouse-opened preview; a
-    // window resize does too.
+    // With a move focused, the pointer over another move and away goes back
+    // to the focused one's preview.
+    moves()[0].focus();
+    await until(() => preview(), "a preview on focus");
+    fire(moves()[1], "pointerenter");
+    fire(moves()[1], "pointerleave");
+    await wait(100);
+    expect(preview(), "the focused move's preview after the pointer left another move");
+    // Scrolling the real panel until the focused move is out of sight must
+    // close the preview (it's fixed: it would float over other panels).
+    const panel = moves()[0].closest(".panel");
+    const spacer = document.createElement("div");
+    spacer.style.height = "3000px";
+    panel.appendChild(spacer);
+    panel.scrollTop = 600;
+    await until(() => panel.scrollTop > 0, "the panel scrolled");
+    await until(() => !preview(), "the preview gone once its move scrolled out of its panel");
+    panel.scrollTop = 0;
+    spacer.remove();
+    await wait(300); // the scroll events of the reset arrive before the next hover
+    moves()[0].blur();
+    await until(() => !preview(), "no preview after blur");
+    // A scroll with the pointer elsewhere closes a mouse-opened preview.
     fire(moves()[0], "pointerenter");
     await until(() => preview(), "a preview");
-    pv.dispatchEvent(new Event("scroll"));
+    spacer.style.height = "3000px";
+    panel.appendChild(spacer);
+    panel.scrollTop = 50;
     await until(() => !preview(), "a scroll with the pointer off the move closing the preview");
+    panel.scrollTop = 0;
+    spacer.remove();
+    await wait(300); // the scroll events of the reset arrive before the next hover
     fire(moves()[0], "pointerenter");
     await until(() => preview(), "a preview again");
     window.dispatchEvent(new Event("resize"));
@@ -152,6 +178,6 @@
     await analysis.stop();
     await log("done");
   } catch (e) {
-    await log("FAILED: " + (e?.stack ?? e));
+    await log("FAILED: " + (e?.message ?? "") + " " + (e?.stack ?? e));
   }
 })();
