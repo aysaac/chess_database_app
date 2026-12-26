@@ -1,8 +1,7 @@
 import { ask, save } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import type { ClipDto } from "../bindings/ClipDto";
-import { count, type Ranges } from "../selection";
-import { db, inDocuments } from "./db.svelte";
+import { db, inDocuments, rowCount, type Rows } from "./db.svelte";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
 import { notices } from "./notify.svelte";
@@ -46,10 +45,9 @@ class ClipStore {
   }
 
   /** Adds the games of the selected rows of the open database. */
-  addRows(ranges: Ranges) {
-    const info = db.info;
-    if (!info || !count(ranges)) return Promise.resolve();
-    return this.#run(() => db.clipRows(ranges));
+  addRows(rows: Rows) {
+    if (!db.info || !rowCount(rows)) return Promise.resolve();
+    return this.#run(() => db.clipRows(rows));
   }
 
   /** Adds the game on the board, as it is now. */

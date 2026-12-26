@@ -883,6 +883,8 @@ impl GamesQuery {
             skip_deleted: self.deleted == DeletedFilter::Hide,
             // The API doesn't have them (GAME-11).
             medals: chess_db::Medals::NONE,
+            // Nor these (DB-11).
+            marks: chess_db::Marks::NONE,
         }
     }
 }

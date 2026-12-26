@@ -7,11 +7,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::dto::material::MaterialQueryDto;
 use crate::dto::sync::{DbSyncDto, LimitPolicyDto, SyncSourceDto};
-use crate::dto::{HeaderQueryDto, NameKindDto, OnlineSiteDto, SortSpecDto, SpeedDto};
+use crate::dto::{HeaderQueryDto, NameKindDto, OnlineSiteDto, SortKeyDto, SortSpecDto, SpeedDto};
 
 const FILE: &str = "settings.json";
 /// Room for a ChessBase account's databases (NET-15: up to 20, all added at
@@ -75,14 +76,47 @@ pub struct SavedFilter {
 pub struct DbView {
     /// The database folder (canonical, as `AppState` keeps it).
     pub path: PathBuf,
-    /// `None` for the natural order (by game number).
-    pub sort: Option<SortSpecDto>,
+    /// `None` for the natural order (by game number), and for one that has a
+    /// field of its own below: read and set it with `sort` and `set_sort`.
+    /// Versions before DB-11 fail to read the whole settings file, and so
+    /// lose it, over a sort key they don't know: one added since then must
+    /// not be written here. This version reads one it doesn't know as `None`.
+    #[serde(deserialize_with = "known_or_none")]
+    pub(crate) sort: Option<SortSpecDto>,
+    /// Sorted by marks (DB-11).
+    #[serde(deserialize_with = "known_or_none", skip_serializing_if = "Option::is_none")]
+    pub(crate) marks_sort: Option<MarksSort>,
     /// Widths in CSS pixels of the columns the user resized, by column id.
     pub columns: BTreeMap<String, u32>,
     pub filter: Option<SavedFilter>,
     /// How far each download of a player's online games into it got
     /// (NET-01), for "new ones only".
     pub downloads: Vec<DownloadMark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MarksSort {
+    descending: bool,
+}
+
+/// Reads a value, or `None` for one this version doesn't understand.
+fn known_or_none<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+impl DbView {
+    /// How the list was sorted; `None` for the natural order.
+    pub fn sort(&self) -> Option<SortSpecDto> {
+        let by_marks = |s: MarksSort| SortSpecDto { key: SortKeyDto::Marks, descending: s.descending };
+        self.marks_sort.map(by_marks).or(self.sort)
+    }
+
+    pub fn set_sort(&mut self, sort: Option<SortSpecDto>) {
+        let marks = sort.filter(|s| s.key == SortKeyDto::Marks);
+        self.marks_sort = marks.map(|s| MarksSort { descending: s.descending });
+        self.sort = if marks.is_some() { None } else { sort };
+    }
 }
 
 /// How far downloads of a player's games got (NET-01): `reached` is when
@@ -307,6 +341,8 @@ impl Settings {
         let mut views: Vec<DbView> = Vec::with_capacity(self.database_views.len());
         for mut v in self.database_views.drain(..) {
             v.path = dunce::simplified(&v.path).to_path_buf();
+            // One by marks in the old field (a development version's) moves.
+            v.set_sort(v.sort());
             if v.filter.as_ref().is_some_and(|f| f.steps.contains(&FilterStep::Unknown)) {
                 v.filter = None;
             }
@@ -644,7 +680,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Settings::default();
         let view = s.db_view_mut(Path::new("/a.chessdb"));
-        view.sort = Some(SortSpecDto { key: crate::dto::SortKeyDto::Date, descending: true });
+        view.set_sort(Some(SortSpecDto { key: SortKeyDto::Date, descending: true }));
         view.columns.insert("white".into(), 180);
         view.filter = Some(SavedFilter {
             steps: vec![
@@ -681,6 +717,54 @@ mod tests {
         // Old settings files have no views.
         std::fs::write(dir.path().join(FILE), br#"{"recentDatabases": ["/c"]}"#).unwrap();
         assert!(Settings::load(dir.path()).database_views.is_empty());
+    }
+
+    /// Versions before DB-11 lose the whole file over a sort key they don't
+    /// know, so an order by marks isn't written where they look for one.
+    #[test]
+    fn an_order_other_versions_dont_know_costs_no_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Path::new("/a.chessdb");
+        let read = || std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        let by_marks = SortSpecDto { key: SortKeyDto::Marks, descending: true };
+        let mut s = Settings::default();
+        s.note_recent(path);
+        s.db_view_mut(path).set_sort(Some(by_marks));
+        s.save(dir.path()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&read()).unwrap();
+        assert_eq!(json["databaseViews"][0]["sort"], serde_json::Value::Null);
+        let loaded = Settings::load(dir.path());
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.db_view(path).unwrap().sort(), Some(by_marks));
+        // Another order since takes its place, and none does too.
+        let by_date = SortSpecDto { key: SortKeyDto::Date, descending: false };
+        for sort in [Some(by_date), None] {
+            s.db_view_mut(path).set_sort(sort);
+            s.save(dir.path()).unwrap();
+            assert!(!read().contains("marksSort"));
+            assert_eq!(Settings::load(dir.path()).db_view(path).unwrap().sort(), sort);
+        }
+
+        // The other way round: a key a later version saved.
+        for sort in [r#"{"key": "someday", "descending": true}"#, "7"] {
+            let json = format!(
+                r#"{{"recentDatabases": ["/a.chessdb"], "databaseViews":
+                    [{{"path": "/a.chessdb", "sort": {sort}, "columns": {{"white": 180}}}}]}}"#
+            );
+            std::fs::write(dir.path().join(FILE), json).unwrap();
+            let loaded = Settings::load(dir.path());
+            assert_eq!(loaded.recent_databases, [PathBuf::from("/a.chessdb")]);
+            let view = loaded.db_view(path).unwrap();
+            assert_eq!((view.sort(), view.columns["white"]), (None, 180));
+        }
+        // What a development version wrote.
+        let json =
+            r#"{"databaseViews": [{"path": "/a.chessdb", "sort": {"key": "marks", "descending": true}}]}"#;
+        std::fs::write(dir.path().join(FILE), json).unwrap();
+        let loaded = Settings::load(dir.path());
+        assert_eq!(loaded.db_view(path).unwrap().sort(), Some(by_marks));
+        loaded.save(dir.path()).unwrap();
+        assert!(!read().contains("\"marks\""));
     }
 
     #[test]

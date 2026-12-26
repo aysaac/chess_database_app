@@ -24,9 +24,40 @@ export type MiniLine = {
   title: string;
   /** The game, for a game. */
   game: TopGameDto | null;
-  /** The main board's position it was loaded at; it goes back when that changes. */
+  /** The position it was loaded at (its `home`); it goes back when that changes. */
   fen: string;
 };
+
+/** Where a mini board is with nothing loaded: the position it follows. */
+export type MiniHome = {
+  fen: string;
+  lastMove: string[] | null;
+  orientation: "white" | "black";
+  /** Its caption there, and for a loaded line that starts there. */
+  caption: string;
+  start: string;
+  /** The button that goes back there: its label and tooltip. */
+  back: string;
+  backTitle: string;
+};
+
+/** What a mini board shows (`MiniBoard.svelte`): a `MiniStore`, or a player's dossier (REF-01). */
+export interface MiniSource {
+  readonly mini: MiniLine | null;
+  readonly home: MiniHome;
+  step(dir: "start" | "back" | "forward" | "end"): void;
+  reset(): void;
+}
+
+/** What a table of games (`TopGames.svelte`) shows and opens games with. */
+export interface GamesSource {
+  readonly selected: number | null;
+  selectGame(g: TopGameDto): Promise<void>;
+  step(dir: "start" | "back" | "forward" | "end"): void;
+  openGame(g: TopGameDto, newTab?: boolean): Promise<void>;
+}
+
+export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 /** "6.d4", "6…dxc4": a move of a line with its number. */
 export function moveLabel(p: LinePositionDto): string {
@@ -50,9 +81,10 @@ export function gameTitle(g: { white: string; black: string; year: number | null
 /**
  * A list of games with a mini board beside it (`TopGames.svelte`,
  * `MiniBoard.svelte`): the Reference tab (OPEN-14) and the Plan Explorer
- * (OPEN-16) each have their own.
+ * (OPEN-16) each have their own, which follow the main board. A player's
+ * dossier (REF-01) follows its own tree instead.
  */
-export abstract class MiniStore {
+export abstract class MiniStore implements MiniSource, GamesSource {
   /** The top game selected (its id). */
   selected = $state<number | null>(null);
   /** What the mini board steps through; null: the main board's position. */
@@ -61,6 +93,19 @@ export abstract class MiniStore {
 
   /** The database the games are in. */
   abstract get target(): TreeTarget | null;
+
+  /** The main board's position, which the mini board starts from. */
+  get home(): MiniHome {
+    return {
+      fen: game.view?.fen ?? START_FEN,
+      lastMove: game.view?.lastMove ?? null,
+      orientation: game.orientation,
+      caption: "The position on the board",
+      start: "The board's position",
+      back: "Back to the board's position",
+      backTitle: "Back to the main board's position",
+    };
+  }
 
   /** Shows a top game on the mini board, at the board's position. */
   async selectGame(g: TopGameDto) {

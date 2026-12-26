@@ -5,7 +5,7 @@ use chess_core::notation;
 use chess_core::pgn::{PgnReader, PgnWarning, write_game};
 use chess_core::position;
 use chess_core::shakmaty::{Position, Role, Square};
-use chess_db::PreparedGame;
+use chess_db::{Database, DbError, GameId, PreparedGame};
 use tauri::{State, Webview};
 
 use crate::dto::{
@@ -13,7 +13,7 @@ use crate::dto::{
     PastedGameDto, PlayResultDto, SaveModeDto, ShapeDto, StepDto, VariationPolicyDto,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::state::{AppState, Page, Session};
+use crate::state::{AppState, GameHome, Page, Session};
 use crate::view::game_view;
 
 /// Opens a game in a new session (a tab of the calling window's page
@@ -41,24 +41,69 @@ pub(crate) fn open(
     ply: Option<u32>,
 ) -> AppResult<GameViewDto> {
     let db = state.db(handle)?;
-    let id = {
-        // The session is added before the database's lock is let go: a
-        // delete of duplicates (DB-08) leaves the groups whose kept game is
-        // open in a tab, looked up under that lock, so a kept game is
-        // either open by then (and left as it is) or read after it was
-        // filled in. Read before and opened after, saving the tab would
-        // write over what it took from its deleted copies (R5-1).
-        let db = db.lock().expect("db lock");
-        let mut editor = GameEditor::new(db.read_game(game)?);
-        for _ in 0..ply.unwrap_or(0) {
-            if !editor.forward() {
-                break;
-            }
-        }
-        let home = state.game_home(handle, &db, game);
-        state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })?
-    };
+    let id = open_in(state, page, handle, &db.lock().expect("db lock"), game, ply)?;
     state.with_session(id, |s| Ok(game_view(id, s, true)))
+}
+
+/// Runs `f` on the game `session` has open, in its database. Found by its
+/// permanent id, as its number is another after a compaction. Fails if it
+/// isn't in an open database, or was removed from it.
+pub(crate) fn with_source<T>(
+    state: &AppState,
+    session: u32,
+    f: impl FnOnce(&mut Database, GameId) -> Result<T, DbError>,
+) -> AppResult<T> {
+    let (source, home) = state.with_session(session, |s| Ok((s.source, s.home.clone())))?;
+    let source = source.ok_or_else(gone)?;
+    in_source(state, source, home.as_ref(), |db, id| Ok(f(db, id)?))
+}
+
+fn gone() -> AppError {
+    AppError::invalid("this game isn't in its database any more; use Save as new to keep it")
+}
+
+/// [`with_source`] for a session's `source` and `home`, read before. `f` runs
+/// under the database's lock.
+fn in_source<T>(
+    state: &AppState,
+    (handle, mut id): (u32, GameId),
+    home: Option<&GameHome>,
+    f: impl FnOnce(&mut Database, GameId) -> AppResult<T>,
+) -> AppResult<T> {
+    let home = home.ok_or_else(gone)?;
+    let db = state.db(handle)?;
+    let mut db = db.lock().expect("db lock");
+    // Looked up only if it moved: the first look-up reads every game's id.
+    if db.uid(id).ok() != Some(home.uid) {
+        id = db.game_by_uid(home.uid)?.ok_or_else(gone)?;
+    }
+    f(&mut db, id)
+}
+
+/// Adds the session of a game of `db`, which is `handle`, and returns its id.
+///
+/// The session is added before the database's lock is let go: a delete of
+/// duplicates (DB-08) leaves the groups whose kept game is open in a tab,
+/// looked up under that lock, so a kept game is either open by then (and
+/// left as it is) or read after it was filled in. Read before and opened
+/// after, saving the tab would write over what it took from its deleted
+/// copies (R5-1).
+pub(crate) fn open_in(
+    state: &AppState,
+    page: Option<Page>,
+    handle: u32,
+    db: &Database,
+    game: u32,
+    ply: Option<u32>,
+) -> AppResult<u32> {
+    let mut editor = GameEditor::new(db.read_game(game)?);
+    for _ in 0..ply.unwrap_or(0) {
+        if !editor.forward() {
+            break;
+        }
+    }
+    let home = state.game_home(handle, db, game);
+    state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })
 }
 
 /// Starts a new game, from `fen` if given, in a new session: a tab of the
@@ -492,28 +537,44 @@ pub(crate) fn save(
 ) -> AppResult<GameViewDto> {
     let (game, source, home) =
         state.with_session(session, |s| Ok((s.editor.game().clone(), s.source, s.home.clone())))?;
-    let (new_source, home) = match (mode, source) {
+    // Called under the lock the game was written in: a compaction after that
+    // finds the tab with its game's number, and maps it.
+    let saved = |source: (u32, GameId), home: Option<GameHome>| {
+        state.with_session(session, |s| {
+            s.editor.mark_saved();
+            s.source = Some(source);
+            s.home = home;
+            Ok(game_view(session, s, true))
+        })
+    };
+    match (mode, source) {
         // Its database isn't open any more: still saved there, never as
         // another game in the one that is.
         (SaveModeDto::Replace, Some((db_handle, id))) if state.db(db_handle).is_err() => {
             let home = home.ok_or_else(|| AppError::not_found("the database this game came from"))?;
             let (db, _) = state.db_at(&home.path, false)?;
-            let now = db.lock().expect("db lock").game_by_uid(home.uid)?.ok_or_else(|| {
-                AppError::invalid("this game isn't in its database any more; use Save as new to keep it")
-            })?;
-            crate::commands::sync::note_local_edits_at(state, &home.path, &db, &[now]);
-            db.lock().expect("db lock").replace(now, &game)?;
+            let mut db = db.lock().expect("db lock");
+            let now = db.game_by_uid(home.uid)?.ok_or_else(gone)?;
+            crate::commands::sync::note_local_edits_in(state, &home.path, &mut db, &[now]);
+            db.replace(now, &game)?;
             // Opened again meanwhile, it has a new handle.
             let source = state.find_db(&home.path).map_or((db_handle, id), |h| (h, now));
-            (source, Some(home))
+            saved(source, Some(home))
         }
-        (SaveModeDto::Replace, Some((db_handle, id))) => {
-            crate::commands::sync::note_local_edits(state, db_handle, &[id]);
-            state.db(db_handle)?.lock().expect("db lock").replace(id, &game)?;
-            ((db_handle, id), home)
+        (SaveModeDto::Replace, Some(source)) => {
+            let path = state.list_path(source.0);
+            // Found under the lock it's written in: this may have waited for
+            // a compaction, which gives the old number to another game.
+            in_source(state, source, home.as_ref(), |db, id| {
+                if let Some(path) = path {
+                    crate::commands::sync::note_local_edits_in(state, &path, db, &[id]);
+                }
+                db.replace(id, &game)?;
+                saved((source.0, id), home.clone())
+            })
         }
         (SaveModeDto::Replace, None) => {
-            return Err(AppError::invalid("this game has not been saved to a database yet"));
+            Err(AppError::invalid("this game has not been saved to a database yet"))
         }
         (SaveModeDto::New, _) => {
             let db_handle = handle
@@ -521,26 +582,20 @@ pub(crate) fn save(
                 .ok_or_else(|| AppError::invalid("choose a database to save into"))?;
             let mut prepared = PreparedGame::new(&game);
             // The new game is a copy of the one it was opened from: it gets
-            // the medals that one has now (GAME-11). Read before the target
-            // is locked: it may be the same database.
-            if let Some((h, id)) = source
-                && let Ok(src) = state.db(h)
-                && let Ok(medals) = src.lock().expect("db lock").medals(id)
+            // the medals (GAME-11) and marks (DB-11) that one has now. Read
+            // before the target is locked: it may be the same database.
+            if let Some(source) = source
+                && let Ok((medals, marks)) =
+                    in_source(state, source, home.as_ref(), |db, id| Ok((db.medals(id)?, db.marks(id)?)))
             {
-                prepared = prepared.with_medals(medals);
+                prepared = prepared.with_medals(medals).with_marks(marks);
             }
             let db = state.db(db_handle)?;
             let mut db = db.lock().expect("db lock");
             let id = db.append_prepared(&[prepared])?.start;
-            ((db_handle, id), state.game_home(db_handle, &db, id))
+            saved((db_handle, id), state.game_home(db_handle, &db, id))
         }
-    };
-    state.with_session(session, |s| {
-        s.editor.mark_saved();
-        s.source = Some(new_source);
-        s.home = home;
-        Ok(game_view(session, s, true))
-    })
+    }
 }
 
 #[tauri::command]
@@ -559,6 +614,94 @@ mod tests {
         match r {
             PastedGameDto::Game { view, games, warnings } => (*view, games, warnings),
             PastedGameDto::NoGame { reason } => panic!("expected a game, got none ({reason:?})"),
+        }
+    }
+
+    /// DB-11: marks go to the open game, whatever number it has by now, and
+    /// to none once a compaction removed it.
+    #[test]
+    fn the_open_game_is_found_after_a_compaction() {
+        use chess_db::{Mark, Marks, NoProgress};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let handle =
+            state.add_db(Database::create(&dir.path().join("Open")).unwrap(), crate::state::DbUse::List);
+        let db = state.db(handle).unwrap();
+        let file = dir.path().join("games.pgn");
+        std::fs::write(&file, "[White \"A\"]\n\n1. e4 *\n\n".repeat(3)).unwrap();
+        chess_db::import_pgn(&db, &file, &NoProgress).unwrap();
+        let sessions = [0, 1, 2].map(|g| open(&state, None, handle, g, None).unwrap().session);
+        let give =
+            |s: u32, m: Mark| with_source(&state, s, |db, id| db.change_marks(&[id], m.into(), Marks::NONE));
+        let marks = || {
+            let db = db.lock().unwrap();
+            (0..db.count()).map(|id| db.marks(id).unwrap()).collect::<Vec<_>>()
+        };
+        give(sessions[2], Mark::Red).unwrap();
+        db.lock().unwrap().set_deleted(0, true).unwrap();
+        let compacted = db.lock().unwrap().compact(&NoProgress).unwrap();
+        // Before the sessions follow, and after.
+        for mark in [Mark::Blue, Mark::Green] {
+            assert!(give(sessions[0], mark).is_err(), "removed");
+            give(sessions[1], mark).unwrap();
+            assert_eq!(marks(), [mark.into(), Mark::Red.into()]);
+            state.remap_sources(handle, &compacted.mapping);
+        }
+    }
+
+    /// Saving waits while the database is compacted, which gives the game's
+    /// number to another one: it's saved over itself all the same, and a copy
+    /// gets its own marks.
+    #[test]
+    fn a_save_during_a_compaction_is_the_games_own() {
+        use chess_db::{Mark, Marks, Progress};
+        use std::sync::mpsc::{Sender, channel};
+        /// Says when the compaction runs, and gives the save time to wait.
+        struct Tell(Sender<()>);
+        impl Progress for Tell {
+            fn report(&self, _done: u64, _total: u64) {
+                if self.0.send(()).is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        for mode in [SaveModeDto::Replace, SaveModeDto::New] {
+            let dir = tempfile::tempdir().unwrap();
+            let state = AppState::default();
+            let handle =
+                state.add_db(Database::create(&dir.path().join("Busy")).unwrap(), crate::state::DbUse::List);
+            let db = state.db(handle).unwrap();
+            for white in ["A", "B", "C"] {
+                let headers = Headers { white: white.into(), ..Headers::default() };
+                db.lock().unwrap().append(&Game::new(headers, None)).unwrap();
+            }
+            let tab = open(&state, None, handle, 1, None).unwrap().session;
+            {
+                let mut db = db.lock().unwrap();
+                db.change_marks(&[1], Mark::Blue.into(), Marks::NONE).unwrap();
+                db.change_marks(&[2], Mark::Red.into(), Marks::NONE).unwrap();
+                db.set_deleted(0, true).unwrap();
+            }
+            let (tell, told) = channel();
+            let view = std::thread::scope(|threads| {
+                threads.spawn(|| crate::commands::db::compact(&state, handle, &db, &Tell(tell)).unwrap());
+                told.recv().unwrap();
+                save(&state, tab, mode, None).unwrap()
+            });
+            let db = db.lock().unwrap();
+            let games: Vec<(String, Marks)> = (0..db.count())
+                .map(|id| (db.read_game(id).unwrap().headers.white, db.marks(id).unwrap()))
+                .collect();
+            let (b, c) = (("B".to_owned(), Mark::Blue.into()), ("C".to_owned(), Mark::Red.into()));
+            let source = view.source.map(|s| s.game);
+            match mode {
+                SaveModeDto::Replace => assert_eq!((games, source), (vec![b, c], Some(0))),
+                SaveModeDto::New => assert_eq!((games, source), (vec![b.clone(), c, b], Some(2))),
+            }
+            assert_eq!(state.with_session(tab, |s| Ok(s.source)).unwrap().map(|s| s.1), source);
         }
     }
 
@@ -594,11 +737,11 @@ mod tests {
         assert_eq!(main_line(&state, id), ["e4", "e5", "Nf3"]);
     }
 
-    /// Save as new makes a copy with the medals the original has (GAME-11),
-    /// in another database too; Save leaves them as they are.
+    /// Save as new makes a copy with the medals (GAME-11) and marks (DB-11)
+    /// the original has, in another database too; Save leaves them as they are.
     #[test]
-    fn a_game_saved_as_new_keeps_its_medals() {
-        use chess_db::{Database, Medal, Medals};
+    fn a_game_saved_as_new_keeps_its_medals_and_marks() {
+        use chess_db::{Database, Mark, Marks, Medal, Medals};
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::default();
         let add =
@@ -611,10 +754,14 @@ mod tests {
         assert_eq!(medals(here, 0), Medal::Sacrifice.into());
         let novelty = Medals::from(Medal::Novelty);
         state.db(here).unwrap().lock().unwrap().change_medals(&[0], novelty, Medals::EVERY).unwrap();
+        let blue = Marks::from(Mark::Blue);
+        state.db(here).unwrap().lock().unwrap().change_marks(&[0], blue, Marks::NONE).unwrap();
         save(&state, id, SaveModeDto::Replace, None).unwrap();
         assert_eq!(medals(here, 0), novelty);
         save(&state, id, SaveModeDto::New, Some(there)).unwrap();
         assert_eq!((medals(there, 0), medals(here, 0)), (novelty, novelty));
+        let marks = |handle| state.db(handle).unwrap().lock().unwrap().marks(0).unwrap();
+        assert_eq!((marks(there), marks(here)), (blue, blue));
     }
 
     /// Following a course's links (TRN-07) leaves an edited game's database:

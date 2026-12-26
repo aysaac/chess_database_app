@@ -433,7 +433,7 @@ fn editions_of(games: &[(GameId, IndexRecord)]) -> Vec<Vec<usize>> {
 
 /// What a player name stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Who {
+pub(crate) enum Who {
     Player,
     /// "bye", "BYE", "(bye)": no opponent.
     Bye,
@@ -442,7 +442,7 @@ enum Who {
 }
 
 impl Who {
-    fn of(name: &str) -> Who {
+    pub(crate) fn of(name: &str) -> Who {
         let letters: String =
             name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
         match letters.as_str() {
@@ -467,7 +467,7 @@ struct Raw {
     opponent_elo: u16,
 }
 
-fn outcome(result: u8, white: bool) -> Outcome {
+pub(crate) fn outcome(result: u8, white: bool) -> Outcome {
     match (result, white) {
         (1, true) | (2, false) => Outcome::Win,
         (1, false) | (2, true) => Outcome::Loss,
@@ -496,7 +496,7 @@ pub fn performance(avg_opponent: u16, half_points: u32, games: u32) -> Option<i3
 }
 
 /// The rounded mean of `sum` over `n`.
-fn rounded_mean(sum: u64, n: u64) -> u64 {
+pub(crate) fn rounded_mean(sum: u64, n: u64) -> u64 {
     (2 * sum + n) / (2 * n)
 }
 

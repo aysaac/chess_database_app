@@ -191,8 +191,9 @@ pub struct ActiveFilter {
     /// How the filter was made, to make it again when the database is
     /// reopened (QOL-07); empty for one that can't be made again.
     pub steps: Vec<FilterStep>,
-    /// The ids in each sort order used so far, valid for `epoch`.
-    orders: HashMap<SortSpec, Arc<Vec<GameId>>>,
+    /// The ids in each sort order used so far, with their `list_id`, valid
+    /// for `epoch`.
+    orders: HashMap<SortSpec, (Arc<Vec<GameId>>, u64)>,
     epoch: u64,
 }
 
@@ -205,9 +206,14 @@ impl ActiveFilter {
         SavedFilter { steps: self.steps.clone(), description: self.description.clone() }
     }
 
-    /// The filtered ids in `spec` order (fails with `NotSorted` like the
-    /// full list when the sort order isn't built).
-    pub fn ordered(&mut self, db: &Database, spec: SortSpec) -> Result<Arc<Vec<GameId>>, chess_db::DbError> {
+    /// The filtered ids in `spec` order, and which order that is, like
+    /// `chess_db::order_id` (fails with `NotSorted` like the full list when
+    /// the sort order isn't built).
+    pub fn ordered(
+        &mut self,
+        db: &Database,
+        spec: SortSpec,
+    ) -> Result<(Arc<Vec<GameId>>, u64), chess_db::DbError> {
         if self.epoch != db.sort_epoch() {
             self.orders.clear();
             self.epoch = db.sort_epoch();
@@ -215,7 +221,9 @@ impl ActiveFilter {
         if let Some(order) = self.orders.get(&spec) {
             return Ok(order.clone());
         }
-        let order = Arc::new(sorted_subset(db, spec, &self.ids)?);
+        let ids = sorted_subset(db, spec, &self.ids)?;
+        let id = chess_db::list_id(db.compactions(), &ids);
+        let order = (Arc::new(ids), id);
         self.orders.insert(spec, order.clone());
         Ok(order)
     }
@@ -338,6 +346,8 @@ pub struct AppState {
     pub download: Mutex<Option<String>>,
     /// The Lichess login (NET-11), and what the study commands keep.
     pub lichess: crate::lichess::Lichess,
+    /// Lichess's opening explorer in the Reference tab (OPEN-02).
+    pub online_trees: crate::explorer::OnlineTrees,
     /// The sign-in to the self-hosted server (NET-03).
     pub server: crate::server_login::Server,
     /// The login to ChessBase's cloud (NET-15).
@@ -354,6 +364,9 @@ pub struct AppState {
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.
     pub lines: Mutex<LinesCache>,
+    /// The player dossiers made last (REF-01). Held only to read or store
+    /// them, never while taking a database lock.
+    pub dossiers: Mutex<crate::commands::dossier::Dossiers>,
     /// The Plan Explorer's counted plans (OPEN-16), held as `lines` is.
     pub plans: Mutex<PlansCache>,
     /// Searches across databases (SRCH-13) and their results. Held only to
@@ -846,6 +859,13 @@ impl AppState {
                 session.source = mapping.get(id as usize).copied().flatten().map(|new| (h, new));
             }
         }
+    }
+
+    /// The tab of `page` that shows game `id` of database `handle`.
+    pub fn session_of(&self, page: &Page, handle: u32, id: GameId) -> Option<u32> {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let shows = |s: &Session| s.source == Some((handle, id)) && s.page.as_ref() == Some(page);
+        sessions.by_id.iter().filter(|(_, s)| shows(s)).map(|(&id, _)| id).min()
     }
 
     /// The engine started last for a training (TRN-03), while it runs, for

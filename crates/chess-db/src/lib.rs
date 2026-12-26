@@ -14,11 +14,13 @@ pub mod course;
 pub mod cross;
 pub mod crosstable;
 mod database;
+pub mod dossier;
 mod duplicates;
 mod export;
 mod import;
 mod io;
 mod links;
+mod marks;
 mod material;
 mod medals;
 mod names;
@@ -30,6 +32,7 @@ mod search;
 mod sort;
 mod tags;
 mod uid;
+mod uid_table;
 
 use std::path::PathBuf;
 
@@ -39,10 +42,13 @@ pub use check::{
     Change, CheckReport, Finding, FindingKind, Remedy, RepairOutcome, Severity, check_database, check_path,
     repair_database, repair_path,
 };
-pub use copy::{CopySummary, OnceSummary, copy_games, copy_games_as_new, copy_games_once};
+pub use copy::{CopySummary, OnceSummary, copy_games, copy_games_as_new, copy_games_once, copy_listed};
 pub use cross::{CrossPage, CrossSource, SortedIds, merge_page, merged_total, search_many, sorted_ids};
 pub use database::{
     CompactSummary, Database, DbInfo, DbSummary, EXTENSION, GameRow, GameStat, NameKind, PreparedGame,
+};
+pub use dossier::{
+    Dossier, Opponent, PlayerGames, PlayerTree, Tally, YearScore, player_dossier, player_tree,
 };
 pub use duplicates::{
     DeletedCopies, DuplicateGroup, DuplicateOptions, Duplicates, Filled, delete_copies, fill_kept_games,
@@ -54,6 +60,7 @@ pub use import::{
     import_reader,
 };
 pub use links::{LinkedGame, MAX_LINK_ID, StudyLink, SyncMode};
+pub use marks::{Mark, Marks};
 pub use material::search_material;
 pub use medals::{MEDALS_TAG, Medal, Medals};
 pub use names::NameTable;
@@ -67,7 +74,9 @@ pub use reference::{
     game_mainline, reference_lines, reference_overview,
 };
 pub use search::{EloMode, GameSet, HeaderQuery, ResultFilter, fold, games_with_name, search_headers};
-pub use sort::{SortKey, SortSpec, build_sort, ensure_sort, page_ids, sorted_subset, subset_in};
+pub use sort::{
+    SortKey, SortSpec, build_sort, ensure_sort, list_id, order_id, page_ids, sorted_subset, subset_in,
+};
 pub use tags::{TaggedGame, scan_tags};
 pub use uid::GameUid;
 
@@ -93,6 +102,10 @@ pub enum DbError {
     Corrupt(String),
     #[error("game {0} not found")]
     NotFound(GameId),
+    /// The game ids a caller has are of before a compaction
+    /// ([`Database::check_numbering`]).
+    #[error("the database was compacted meanwhile, which renumbers its games: select them again")]
+    Compacted,
     #[error("sort order not built yet")]
     NotSorted,
     #[error("cancelled")]

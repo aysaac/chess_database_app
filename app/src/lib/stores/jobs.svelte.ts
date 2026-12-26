@@ -10,6 +10,7 @@ class Jobs {
   #finished = new Map<number, JobDto>();
   #waiters = new Map<number, ((job: JobDto) => void)[]>();
   #progressListeners = new Set<Listener>();
+  #doneListeners = new Set<Listener>();
 
   constructor() {
     onJob((job) => this.#update(job));
@@ -26,9 +27,11 @@ class Jobs {
     this.running = this.running.filter((j) => j.id !== job.id);
     this.#finished.set(job.id, job);
     // The Reference tab's lines (OPEN-14) and the plans (OPEN-16) are
-    // counted, and cancelled, as the board moves; the tab shows how that went.
-    const silent = job.kind === "reference" || job.kind === "plans";
-    if (job.state === "failed") notices.show(`${job.label} failed: ${job.error}`, "error");
+    // counted, and cancelled, as the board moves; the tab shows how that
+    // went. So does a player's dossier (REF-01), whose job goes when it's
+    // closed.
+    const silent = ["reference", "plans", "dossier"].includes(job.kind);
+    if (job.state === "failed" && job.kind !== "dossier") notices.show(`${job.label} failed: ${job.error}`, "error");
     // A batch analysis (ANL-03) says what it kept.
     else if (job.state === "cancelled" && job.kind === "batch") notices.show(`${job.label} was cancelled: ${job.message || "no game was finished"}`);
     else if (job.state === "cancelled" && !silent) notices.show(`${job.label} was cancelled`);
@@ -36,6 +39,13 @@ class Jobs {
     else if (job.message && !silent && !["sort", "index", "filter"].includes(job.kind)) notices.show(job.message);
     this.#waiters.get(job.id)?.forEach((resolve) => resolve(job));
     this.#waiters.delete(job.id);
+    if (job.state === "done") this.#doneListeners.forEach((l) => l(job));
+  }
+
+  /** Calls `listener` when any job is done, whichever window started it. */
+  onDone(listener: Listener): () => void {
+    this.#doneListeners.add(listener);
+    return () => this.#doneListeners.delete(listener);
   }
 
   /** Resolves with the job's final status. */

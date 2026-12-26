@@ -22,7 +22,7 @@ use chess_db::{Database, GameId, PreparedGame};
 use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State};
 
-use crate::commands::db::{games, selected_ids, to_job_error};
+use crate::commands::db::{Listed, games, selected_ids, to_job_error};
 use crate::dto::{ClipDto, ListSelectionDto};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::state::{AppState, GameHome, SharedDb};
@@ -170,21 +170,18 @@ fn added(n: usize, already: u64, differ: u64, skipped_deleted: u64) -> String {
 }
 
 /// Copies games `ids` of `source` into the clip, in a background job.
-fn add_ids(state: &AppState, source: SharedDb, ids: Vec<GameId>) -> AppResult<u64> {
+fn add_ids(state: &AppState, source: SharedDb, listed: Listed) -> AppResult<u64> {
     let clip = state.clip_db()?;
     if Arc::ptr_eq(&source, &clip) {
         return Err(AppError::invalid("these games are in the clip already"));
     }
-    let label = format!("Adding {} to the clip", games(ids.len() as u64));
+    let label = format!("Adding {} to the clip", games(listed.ids.len() as u64));
     let writing = state.clip.writing.clone();
-    // The ids are those of the source as it is now: if it is compacted while
-    // the job waits for the clip, they name other games.
-    let compactions = source.lock().expect("db lock").compactions();
     Ok(state.jobs.spawn("clip", label, move |ctx| {
         // One writer at a time, so two adds can't both miss the same game.
         let _writing = writing.lock().expect("clip writing lock");
-        let summary =
-            chess_db::copy_games_once(&source, &ids, compactions, &clip, ctx).map_err(to_job_error)?;
+        let summary = chess_db::copy_games_once(&source, &listed.ids, listed.compactions, &clip, ctx)
+            .map_err(to_job_error)?;
         if summary.copy.cancelled {
             return Err(JobError::Cancelled);
         }
@@ -204,12 +201,16 @@ pub async fn clip_add_rows(
     handle: u32,
     selection: ListSelectionDto,
 ) -> AppResult<u64> {
+    add_rows(&state, handle, &selection)
+}
+
+fn add_rows(state: &AppState, handle: u32, selection: &ListSelectionDto) -> AppResult<u64> {
     let source = state.db(handle)?;
-    let ids = selected_ids(&state, handle, &selection)?;
-    if ids.is_empty() {
+    let listed = selected_ids(state, handle, selection)?;
+    if listed.ids.is_empty() {
         return Err(AppError::invalid("select the games to add first"));
     }
-    add_ids(&state, source, ids)
+    add_ids(state, source, listed)
 }
 
 /// Where a session's game is stored: by its handle if that database is
@@ -219,19 +220,21 @@ fn stored_game(
     state: &AppState,
     source: Option<(u32, GameId)>,
     home: Option<GameHome>,
-) -> Option<(SharedDb, GameId)> {
+) -> Option<(SharedDb, GameId, Listed)> {
     if let Some((h, id)) = source
         && let Ok(db) = state.db(h)
     {
-        return Some((db, id));
+        let compactions = db.lock().expect("db lock").compactions();
+        return Some((db, id, Listed { ids: vec![id], compactions }));
     }
     let home = home?;
     let path = dunce::canonicalize(&home.path).unwrap_or(home.path);
-    let db = state
-        .open_db_at(&path)
-        .or_else(|| Database::open(&path).ok().map(|d| Arc::new(std::sync::Mutex::new(d))))?;
-    let id = db.lock().expect("db lock").game_by_uid(home.uid).ok()??;
-    Some((db, id))
+    let db = state.open_db_at(&path).or_else(|| state.db_at(&path, false).ok().map(|(db, _)| db))?;
+    let (id, compactions) = {
+        let mut guard = db.lock().expect("db lock");
+        (guard.game_by_uid(home.uid).ok()??, guard.compactions())
+    };
+    Some((db, id, Listed { ids: vec![id], compactions }))
 }
 
 /// Adds the game of a session to the clip. A game as stored in its database
@@ -240,20 +243,26 @@ fn stored_game(
 /// medals of the stored one), as a game of its own.
 #[tauri::command]
 pub async fn clip_add_game(state: State<'_, AppState>, session: u32) -> AppResult<u64> {
+    add_game(&state, session)
+}
+
+fn add_game(state: &AppState, session: u32) -> AppResult<u64> {
     let (dirty, source, home, game) = state.with_session(session, |s| {
         Ok((s.editor.is_dirty(), s.source, s.home.clone(), s.editor.game().clone()))
     })?;
-    let stored = stored_game(&state, source, home);
-    if let Some((db, id)) = &stored
+    let stored = stored_game(state, source, home);
+    if let Some((db, _, listed)) = &stored
         && !dirty
     {
-        return add_ids(&state, db.clone(), vec![*id]);
+        return add_ids(state, db.clone(), listed.clone());
     }
     let mut prepared = PreparedGame::new(&game);
-    if let Some((src, id)) = &stored
-        && let Ok(medals) = src.lock().expect("db lock").medals(*id)
-    {
-        prepared = prepared.with_medals(medals);
+    if let Some((src, id, _)) = &stored {
+        // Medals and marks of the stored game, read under one lock.
+        let db = src.lock().expect("db lock");
+        if let (Ok(medals), Ok(marks)) = (db.medals(*id), db.marks(*id)) {
+            prepared = prepared.with_medals(medals).with_marks(marks);
+        }
     }
     let clip = state.clip_db()?;
     let writing = state.clip.writing.clone();
@@ -296,7 +305,7 @@ fn empty_job(
     if state.batch.lock().expect("batch lock").is_on(clip, &state.jobs) {
         return Err(JobError::failed("the games of the clip are being analysed: empty it after that"));
     }
-    let (summary, n, path) = {
+    let n = {
         let mut db = clip.lock().expect("db lock");
         if db.count() != expected {
             return Err(JobError::failed("the clip changed since you asked: look at it and try again"));
@@ -305,7 +314,14 @@ fn empty_job(
         let ids = live_ids(&db).map_err(|e| JobError::failed(e.message))?;
         db.set_deleted_many(&ids, true).map_err(to_job_error)?;
         match db.compact(progress) {
-            Ok(summary) => (summary, ids.len(), path),
+            Ok(summary) => {
+                // The open games take their new numbers before anyone else
+                // gets at the database, as `commands::db::compact` does.
+                if let Some(handle) = path.as_deref().and_then(|p| state.find_db(p)) {
+                    state.remap_sources(handle, &summary.mapping);
+                }
+                ids.len()
+            }
             Err(e) => {
                 // Cancelled or failed: the games stay, not struck out.
                 if let Err(undo) = db.set_deleted_many(&ids, false) {
@@ -315,9 +331,6 @@ fn empty_job(
             }
         }
     };
-    if let Some(handle) = path.as_deref().and_then(|p| state.find_db(p)) {
-        state.remap_sources(handle, &summary.mapping);
-    }
     Ok(format!("Emptied the clip ({})", games(n as u64)))
 }
 
@@ -395,6 +408,11 @@ mod tests {
 
     use super::*;
     use crate::commands::db::open_for;
+    use crate::state::Session;
+
+    fn listed(db: &SharedDb, ids: &[GameId]) -> Listed {
+        Listed { ids: ids.to_vec(), compactions: db.lock().unwrap().compactions() }
+    }
     use crate::state::DbUse;
 
     #[test]
@@ -432,13 +450,13 @@ mod tests {
                 _ => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         };
-        let job = add_ids(&state, source.clone(), vec![0, 1]).unwrap();
+        let job = add_ids(&state, source.clone(), listed(&source, &[0, 1])).unwrap();
         assert_eq!(wait(job).message, "Added 2 games to the clip");
-        let job = add_ids(&state, source.clone(), vec![1]).unwrap();
+        let job = add_ids(&state, source.clone(), listed(&source, &[1])).unwrap();
         assert_eq!(wait(job).message, "Nothing added to the clip (1 game already there)");
         assert_eq!(dto(&state).unwrap().games, 2);
         // The clip can't take its own games.
-        assert!(add_ids(&state, state.clip_db().unwrap(), vec![0]).is_err());
+        assert!(add_ids(&state, state.clip_db().unwrap(), Listed { ids: vec![0], compactions: 0 }).is_err());
 
         // A new app run finds the games where they were left.
         drop(state);
@@ -497,5 +515,74 @@ mod tests {
         save_job(&state, &clip, &target, "X", &NoProgress).unwrap();
         assert!(save_job(&state, &clip, &target, "X", &NoProgress).is_err());
         assert_eq!(Database::open(&target).unwrap().count(), 1, "the first save is as it was");
+    }
+
+    fn finished(state: &AppState, job: u64) -> chess_jobs::JobStatus {
+        loop {
+            match state.jobs.status(job) {
+                Some(s) if s.state != chess_jobs::JobState::Running => break s,
+                _ => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+    }
+
+    /// An edited game on the board goes in with the marks and medals of the
+    /// stored one (DB-11, GAME-11).
+    #[test]
+    fn an_edited_board_game_keeps_its_marks_and_medals() {
+        use chess_core::game::GameEditor;
+        use chess_db::{Mark, Marks, Medal, Medals};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.init_dirs(dir.path().join("config"), dir.path().join("data"));
+        let handle =
+            state.add_db(Database::create(&dir.path().join("Src")).unwrap(), crate::state::DbUse::List);
+        let src = state.db(handle).unwrap();
+        let game = read_pgn_str("[White \"A\"]\n\n1. e4 e5 *\n").remove(0);
+        {
+            let mut db = src.lock().unwrap();
+            db.append(&game).unwrap();
+            db.change_marks(&[0], Marks::from_iter([Mark::Red]), Marks::NONE).unwrap();
+            db.change_medals(&[0], Medals::from_iter([Medal::Endgame]), Medals::default()).unwrap();
+        }
+        let mut editor = GameEditor::new(game);
+        let mut headers = editor.game().headers.clone();
+        headers.white = "Edited".into();
+        editor.set_headers(headers);
+        assert!(editor.is_dirty());
+        let session = state.add_session(Session::new(editor, Some((handle, 0)))).unwrap();
+        let job = add_game(&state, session).unwrap();
+        assert_eq!(finished(&state, job).state, chess_jobs::JobState::Done);
+        let clip = state.clip_db().unwrap();
+        let clip = clip.lock().unwrap();
+        assert_eq!(clip.count(), 1);
+        assert_eq!(clip.read_game(0).unwrap().headers.white, "Edited");
+        assert_eq!(clip.marks(0).unwrap(), Marks::from_iter([Mark::Red]));
+        assert_eq!(clip.medals(0).unwrap(), Medals::from_iter([Medal::Endgame]));
+    }
+
+    /// Rows of a list that has changed since are refused. (Empty's job has the
+    /// kind "compact", which makes every window refresh its list.)
+    #[test]
+    fn a_stale_selection_is_refused_and_empty_is_a_compact_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.init_dirs(dir.path().join("config"), dir.path().join("data"));
+        let handle =
+            state.add_db(Database::create(&dir.path().join("Src")).unwrap(), crate::state::DbUse::List);
+        let game = read_pgn_str("[White \"A\"]\n\n1. e4 *\n").remove(0);
+        state.db(handle).unwrap().lock().unwrap().append(&game).unwrap();
+        let stale = ListSelectionDto {
+            sort: crate::dto::SortSpecDto { key: crate::dto::SortKeyDto::Id, descending: false },
+            order: None,
+            ranges: vec![(0, 1)],
+        };
+        let e = add_rows(&state, handle, &stale).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ListChanged);
+        assert_eq!(dto(&state).unwrap().games, 0, "nothing was added");
+
+        let clip = state.clip_db().unwrap();
+        clip.lock().unwrap().append(&game).unwrap();
+        assert_eq!(empty_job(&state, &clip, 1, &chess_db::NoProgress).unwrap(), "Emptied the clip (1 game)");
     }
 }

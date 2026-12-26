@@ -83,6 +83,13 @@ impl Lichess {
         lichess
     }
 
+    /// The same talking to this server (tests).
+    #[cfg(test)]
+    pub fn with_server(self, url: &str) -> Lichess {
+        let _ = self.client.set(Client::with_servers(url, url));
+        self
+    }
+
     /// The client for Lichess (kept, so connections are reused).
     pub fn client(&self) -> &Client {
         self.client.get_or_init(|| {
@@ -222,12 +229,29 @@ pub fn account(state: &AppState) -> LichessAccountDto {
     LichessAccountDto::new(user.as_ref().map(|u| u.username.as_str()), user.is_some())
 }
 
+/// The login if its token is at hand: never reads the credential store,
+/// which may ask the user to unlock it.
+pub fn known_login(state: &AppState) -> Option<Login> {
+    state.lichess.login.lock().expect("lichess lock").as_ref().map(|(login, _)| login.clone())
+}
+
 /// The login, reading the token from the credential store the first time.
 /// `None` when nobody is logged in, or the store no longer has the token
 /// (which logs out). A store that can't be read leaves the login as it is.
 pub fn login(state: &AppState) -> Result<Option<Login>, Unreadable> {
     let _gate = state.lichess.gate();
     login_held(state)
+}
+
+/// [`login`] for work that can be given up: `None` once `stop` says it was,
+/// and then the store isn't read (which may ask the user to unlock it), also
+/// when another reading of it had to end first.
+pub fn login_unless(state: &AppState, stop: &dyn Fn() -> bool) -> Option<Result<Option<Login>, Unreadable>> {
+    if stop() {
+        return None;
+    }
+    let _gate = state.lichess.gate();
+    (!stop()).then(|| login_held(state))
 }
 
 /// [`login`], with the gate held.
@@ -576,6 +600,23 @@ mod tests {
         forget_rejected(&state, &Token::new("lio_12"));
         assert_eq!(account(&state), LichessAccountDto::new(None, false));
         assert!(entry(&state).get_password().is_err(), "out of the store too");
+    }
+
+    /// Work given up doesn't read the store: not before it starts, nor after
+    /// waiting for the gate.
+    #[test]
+    fn a_login_no_longer_wanted_isnt_read() {
+        let state = with_store();
+        keep_now(&state, login("Bob", "lio_13"));
+        restart(&state);
+        lock_store(&state);
+        assert!(login_unless(&state, &|| true).is_none());
+        let asked = std::cell::Cell::new(0);
+        let once_held = || asked.replace(asked.get() + 1) > 0;
+        assert!(login_unless(&state, &once_held).is_none());
+        // The mock fails its next call only: that's this one.
+        assert!(login_unless(&state, &|| false).unwrap().is_err());
+        assert!(login_unless(&state, &|| false).unwrap().unwrap().is_some());
     }
 
     #[test]

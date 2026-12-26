@@ -6,10 +6,11 @@
   // (click, ↑/↓) shows it on the mini board, where ←/→ step through it;
   // Enter or a double-click opens it on the main board where it reaches the
   // position, as opening from the list does. The menu (right-click, the
-  // Menu key or Shift+F10) also opens it in a new tab.
+  // Menu key or Shift+F10) also opens it in a new tab. The player dossier
+  // (REF-01) lists its games the same way.
   import type { TopGameDto } from "../bindings/TopGameDto";
   import { resultLabel } from "../format";
-  import type { MiniStore } from "../stores/mini.svelte";
+  import type { GamesSource } from "../stores/mini.svelte";
 
   let {
     games,
@@ -18,7 +19,7 @@
     name = "top",
   }: {
     games: TopGameDto[];
-    store: MiniStore;
+    store: GamesSource;
     title?: string;
     /** Starts the ids of its elements. */
     name?: string;

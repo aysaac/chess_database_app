@@ -9,8 +9,12 @@ pub mod chessbase;
 pub mod course;
 /// Files dropped on a window (IO-09).
 pub mod drop;
+/// Lichess's opening explorer (OPEN-02).
+pub mod explorer;
 /// Lichess: the login, studies in and out (NET-11, IO-10, NET-12).
 pub mod lichess;
+/// Marks on games (DB-11).
+pub mod mark;
 /// Material search (SRCH-06).
 pub mod material;
 /// Medals on games (GAME-11).
@@ -31,6 +35,7 @@ use chess_jobs::{JobState, JobStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::dto::mark::{MarkDto, mark_dtos, mark_set};
 use crate::dto::medal::{MedalDto, medal_dtos, medal_set};
 use crate::error::AppError;
 use crate::settings::{DbView, FilterStep};
@@ -59,6 +64,8 @@ pub struct DbInfoDto {
     pub generation: u64,
     /// Games with medals (GAME-11): the list has a column for them if any do.
     pub medals: u32,
+    /// Games with marks (DB-11), likewise.
+    pub marks: u32,
 }
 
 /// The reference database (DB-13) from the settings.
@@ -117,7 +124,7 @@ impl From<&DbView> for DbViewDto {
             _ => None,
         };
         DbViewDto {
-            sort: v.sort,
+            sort: v.sort(),
             columns: v.columns.clone(),
             filter: v.filter.as_ref().map(|f| f.description.clone()),
             quick_text,
@@ -149,6 +156,7 @@ impl DbInfoDto {
             events: info.events,
             size_bytes: info.size_bytes,
             medals: info.medals,
+            marks: info.marks,
         }
     }
 }
@@ -179,6 +187,7 @@ pub struct GameRowDto {
     pub opening: String,
     pub opening_eco: String,
     pub medals: Vec<MedalDto>,
+    pub marks: Vec<MarkDto>,
 }
 
 impl From<GameRow> for GameRowDto {
@@ -205,6 +214,7 @@ impl From<GameRow> for GameRowDto {
             opening: r.opening.map(|o| o.name.to_owned()).unwrap_or_default(),
             opening_eco: r.opening.map(|o| o.eco.to_owned()).unwrap_or_default(),
             medals: medal_dtos(r.medals),
+            marks: mark_dtos(r.marks),
         }
     }
 }
@@ -215,6 +225,9 @@ impl From<GameRow> for GameRowDto {
 pub struct GamePage {
     pub total: u32,
     pub offset: u32,
+    /// Which game is on which row, to send back with a selection
+    /// (`ListSelectionDto`); it changes when rows become other games.
+    pub order: String,
     pub rows: Vec<GameRowDto>,
 }
 
@@ -290,11 +303,17 @@ pub struct SearchPageDto {
 /// Selected rows of the game list as shown: `[start, end)` row ranges in
 /// `sort` order, of the filtered list when a filter is active. A selection
 /// of a million rows is still a few numbers over IPC (DB-06, QOL-04).
+/// Another window can sort, filter or compact the same database, so it says
+/// which order its rows are of; with another by now, commands fail with
+/// `listChanged` rather than act on other games.
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ListSelectionDto {
     pub sort: SortSpecDto,
+    /// `GamePage::order` of the rows on screen; null (none were loaded) is
+    /// refused.
+    pub order: Option<String>,
     pub ranges: Vec<(u32, u32)>,
 }
 
@@ -415,6 +434,7 @@ pub enum SortKeyDto {
     Result,
     Eco,
     Plies,
+    Marks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -439,6 +459,7 @@ impl From<SortSpecDto> for SortSpec {
             SortKeyDto::Result => SortKey::Result,
             SortKeyDto::Eco => SortKey::Eco,
             SortKeyDto::Plies => SortKey::Plies,
+            SortKeyDto::Marks => SortKey::Marks,
         };
         SortSpec::new(key, s.descending)
     }
@@ -1053,6 +1074,8 @@ pub struct HeaderQueryDto {
     pub skip_deleted: bool,
     /// Games with at least one of these medals (GAME-11).
     pub medals: Vec<MedalDto>,
+    /// Games with at least one of these marks (DB-11).
+    pub marks: Vec<MarkDto>,
 }
 
 impl From<HeaderQueryDto> for HeaderQuery {
@@ -1087,6 +1110,7 @@ impl From<HeaderQueryDto> for HeaderQuery {
             annotated_only: d.annotated_only,
             skip_deleted: d.skip_deleted,
             medals: medal_set(&d.medals),
+            marks: mark_set(&d.marks),
         }
     }
 }
@@ -1468,6 +1492,129 @@ pub struct GameLineDto {
     /// The first of `positions` that is the position on the board (0 when
     /// the game's main line doesn't reach it).
     pub start: u32,
+}
+
+/// A score from one player's side (REF-01).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierScoreDto {
+    pub games: u32,
+    pub wins: u32,
+    pub draws: u32,
+    pub losses: u32,
+    /// Games without a result: they don't count for the score.
+    pub unfinished: u32,
+    /// Points per game with a result, 0…1.
+    pub score: Option<f64>,
+    /// Over `rated_games`, like the performance (FIDE).
+    pub avg_opponent: Option<u16>,
+    pub performance: Option<i32>,
+    /// Games with a result against an opponent with an Elo, without forfeits.
+    pub rated_games: u32,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierYearDto {
+    /// None: the games without a year.
+    pub year: Option<u16>,
+    pub score: DossierScoreDto,
+    /// The player's average Elo in the year's games.
+    pub elo: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierOpponentDto {
+    pub name: String,
+    pub score: DossierScoreDto,
+    pub last_year: Option<u16>,
+}
+
+/// An Elo and the year of the game it's from.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierEloDto {
+    pub elo: u16,
+    pub year: Option<u16>,
+}
+
+/// A player's dossier (REF-01), without the openings (`DossierTreeDto`).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierDto {
+    pub name: String,
+    /// The database's number of compactions: another number means other
+    /// games have these ids. Sent back with every id from here or the tree.
+    #[ts(type = "number")]
+    pub compactions: u64,
+    /// The database's state: the same number means nothing changed.
+    #[ts(type = "number")]
+    pub generation: u64,
+    pub all: DossierScoreDto,
+    pub white: DossierScoreDto,
+    pub black: DossierScoreDto,
+    /// Newest first; the games without a year last.
+    pub years: Vec<DossierYearDto>,
+    /// Most games first; `opponent_count` says how many there are in all.
+    pub opponents: Vec<DossierOpponentDto>,
+    pub opponent_count: u32,
+    /// Wins, against the strongest opponent first; `win_count` in all.
+    pub best_games: Vec<TopGameDto>,
+    pub win_count: u32,
+    /// In their latest game with an Elo.
+    pub elo: Option<DossierEloDto>,
+    pub peak_elo: Option<DossierEloDto>,
+}
+
+/// The dossier, or the job making it (ask again when it's done).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum DossierReplyDto {
+    Ready {
+        dossier: Box<DossierDto>,
+    },
+    Job {
+        #[ts(type = "number")]
+        job: u64,
+    },
+}
+
+/// A game opened from a dossier.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum DossierGameDto {
+    /// It's open in this tab already.
+    Tab {
+        session: u32,
+    },
+    Opened {
+        view: Box<GameViewDto>,
+    },
+}
+
+/// What a player plays and meets at a position with one colour (REF-01).
+/// In the rows the score is the player's, and `avgElo` their opponents',
+/// whoever is to move.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DossierTreeDto {
+    /// The start position, then one per move that leads to this one.
+    pub path: Vec<LinePositionDto>,
+    pub opening: Option<OpeningDto>,
+    pub total: TreeRowDto,
+    pub moves: Vec<TreeRowDto>,
+    pub top_games: Vec<TopGameDto>,
+    /// Some games couldn't be checked for the position.
+    pub partial: bool,
 }
 
 /// Which name table: players, events (tournaments), sites or annotators.
