@@ -40,6 +40,12 @@ class Jobs {
     if (job.state === "done") this.#doneListeners.forEach((l) => l(job));
   }
 
+  /** Calls `listener` when any job is done, whichever window started it. */
+  onDone(listener: Listener): () => void {
+    this.#doneListeners.add(listener);
+    return () => this.#doneListeners.delete(listener);
+  }
+
   /** Resolves with the job's final status. */
   waitFor(id: number): Promise<JobDto> {
     const done = this.#finished.get(id);
@@ -53,12 +59,6 @@ class Jobs {
   onProgress(listener: Listener): () => void {
     this.#progressListeners.add(listener);
     return () => this.#progressListeners.delete(listener);
-  }
-
-  /** Calls `listener` when any job is done, whichever window started it. */
-  onDone(listener: Listener): () => void {
-    this.#doneListeners.add(listener);
-    return () => this.#doneListeners.delete(listener);
   }
 
   async cancel(id: number) {
