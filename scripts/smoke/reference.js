@@ -95,6 +95,13 @@
     return referenceView(...args);
   };
 
+  // The library window (DB-07) only opens an editor window for the checks.
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     await db.createAt(OUT + "/reference.chessdb");
@@ -105,7 +112,7 @@
 
     // ---- The third panel tab, shown from the ribbon; nothing queried before.
     const labels = $$("[role='tab']", $("#panel-tab-reference").closest("[role='tablist']")).map((t) => text($(".label:not([aria-hidden])", t)));
-    expect(labels.join(" | ") === "Notation | Opening tree | Reference | Plan explorer | Book", "five panel tabs, got " + labels.join(" | "));
+    expect(labels.join(" | ") === "Notation | Opening tree | Reference | Replay training | Plan explorer | Book", "six panel tabs, got " + labels.join(" | "));
     await wait(300);
     expect(!panels.isShowing("reference") && views === 0, "no Reference query while hidden, got " + views);
     rb("Reference").click();

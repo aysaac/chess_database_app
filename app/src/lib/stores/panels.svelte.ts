@@ -11,7 +11,7 @@ import type { IconName } from "../icons/lucide";
 import { prefs } from "./prefs.svelte";
 
 /** A panel: what a panel tab shows. */
-export type PanelId = "notation" | "tree" | "reference" | "plans" | "book" | "analysis" | "games";
+export type PanelId = "notation" | "tree" | "reference" | "training" | "plans" | "book" | "analysis" | "games";
 /** A side of the window that panels dock to. */
 export type Side = "left" | "right" | "top" | "bottom";
 /**
@@ -43,6 +43,7 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   notation: "Notation",
   tree: "Opening tree",
   reference: "Reference",
+  training: "Replay training",
   plans: "Plan explorer",
   book: "Book",
   analysis: "Engine analysis",
@@ -56,6 +57,7 @@ export const PANEL_ICONS: Record<PanelId, IconName> = {
   notation: "chess-knight",
   tree: "network",
   reference: "library",
+  training: "graduation-cap",
   plans: "route",
   book: "book",
   analysis: "cpu",
@@ -95,9 +97,9 @@ function weight(panels: PanelId[]): number {
 }
 
 /**
- * The default layout: Notation, Opening tree, Reference (OPEN-14), Plan
- * explorer (OPEN-16) and Book (IO-06) as tabs on the right, above the engine
- * analysis, and the game list at the bottom.
+ * The default layout: Notation, Opening tree, Reference (OPEN-14),
+ * Replay training (TRN-03), Plan explorer (OPEN-16) and Book (IO-06) as tabs
+ * on the right, above the engine analysis, and the game list at the bottom.
  */
 export function defaultLayout(): Layout {
   const empty = (side: Side): Zone => ({ size: DEFAULT_SIZES[side], groups: [] });
@@ -110,7 +112,7 @@ export function defaultLayout(): Layout {
         groups: [
           {
             id: newId(),
-            panels: ["notation", "tree", "reference", "plans", "book"],
+            panels: ["notation", "tree", "reference", "training", "plans", "book"],
             active: "notation",
             share: 0.75,
             collapsed: false,

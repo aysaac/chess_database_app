@@ -11,6 +11,7 @@ mod lichess;
 mod server_login;
 mod settings;
 mod state;
+mod training;
 mod view;
 
 use tauri::webview::PageLoadEvent;
@@ -171,6 +172,22 @@ pub fn run() {
             commands::dbview::db_view,
             commands::dbview::save_db_layout,
             commands::dbview::restore_filter,
+            // Replay training (TRN-03).
+            commands::training::training_start,
+            commands::training::training_state,
+            commands::training::training_engine,
+            commands::training::training_options,
+            commands::training::training_think,
+            commands::training::training_move,
+            commands::training::training_reply,
+            commands::training::training_show,
+            commands::training::training_hint,
+            commands::training::training_mode,
+            commands::training::training_goto_line,
+            commands::training::training_step_line,
+            commands::training::training_delete_line,
+            commands::training::training_save,
+            commands::training::training_restart,
             commands::names::list_names,
             commands::names::show_name_games,
             commands::names::rename_name,

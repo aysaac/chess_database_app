@@ -86,6 +86,11 @@ import type { ThreatDto } from "./bindings/ThreatDto";
 import type { TopGameDto } from "./bindings/TopGameDto";
 import type { TreeDto } from "./bindings/TreeDto";
 import type { UiPrefChangeDto } from "./bindings/UiPrefChangeDto";
+import type { TrainingDto } from "./bindings/TrainingDto";
+import type { TrainingModeDto } from "./bindings/TrainingModeDto";
+import type { TrainingMoveDto } from "./bindings/TrainingMoveDto";
+import type { TrainingOptionsDto } from "./bindings/TrainingOptionsDto";
+import type { TrainingStepDto } from "./bindings/TrainingStepDto";
 import type { UiPrefsDto } from "./bindings/UiPrefsDto";
 import type { VariationPolicyDto } from "./bindings/VariationPolicyDto";
 
@@ -250,7 +255,9 @@ export const api = {
     promotion: string | null = null,
     policy: VariationPolicyDto | null = null,
   ) => invoke<PlayResultDto>("play_move", { session, orig, dest, promotion, policy }),
-  legalMoves: (session: number) => invoke<LegalMoveDto[]>("legal_moves", { session }),
+  /** `training`: where a replay training's analysis is, when the board shows it. */
+  legalMoves: (session: number, training = false) =>
+    invoke<LegalMoveDto[]>("legal_moves", { session, training }),
   promoteVariation: (session: number, node: number) =>
     invoke<GameViewDto>("promote_variation", { session, node }),
   deleteVariation: (session: number, node: number) =>
@@ -305,6 +312,31 @@ export const api = {
   /** Analyses many games as a job (ANL-03); the evaluations are stored in them. Stops the running analysis. */
   analyseGames: (handle: number, games: BatchGamesDto, options: BatchOptionsDto) =>
     invoke<number>("analyse_games", { handle, games, options }),
+
+  // Replay training (TRN-03).
+  trainingStart: (session: number, options: TrainingOptionsDto | null) =>
+    invoke<TrainingStepDto>("training_start", { session, options }),
+  trainingState: (session: number) => invoke<TrainingDto | null>("training_state", { session }),
+  /** Gets the training the default engine again, if that changed or stopped. */
+  trainingEngine: (session: number) => invoke<TrainingDto | null>("training_engine", { session }),
+  trainingOptions: (session: number, options: TrainingOptionsDto) =>
+    invoke<TrainingStepDto>("training_options", { session, options }),
+  /** Answers when the engine has looked at the position (seconds). */
+  trainingThink: (session: number) => invoke<TrainingDto | null>("training_think", { session }),
+  trainingMove: (session: number, orig: string, dest: string, promotion: string | null = null) =>
+    invoke<TrainingMoveDto>("training_move", { session, orig, dest, promotion }),
+  trainingReply: (session: number, node: number) => invoke<TrainingStepDto>("training_reply", { session, node }),
+  trainingShow: (session: number) => invoke<TrainingStepDto>("training_show", { session }),
+  trainingHint: (session: number) => invoke<TrainingStepDto>("training_hint", { session }),
+  trainingMode: (session: number, mode: TrainingModeDto) =>
+    invoke<TrainingStepDto>("training_mode", { session, mode }),
+  trainingGotoLine: (session: number, node: number) =>
+    invoke<TrainingStepDto>("training_goto_line", { session, node }),
+  trainingStepLine: (session: number, dir: StepDto) =>
+    invoke<TrainingStepDto>("training_step_line", { session, dir }),
+  trainingDeleteLine: (session: number) => invoke<TrainingStepDto>("training_delete_line", { session }),
+  trainingSave: (session: number) => invoke<TrainingStepDto>("training_save", { session }),
+  trainingRestart: (session: number) => invoke<TrainingStepDto>("training_restart", { session }),
 
   recentDatabases: () => invoke<RecentDbDto[]>("recent_databases"),
   forgetRecentDatabase: (path: string) => invoke<void>("forget_recent_database", { path }),

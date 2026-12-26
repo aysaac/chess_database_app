@@ -49,13 +49,18 @@
   const showing = (id) =>
     panels.isShowing(id) &&
     tab(id)?.getAttribute("aria-selected") === "true" &&
-    tab(id)?.tabIndex === 0 &&
     shown(panel(id)) &&
-    ["notation", "tree", "reference", "plans", "book"].filter((o) => o !== id).every((o) => !shown(panel(o)) && tab(o).tabIndex === -1);
+    ["notation", "tree", "reference", "training", "plans", "book"].filter((o) => o !== id).every((o) => !shown(panel(o)) && tab(o).tabIndex === 0);
   window.addEventListener("error", (e) => log("window error: " + e.message));
   window.addEventListener("unhandledrejection", (e) =>
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
+
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
 
   // Every tree query the app makes.
   let queries = 0;
@@ -76,13 +81,13 @@
   try {
     if (phase === "tabs") {
       await log("start");
-      // Fresh settings: Notation shows, the Opening tree and Reference (OPEN-14) tabs are next to it.
+      // Fresh settings: Notation shows, the Opening tree, Reference (OPEN-14) and Replay training (TRN-03) tabs are next to it.
       const strip = $("#panel-tab-notation")?.closest("[role='tablist']");
       expect(strip?.getAttribute("aria-label") === "Panels" && strip.closest("#dock-right"),
         "a panel tab strip on the right side");
       const tabs = [...strip.querySelectorAll("[role='tab']")];
       const labels = tabs.map((t) => t.querySelector(".label:not([aria-hidden])")?.textContent.trim()).join(" | ");
-      expect(labels === "Notation | Opening tree | Reference | Plan explorer | Book", "Notation, Opening tree, Reference, Plan explorer and Book tabs, got " + labels);
+      expect(labels === "Notation | Opening tree | Reference | Replay training | Plan explorer | Book", "Notation, Opening tree, Reference, Replay training, Plan explorer and Book tabs, got " + labels);
       for (const t of tabs) {
         const p = document.getElementById(t.getAttribute("aria-controls"));
         expect(p?.getAttribute("role") === "tabpanel" && p.getAttribute("aria-labelledby") === t.id,
@@ -154,33 +159,32 @@
       key(picker(), "Escape");
       await until(() => !picker(), "Escape closes the picker");
 
-      // Keyboard: ←/→ and Home/End move between the tabs and show them; the
-      // game doesn't move meanwhile. Outside the strip the arrows step again.
-      const cursor = game.view.cursor;
+      // Keyboard: ←/→ and Home/End step through the game with the focus on a
+      // tab too, and never change the tab; every tab can be reached with Tab.
       tab("tree").focus();
       expect(document.activeElement === tab("tree"), "the Opening tree tab focused");
-      for (const [k, id, what] of [
-        ["ArrowLeft", "notation", "← shows Notation"],
-        ["ArrowRight", "tree", "→ shows Opening tree"],
-        ["Home", "notation", "Home shows Notation"],
-        ["End", "book", "End shows Book, the last tab"],
-        ["ArrowLeft", "plans", "← back to Plan explorer"],
-        ["ArrowLeft", "reference", "← back to Reference"],
-        ["ArrowLeft", "tree", "← back to Opening tree"],
-        ["ArrowRight", "reference", "→ shows Reference"],
-        ["ArrowRight", "plans", "→ shows Plan explorer"],
-        ["ArrowRight", "book", "→ shows Book"],
-        ["ArrowRight", "notation", "→ wraps to Notation"],
-      ]) {
-        key(document.activeElement, k);
-        await until(() => showing(id) && document.activeElement === tab(id), what);
-      }
-      await wait(200);
-      expect(game.view.cursor === cursor, "the arrow keys in the tab strip don't step through the game");
-      document.activeElement.blur();
       const ply = game.view.cursorPath.length;
-      key(document.body, "ArrowLeft");
-      await until(() => game.view.cursorPath.length === ply - 1, "← outside the tab strip steps back");
+      const at = (n) => () => game.view.cursorPath.length === n;
+      key(document.activeElement, "ArrowLeft");
+      await until(at(ply - 1), "← on a tab steps back");
+      key(document.activeElement, "Home");
+      await until(at(0), "Home on a tab goes to the start");
+      key(document.activeElement, "ArrowRight");
+      await until(at(1), "→ on a tab steps forward");
+      expect(showing("tree") && document.activeElement === tab("tree"), "the same tab after the arrow keys");
+      const gameTab = $("[role='tablist'][aria-label='Open games'] [role='tab']");
+      const listTab = $("[role='tablist'][aria-label='Lists'] [role='tab'][aria-selected='true']");
+      for (const [t, what] of [[gameTab, "an open game's tab"], [listTab, "the Games list tab"]]) {
+        t.focus();
+        key(t, "ArrowRight");
+        await until(at(2), "→ steps forward on " + what);
+        key(t, "ArrowLeft");
+        await until(at(1), "← steps back on " + what);
+        expect(t.getAttribute("aria-selected") === "true", what + " still chosen");
+      }
+      tab("notation").click();
+      await until(() => showing("notation"), "a click shows Notation");
+      for (let i = 1; i < ply; i++) await game.step("forward");
 
       // The tree doesn't query while it's hidden, and does as soon as it shows.
       expect(showing("notation"), "Notation showing");
@@ -210,6 +214,8 @@
       // and queries for the reopened database.
       await log("after the reload: the saved layout");
       await until(() => showing("tree"), "the Opening tree tab restored");
+      // An editor window (DB-07) doesn't reopen its database by itself.
+      if (!db.info) await db.openAt(OUT + "/panels.chessdb");
       await until(() => db.info && tree.current && tree.data.fen === game.view?.fen && tree.data.total.games === 4,
         "the tree of the reopened database", 10000);
       await shot("p05-restored");

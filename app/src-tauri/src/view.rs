@@ -1,9 +1,11 @@
 //! Builds the frontend's view of an editing session.
 
+use std::collections::HashMap;
+
 use chess_core::game::{Game, NodeId};
 use chess_core::notation;
 use chess_core::position::{self, GameStatus};
-use chess_core::shakmaty::{Chess, Color, Position};
+use chess_core::shakmaty::{Chess, Color, Move, Position};
 
 use crate::dto::{GameStatusDto, GameViewDto, NotationDto, NotationMoveDto, OpeningDto, ShapeDto, SourceDto};
 use crate::state::Session;
@@ -60,6 +62,25 @@ pub fn notation(game: &Game) -> NotationDto {
     }
 }
 
+pub fn color_name(color: Color) -> &'static str {
+    if color == Color::White { "white" } else { "black" }
+}
+
+/// Where a move goes from and to (castling: the king's squares).
+pub fn move_squares(m: Move) -> Option<Vec<String>> {
+    let from = m.from()?;
+    let to = position::castle_king_target(m).unwrap_or(m.to());
+    Some(vec![from.to_string(), to.to_string()])
+}
+
+/// The legal moves by origin square, for the board.
+pub fn dests(pos: &Chess) -> HashMap<String, Vec<String>> {
+    position::legal_destinations(pos)
+        .into_iter()
+        .map(|(from, tos)| (from.to_string(), tos.into_iter().map(|t| t.to_string()).collect()))
+        .collect()
+}
+
 /// View of `session`; the notation is included when it changed since the
 /// last view sent (or when `force` is set).
 pub fn game_view(id: u32, session: &mut Session, force: bool) -> GameViewDto {
@@ -75,15 +96,8 @@ pub fn game_view(id: u32, session: &mut Session, force: bool) -> GameViewDto {
         GameStatus::FiftyMoves => (GameStatusDto::FiftyMoves, None),
         GameStatus::Threefold => (GameStatusDto::Threefold, None),
     };
-    let last_move = game.node(cursor).mv.and_then(|m| {
-        let from = m.from()?;
-        let to = position::castle_king_target(m).unwrap_or(m.to());
-        Some(vec![from.to_string(), to.to_string()])
-    });
-    let dests = position::legal_destinations(&pos)
-        .into_iter()
-        .map(|(from, tos)| (from.to_string(), tos.into_iter().map(|t| t.to_string()).collect()))
-        .collect();
+    let last_move = game.node(cursor).mv.and_then(move_squares);
+    let dests = dests(&pos);
 
     let revision = editor.revision();
     let include_notation = force || session.sent_revision != Some(revision);
@@ -91,7 +105,7 @@ pub fn game_view(id: u32, session: &mut Session, force: bool) -> GameViewDto {
         session: id,
         source: session.source.map(|(db, game)| SourceDto { db, game }),
         fen: position::to_fen(&pos),
-        turn: if pos.turn() == Color::White { "white" } else { "black" }.into(),
+        turn: color_name(pos.turn()).into(),
         cursor: cursor.0,
         cursor_path: game.path(cursor).into_iter().map(|n| n.0).collect(),
         in_variation: game.variation_start(cursor).is_some(),
@@ -99,7 +113,7 @@ pub fn game_view(id: u32, session: &mut Session, force: bool) -> GameViewDto {
         check: pos.is_check(),
         dests,
         status,
-        winner: winner.map(|c| if c == Color::White { "white" } else { "black" }.to_owned()),
+        winner: winner.map(|c| color_name(c).to_owned()),
         shapes: game.node(cursor).shapes.iter().map(ShapeDto::from).collect(),
         headers: (&game.headers).into(),
         dirty: editor.is_dirty(),

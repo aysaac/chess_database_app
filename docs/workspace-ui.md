@@ -106,9 +106,11 @@ Reference.
   stays active. This replaces `tree.visible`; the `treeVisible` pref maps to
   "Opening tree tab active", so session restore (QOL-01) keeps working.
 - **Remembered:** the active tab is saved as part of the layout pref (below).
-- **Keyboard:** follow the WAI-ARIA tabs pattern (`role="tablist"`, `tab`,
-  `tabpanel`; ←/→ move between tabs, plus Home/End). Arrow keys still step
-  through the game when focus isn't in the tab strip. No new global
+- **Keyboard:** `role="tablist"`, `tab` and `tabpanel`, but not the WAI-ARIA
+  arrow keys: ←/→ and Home/End step through the game even with the focus in
+  a tab strip (panels, open games, lists) or a ribbon menu, and never change
+  the tab or the menu item (the user's choice). Tab moves the focus and
+  Enter picks. No new global
   shortcut is needed. If you add one, note that Ctrl+Tab already switches
   game tabs.
 - **Naming:** these are *panel tabs*. The tabs above the board
@@ -158,7 +160,7 @@ existing titles and shortcut hints.
 | Reference | The reference database dropdown (wide), Find games, Go to position… |
 | Analysis | Engine on/off, Blunder check…, Engines… |
 | Database | New database, Open database, Recent ▾, Import games, Export |
-| View | Notation, Opening tree, Reference (each shows that tab); Reset layout (once step 4 is in) |
+| View | Notation, Opening tree, Reference, Replay training (each shows that tab); Reset layout (once step 4 is in) |
 
 **Look**
 
@@ -481,8 +483,9 @@ a choice, this is what was taken (ask the user if one looks wrong):
 - **Panels:** Notation (with the game header and eval graph), Opening tree,
   Reference, Engine analysis and Game list. Each panel is a tab and moves on
   its own.
-- **Default layout** (today's): right = [Notation, Opening tree, Reference]
-  (and Book since IO-06) above [Engine analysis]; bottom = [Game list].
+- **Default layout** (today's): right = [Notation, Opening tree, Reference,
+  Replay training, Plan explorer, Book] above [Engine analysis]; bottom =
+  [Game list].
 - **The user's screenshots:**
   - Drag the right side's divider to the left for a big notation and a
     small board (`Pasted image 20260930185704.png`), or to the right for a
@@ -657,7 +660,7 @@ at a time, most played first, whether they come on the next move or later.
 | T-2 | Reference tab sub-tabs Popularity and Endgames, as in ChessBase. Popularity likely shows how often lines were played over the years; Endgames, which endgames games from here reach. Ask the user what each should show before building them | OPEN-15 (new, P3) |
 | T-3 | Favourite databases: star a database; the reference dropdown lists favourites first, then recent | DB-07 |
 | T-4 | Opening tree vs Reference tab: decide what each is for (merge them, or give the tree another job). The user will clarify | Catalog §6, question 6 |
-| T-5 | More panel tabs from ChessBase: Replay training (TRN-03), Table (UI-13), Score sheet, LiveBook (OPEN-02), Openings book (IO-06: done, the Book tab; editing it is OPEN-03), My moves (OPEN-05) | Several |
+| T-5 | More panel tabs from ChessBase (Replay training, TRN-03, and Plan explorer, OPEN-16, are built): Table (UI-13), Score sheet, LiveBook (OPEN-02), Openings book (IO-06: done, the Book tab; editing it is OPEN-03), My moves (OPEN-05) | Several |
 
 ## Checks for every step
 

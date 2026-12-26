@@ -9,6 +9,7 @@
   import { analysis } from "../stores/analysis.svelte";
   import { board as boardPrefs } from "../stores/board.svelte";
   import { game } from "../stores/game.svelte";
+  import { training } from "../stores/training.svelte";
   import { plans } from "../stores/plans.svelte";
   import PromotionPicker from "./PromotionPicker.svelte";
 
@@ -39,6 +40,9 @@
         showDests: true,
         events: { after: (orig, dest) => game.play(orig, dest) },
       },
+      // Calculating (TRN-03), the pieces stay put: moves are entered by
+      // their two squares.
+      events: { select: (key) => training.clickSquare(key) },
       drawable: {
         enabled: true,
         // Added to chessground's own brushes (its config merges). The
@@ -60,11 +64,17 @@
     };
   });
 
+  /** The session whose position is on the board. */
+  let drawn: number | null = null;
+
   // Sync the board with the current view.
   $effect(() => {
     const view = game.view;
     void game.boardVersion;
     if (!cg || !view) return;
+    if (training.active) return syncTraining(cg);
+    drawn = view.session;
+    cg.set({ drawable: { enabled: true } });
     const turn = view.turn === "black" ? "black" : "white";
     cg.set({
       fen: view.fen,
@@ -76,6 +86,39 @@
     });
     cg.setShapes(toShapes(view.shapes));
   });
+
+  /**
+   * The board while a game is trained (TRN-03): the position to guess in,
+   * or the analysis's. Without the game's drawings, which can give the next
+   * move away.
+   */
+  function syncTraining(cg: Api) {
+    const view = game.view!;
+    const free = training.board;
+    // The piece stays where it was put while the guess is compared (not
+    // after a look at another game).
+    const still = training.busy && drawn === view.session;
+    drawn = view.session;
+    if (still) return cg.set({ movable: { color: undefined, dests: new Map() } });
+    const at = free ?? view;
+    const turn = at.turn === "black" ? "black" : "white";
+    const canMove = training.canMove && !free?.frozen;
+    cg.set({
+      fen: free?.frozen && training.peek ? free.realFen : at.fen,
+      orientation: game.orientation,
+      turnColor: turn,
+      lastMove: (at.lastMove ?? undefined) as Key[] | undefined,
+      check: at.check,
+      movable: { color: canMove ? turn : undefined, dests: canMove ? toDests(at.dests) : new Map() },
+      drawable: { enabled: !free?.frozen },
+    });
+    cg.setShapes(training.state?.mode === "read" ? toShapes(view.shapes) : []);
+  }
+
+  // Calculating, holding the right button shows where the moves lead.
+  function peek(e: PointerEvent) {
+    if (e.button === 2 && training.board?.frozen && el.contains(e.target as Node)) training.peek = true;
+  }
 
   // Display options (UI-01). Coordinates are drawn once, so they need a redraw.
   $effect(() => {
@@ -102,6 +145,19 @@
       dest: m.uci.slice(2, 4) as Key,
       brush,
     });
+    if (training.active) {
+      // The hints' squares, the mistake to replace, or the first square of
+      // a calculated move; no threats, which help too much.
+      const s = training.state;
+      const marks: DrawShape[] = (s?.hintSquares ?? []).map((k) => ({ orig: k as Key, brush: "green" }));
+      if (s?.retry && s.feedback?.yours && !training.busy) {
+        marks.push(arrow(s.feedback.yours, s.feedback.verdict === "offRepertoire" ? "yellow" : "red"));
+      }
+      if (training.board) marks.length = 0;
+      if (training.selected) marks.push({ orig: training.selected as Key, brush: "blue" });
+      cg.setAutoShapes(marks);
+      return;
+    }
     const others = (branch ?? []).filter((_, i) => i !== selected);
     const arrows = route.map(([orig, dest]) => ({ orig: orig as Key, dest: dest as Key, brush: "blue" }) as DrawShape);
     if (threat) arrows.push(arrow(threat, "threat"));
@@ -111,6 +167,12 @@
   });
 </script>
 
+<svelte:window
+  onpointerdown={peek}
+  onpointerup={(e) => {
+    if (e.button === 2) training.peek = false;
+  }}
+/>
 <div class="board chessboard" bind:this={el}></div>
 {#if game.pendingPromotion}
   <PromotionPicker

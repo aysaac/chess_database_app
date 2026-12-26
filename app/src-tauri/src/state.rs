@@ -11,7 +11,8 @@ use crate::commands::duplicates::DbDuplicates;
 use crate::dto::{ImportReportDto, LinesDto, PlansDto};
 use crate::engines::Analysis;
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::settings::{DbView, FilterStep, SavedFilter, Settings};
+use crate::settings::{DbView, EngineConfig, FilterStep, SavedFilter, Settings};
+use crate::training::{Trainer, Training};
 
 pub type SharedDb = Arc<Mutex<Database>>;
 
@@ -242,11 +243,13 @@ pub struct Session {
     /// loads its page again (`drop_window_sessions`), as its tabs do. None
     /// outside a window (tests).
     pub page: Option<Page>,
+    /// The replay training of this game (TRN-03), once started.
+    pub training: Option<Training>,
 }
 
 impl Session {
     pub fn new(editor: GameEditor, source: Option<(u32, GameId)>) -> Session {
-        Session { editor, source, home: None, sent_revision: None, page: None }
+        Session { editor, source, home: None, sent_revision: None, page: None, training: None }
     }
 
     /// This session, as a tab of `page`.
@@ -314,6 +317,8 @@ pub struct AppState {
     /// Where the app keeps its own data, such as the sample database (QOL-08).
     data_dir: OnceLock<PathBuf>,
     pub analysis: Mutex<Option<Analysis>>,
+    /// The replay trainings' engine (TRN-03); they own it.
+    trainer: Mutex<Weak<Trainer>>,
     /// The batch analysis running (ANL-03): one at a time.
     pub batch: Mutex<crate::commands::batch::RunningBatch>,
     /// The download of online games running (NET-01), by its label: one at a
@@ -829,6 +834,17 @@ impl AppState {
                 session.source = mapping.get(id as usize).copied().flatten().map(|new| (h, new));
             }
         }
+    }
+
+    /// The engine started last for a training (TRN-03), while it runs, for
+    /// another to share.
+    pub fn trainer(&self, config: &EngineConfig) -> Option<Arc<Trainer>> {
+        let last = self.trainer.lock().expect("trainer lock").upgrade()?;
+        (last.config == *config && last.failure().is_none()).then_some(last)
+    }
+
+    pub fn share_trainer(&self, trainer: &Arc<Trainer>) {
+        *self.trainer.lock().expect("trainer lock") = Arc::downgrade(trainer);
     }
 
     /// Runs `f` on a session while holding the sessions lock. Afterwards a

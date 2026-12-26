@@ -8,11 +8,16 @@
 (async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   while (!window.__chessdb) await wait(100);
-  const { invoke, game, panels } = window.__chessdb;
+  const { api, invoke, game, panels } = window.__chessdb;
   // A native dialog would open on the user's screen, outside the harness's
   // hidden monitor: never ask about unsaved changes.
   game.confirmDiscard = async () => true;
   const log = (m) => invoke("dev_log", { message: String(m) });
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
   const expect = (ok, what) => {
     if (!ok) throw new Error("expected " + what);
   };
@@ -52,6 +57,7 @@
       const g = () => panels.groupOf("notation").id;
       panels.move("tree", { kind: "group", group: g(), index: 9 });
       panels.move("reference", { kind: "group", group: g(), index: 9 });
+      panels.move("training", { kind: "group", group: g(), index: 9 });
       panels.move("plans", { kind: "group", group: g(), index: 9 });
       panels.move("book", { kind: "group", group: g(), index: 9 });
       panels.show("notation");

@@ -24,5 +24,6 @@ pub mod reference;
 pub mod settings;
 pub mod study_sync;
 pub mod sync;
+pub mod training;
 pub mod tree;
 pub mod window;
