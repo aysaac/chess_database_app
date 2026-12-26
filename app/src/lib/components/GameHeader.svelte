@@ -26,19 +26,20 @@
   // editing session's: given at once, with no Save.
   const sourceDb = $derived(view?.source?.db);
   const sourceGame = $derived(view?.source?.game);
+  const session = $derived(view?.session);
   let medals = $state<MedalDto[]>([]);
   let marks = $state<MarkDto[]>([]);
   let medalsFor = "";
-  let picking = $state<{ handle: number; game: number } | null>(null);
+  let picking = $state<{ handle: number; session: number } | null>(null);
   /** The game being marked, likewise. */
-  let marking = $state<{ handle: number; game: number } | null>(null);
+  let marking = $state<{ handle: number; session: number } | null>(null);
   let markButton = $state<HTMLButtonElement>();
   let medalButton = $state<HTMLButtonElement>();
 
   $effect(() => {
     // They may have been changed in the list.
     void db.listVersion;
-    const [handle, id] = [sourceDb, sourceGame];
+    const [handle, id, tab] = [sourceDb, sourceGame, session];
     const key = `${handle}:${id}`;
     if (key !== medalsFor) {
       medalsFor = key;
@@ -47,16 +48,16 @@
       picking = null;
       marking = null;
     }
-    if (handle === undefined || id === undefined) return;
+    if (handle === undefined || id === undefined || tab === undefined) return;
     let stale = false;
-    api.gameMedals(handle, id).then(
+    api.gameMedals(tab).then(
       (m) => {
         if (!stale) medals = m;
       },
       // Its database was closed: it can't be given any either.
       () => {},
     );
-    api.gameMarks(handle, id).then(
+    api.gameMarks(tab).then(
       (m) => {
         if (!stale) marks = m;
       },
@@ -68,16 +69,16 @@
   async function setMarks(change: MarkDto[], on: boolean): Promise<boolean> {
     const at = marking;
     if (!at) return false;
-    const ok = await db.setMarks(at.handle, at.game, change, on);
-    if (ok && at.handle === sourceDb && at.game === sourceGame) marks = changeMarks(marks, change, on);
+    const ok = await db.setMarks(at.handle, at.session, change, on);
+    if (ok && at.session === session) marks = changeMarks(marks, change, on);
     return ok;
   }
 
   async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {
     const at = picking;
     if (!at) return false;
-    const ok = await db.setMedals(at.handle, at.game, change, on);
-    if (ok && at.handle === sourceDb && at.game === sourceGame) {
+    const ok = await db.setMedals(at.handle, at.session, change, on);
+    if (ok && at.session === session) {
       const rest = medals.filter((m) => !change.includes(m));
       medals = on ? [...rest, ...change] : rest;
     }
@@ -137,7 +138,7 @@
             aria-haspopup="menu"
             aria-expanded={picking !== null}
             title="Give this game medals (best game, novelty, endgame…)"
-            onclick={() => (picking = picking || !view.source ? null : { handle: view.source.db, game: view.source.game })}
+            onclick={() => (picking = picking || !view.source ? null : { handle: view.source.db, session: view.session })}
             >Medals</button
           >
           <button
@@ -145,7 +146,7 @@
             aria-haspopup="menu"
             aria-expanded={marking !== null}
             title="Mark this game with a colour or a flag of your own"
-            onclick={() => (marking = marking || !view.source ? null : { handle: view.source.db, game: view.source.game })}
+            onclick={() => (marking = marking || !view.source ? null : { handle: view.source.db, session: view.session })}
             >Marks</button
           >
         {/if}

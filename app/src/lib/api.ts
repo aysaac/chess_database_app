@@ -134,16 +134,16 @@ export const api = {
   setDeletedRows: (handle: number, selection: ListSelectionDto, deleted: boolean) =>
     invoke<number>("set_deleted_rows", { handle, selection, deleted }),
   // Marks on games (DB-11), as medals below.
-  gameMarks: (handle: number, game: number) => invoke<MarkDto[]>("game_marks", { handle, game }),
-  setMarks: (handle: number, game: number, marks: MarkDto[], on: boolean) =>
-    invoke<void>("set_marks", { handle, game, marks, on }),
+  gameMarks: (session: number) => invoke<MarkDto[]>("game_marks", { session }),
+  setMarks: (session: number, marks: MarkDto[], on: boolean) =>
+    invoke<void>("set_marks", { session, marks, on }),
   setMarksRows: (handle: number, selection: ListSelectionDto, marks: MarkDto[], on: boolean) =>
     invoke<number>("set_marks_rows", { handle, selection, marks, on }),
   // Medals on games (GAME-11).
-  gameMedals: (handle: number, game: number) => invoke<MedalDto[]>("game_medals", { handle, game }),
+  gameMedals: (session: number) => invoke<MedalDto[]>("game_medals", { session }),
   /** Gives a game `medals`, or takes them. */
-  setMedals: (handle: number, game: number, medals: MedalDto[], on: boolean) =>
-    invoke<void>("set_medals", { handle, game, medals, on }),
+  setMedals: (session: number, medals: MedalDto[], on: boolean) =>
+    invoke<void>("set_medals", { session, medals, on }),
   /** The same for the selected rows; resolves with how many games changed. */
   setMedalsRows: (handle: number, selection: ListSelectionDto, medals: MedalDto[], on: boolean) =>
     invoke<number>("set_medals_rows", { handle, selection, medals, on }),

@@ -5,7 +5,7 @@ use chess_core::notation;
 use chess_core::pgn::{PgnReader, PgnWarning, write_game};
 use chess_core::position;
 use chess_core::shakmaty::{Position, Role, Square};
-use chess_db::PreparedGame;
+use chess_db::{Database, DbError, GameId, PreparedGame};
 use tauri::{State, Webview};
 
 use crate::dto::{
@@ -59,6 +59,26 @@ pub(crate) fn open(
         state.add_session(Session { home, ..Session::new(editor, Some((handle, game))).in_page(page) })?
     };
     state.with_session(id, |s| Ok(game_view(id, s, true)))
+}
+
+/// Runs `f` on the game `session` has open, in its database. Found by its
+/// permanent id, as its number is another after a compaction. Fails if it
+/// isn't in an open database, or was removed from it.
+pub(crate) fn with_source<T>(
+    state: &AppState,
+    session: u32,
+    f: impl FnOnce(&mut Database, GameId) -> Result<T, DbError>,
+) -> AppResult<T> {
+    let gone = || AppError::invalid("this game isn't in its database any more");
+    let (source, home) = state.with_session(session, |s| Ok((s.source, s.home.clone())))?;
+    let ((handle, mut id), home) = source.zip(home).ok_or_else(gone)?;
+    let db = state.db(handle)?;
+    let mut db = db.lock().expect("db lock");
+    // Looked up only if it moved: the first look-up reads every game's id.
+    if db.uid(id).ok() != Some(home.uid) {
+        id = db.game_by_uid(home.uid)?.ok_or_else(gone)?;
+    }
+    Ok(f(&mut db, id)?)
 }
 
 /// Starts a new game, from `fen` if given, in a new session: a tab of the
@@ -554,6 +574,38 @@ mod tests {
         match r {
             PastedGameDto::Game { view, games, warnings } => (*view, games, warnings),
             PastedGameDto::NoGame { reason } => panic!("expected a game, got none ({reason:?})"),
+        }
+    }
+
+    /// DB-11: marks go to the open game, whatever number it has by now, and
+    /// to none once a compaction removed it.
+    #[test]
+    fn the_open_game_is_found_after_a_compaction() {
+        use chess_db::{Mark, Marks, NoProgress};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        let handle =
+            state.add_db(Database::create(&dir.path().join("Open")).unwrap(), crate::state::DbUse::List);
+        let db = state.db(handle).unwrap();
+        let file = dir.path().join("games.pgn");
+        std::fs::write(&file, "[White \"A\"]\n\n1. e4 *\n\n".repeat(3)).unwrap();
+        chess_db::import_pgn(&db, &file, &NoProgress).unwrap();
+        let sessions = [0, 1, 2].map(|g| open(&state, None, handle, g, None).unwrap().session);
+        let give =
+            |s: u32, m: Mark| with_source(&state, s, |db, id| db.change_marks(&[id], m.into(), Marks::NONE));
+        let marks = || {
+            let db = db.lock().unwrap();
+            (0..db.count()).map(|id| db.marks(id).unwrap()).collect::<Vec<_>>()
+        };
+        give(sessions[2], Mark::Red).unwrap();
+        db.lock().unwrap().set_deleted(0, true).unwrap();
+        let compacted = db.lock().unwrap().compact(&NoProgress).unwrap();
+        // Before the sessions follow, and after.
+        for mark in [Mark::Blue, Mark::Green] {
+            assert!(give(sessions[0], mark).is_err(), "removed");
+            give(sessions[1], mark).unwrap();
+            assert_eq!(marks(), [mark.into(), Mark::Red.into()]);
+            state.remap_sources(handle, &compacted.mapping);
         }
     }
 

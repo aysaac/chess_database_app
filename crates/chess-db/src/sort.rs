@@ -109,7 +109,7 @@ fn sort_games(
     progress: &dyn Progress,
 ) -> Result<Arc<Vec<GameId>>, DbError> {
     const CHUNK: u32 = 64 * 1024;
-    let (count, ranks, epoch, marks_version) = {
+    let (count, ranks, epoch, compactions, marks_version) = {
         let db = db.lock().expect("db lock");
         if let Some(perm) = db.cached_sort(spec)
             && db.sort_is_current(spec)
@@ -118,7 +118,7 @@ fn sort_games(
             return Ok(perm);
         }
         let ranks = name_kind(spec.key).map(|k| db.names(k).ranks()).unwrap_or_default();
-        (db.count(), ranks, db.sort_epoch(), db.marks_version())
+        (db.count(), ranks, db.sort_epoch(), db.compactions(), db.marks_version())
     };
 
     let mut keyed: Vec<((bool, u64), GameId)> = Vec::with_capacity(count as usize);
@@ -150,7 +150,14 @@ fn sort_games(
     let perm = Arc::new(keyed.into_iter().map(|(_, id)| id).collect::<Vec<_>>());
 
     let mut db = db.lock().expect("db lock");
-    if db.sort_epoch() == epoch {
+    // Header edits meanwhile don't touch an order by marks, as they don't one
+    // that's built. Thrown away, it would leave the older one in place, with
+    // nobody the wiser.
+    let holds = match spec.key {
+        SortKey::Marks => db.compactions() == compactions,
+        _ => db.sort_epoch() == epoch,
+    };
+    if holds {
         db.store_sort(spec, perm.clone(), marks_version);
     }
     Ok(perm)
@@ -423,6 +430,31 @@ mod tests {
         }
         db.lock().unwrap().compact(&NoProgress).unwrap();
         assert!(!db.lock().unwrap().has_sort(spec), "the games may have other numbers");
+    }
+
+    /// DB-11: a game saved while the order by marks is built doesn't leave
+    /// the older one in place.
+    #[test]
+    fn an_edit_meanwhile_keeps_the_new_order_by_marks() {
+        use crate::{Mark, Marks};
+        struct EditMeanwhile<'a>(&'a Mutex<Database>);
+        impl Progress for EditMeanwhile<'_> {
+            fn report(&self, _done: u64, _total: u64) {
+                let mut db = self.0.lock().unwrap();
+                let game = db.read_game(0).unwrap();
+                db.replace(0, &game).unwrap();
+            }
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        let (_dir, db) = db_with(PGN);
+        let spec = SortSpec::new(SortKey::Marks, false);
+        for (id, order) in [(3, [3, 0, 1, 2]), (1, [1, 3, 0, 2])] {
+            db.lock().unwrap().change_marks(&[id], Mark::Red.into(), Marks::NONE).unwrap();
+            build_sort(&db, spec, &EditMeanwhile(&db)).unwrap();
+            assert_eq!(page_ids(&db.lock().unwrap(), spec, 0, 100).unwrap(), order);
+        }
     }
 
     /// The same number as long as the rows are the same games.

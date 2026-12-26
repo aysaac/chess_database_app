@@ -48,6 +48,8 @@
   const number = (row) => Number(row.querySelector(".cell").textContent);
   const column = () => list().querySelector('[data-column="marks"]');
   const button = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(text));
+  /** The open game's. */
+  const header = () => document.querySelector("header:has(h1)");
   const picker = () => document.querySelector(".picker");
   const item = (name) => [...picker().querySelectorAll("button")].find((b) => b.textContent.includes(name));
   const ticked = (name) => item(name).getAttribute("aria-checked") === "true";
@@ -139,13 +141,11 @@
     for (const f of ["variations.pgn", "setup.pgn", "lichess.pgn"]) await db.importFrom(ROOT + "/testdata/pgn/" + f);
     await settled();
     const { handle, path } = db.info;
-    await api.setMarks(handle, 3, ["red"], true);
-    await db.refresh();
+    await db.setMarksRows([[3, 4]], ["red"], true);
     await until(column, "the Marks column");
     same(await sortByMarks(), [4, 1, 2, 3, 5, 6], "game 4 first");
     // Out of date, but in place.
-    await api.setMarks(handle, 1, ["red"], true);
-    await db.refresh();
+    await db.setMarksRows([[2, 3]], ["red"], true);
     await filled();
     const viewport = () => list().querySelector(".viewport");
     const picked = () => rows().flatMap((r, i) => (r.getAttribute("aria-selected") === "true" ? [i] : []));
@@ -195,12 +195,36 @@
     await refused("a filter set there");
     await until(() => rows().length === 2 && db.info.filter?.count === 2, "the filtered list here too");
 
+    // Games 1 (in this tab), which goes, and 2, which moves up, are open.
+    const gone = game.activeSession;
+    await choose(rows()[0], "Open in a new tab");
+    await until(() => game.view?.source?.game === 1, "game 2 open too");
+    const moved = game.activeSession;
     press(rows()[1]);
     await step("compact");
     await turn("compacted");
     // Game 4 is game 3 now.
     pressDelete();
     await refused("compacted there");
+    // The open games follow, in this window too, and are marked by what they
+    // are, not by the numbers they had.
+    await until(() => game.view?.source?.game === 0, "game 2 is game 1 here too");
+    await until(() => header().querySelector(".mark")?.textContent.trim() === "Red", "with its mark");
+    button(header(), "Marks").click();
+    await until(picker, "its picker");
+    item("Purple").click();
+    await until(() => ticked("Purple"), "it's purple");
+    await closePicker();
+    same(await marksOf(), ["purple", "", "red", "", ""], "that game marked, no other");
+    await game.activate(gone);
+    await until(() => game.view.session === gone && !game.view.source, "game 1 is in no database now");
+    expect(!button(header(), "Marks") && !button(header(), "Medals") && !header().querySelector(".mark"), "nor can it be marked");
+    for (const give of [() => api.setMarks(gone, ["purple"], true), () => api.setMedals(gone, ["novelty"], true)]) {
+      const said = await give().then(() => "", (e) => e.message);
+      expect(said.includes("isn't in its database any more"), "refused, got " + said);
+    }
+    same(await marksOf(), ["purple", "", "red", "", ""], "no game marked for it");
+    await game.activate(moved);
     // Selected again, it's what is on screen that goes.
     await until(() => rows().length === 5, "five games left");
     await filled();
@@ -279,7 +303,6 @@
     press(rows()[1]);
     await choose(rows()[1], "Open game");
     await until(() => game.view?.source?.game === 1, "the game opened from the menu");
-    const header = () => document.querySelector("header:has(h1)");
     await until(() => header()?.querySelector(".mark")?.textContent.trim() === "Red", "the marks by name");
     button(header(), "Marks").click();
     await until(picker, "the open game's picker");

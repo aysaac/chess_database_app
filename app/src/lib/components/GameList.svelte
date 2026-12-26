@@ -425,7 +425,11 @@
 
   /** Opens a row's game; `newTab` (Ctrl) opens it next to the current one. */
   async function openRow(row: GameRowDto | undefined, index: number, newTab = false) {
-    if (row && db.info) await game.open(db.info.handle, row.id, index, newTab ? "tab" : "auto");
+    if (!row || !db.info) return;
+    // The number of a row on screen is another game's once another window
+    // compacted the database; the list then loads again.
+    const now = await db.rowAt(index);
+    if (now?.id === row.id && db.info) await game.open(db.info.handle, row.id, index, newTab ? "tab" : "auto");
   }
 
   // Follow next/previous game (opened from the board) in the list. A game

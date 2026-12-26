@@ -58,6 +58,7 @@ impl From<DbError> for AppError {
             DbError::UnsupportedVersion(_) | DbError::Corrupt(_) => ErrorCode::Corrupt,
             DbError::NotFound(_) => ErrorCode::NotFound,
             DbError::NotSorted => ErrorCode::NotSorted,
+            DbError::Compacted => ErrorCode::ListChanged,
             DbError::Cancelled => ErrorCode::Internal,
             DbError::Invalid(_) => ErrorCode::InvalidInput,
         };

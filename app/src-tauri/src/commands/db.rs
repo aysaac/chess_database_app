@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chess_core::material::MaterialQuery;
 use chess_db::{
     Database, DbError, EloMode, GameId, GameSet, HeaderQuery, Progress, ResultFilter, SortSpec, build_sort,
-    export_pgn as export_db, game_mainline, import_pgn as import_db, order_id, page_ids, search_headers,
-    search_material,
+    copy_listed, export_pgn as export_db, game_mainline, import_pgn as import_db, order_id, page_ids,
+    search_headers, search_material,
 };
 use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State, Webview};
@@ -646,37 +646,51 @@ pub async fn set_deleted_rows(
     selection: ListSelectionDto,
     deleted: bool,
 ) -> AppResult<u32> {
-    let ids = selected_ids(&state, handle, &selection)?;
+    let listed = selected_ids(&state, handle, &selection)?;
     let db = state.db(handle)?;
-    crate::commands::sync::note_local_edits(&state, handle, &ids);
-    let changed = db.lock().expect("db lock").set_deleted_many(&ids, deleted)?;
+    crate::commands::sync::note_local_edits(&state, handle, &listed.ids);
+    let changed = listed.lock(&db)?.set_deleted_many(&listed.ids, deleted)?;
     Ok(changed)
 }
 
-/// The game ids of the selected rows, in list order. Fails with
+/// Games by their ids, which a compaction makes other games: every lock that
+/// uses the ids is taken with `lock`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub ids: Vec<GameId>,
+    /// `Database::compactions` when they were read.
+    pub compactions: u64,
+}
+
+impl Listed {
+    /// The games' database `db`, unless it was compacted since.
+    pub fn lock<'a>(&self, db: &'a Mutex<Database>) -> Result<MutexGuard<'a, Database>, DbError> {
+        let db = db.lock().expect("db lock");
+        db.check_numbering(self.compactions)?;
+        Ok(db)
+    }
+}
+
+/// The games of the selected rows, in list order. Fails with
 /// `listChanged` if the rows are of another order than the list has now.
-pub(crate) fn selected_ids(
-    state: &AppState,
-    handle: u32,
-    selection: &ListSelectionDto,
-) -> AppResult<Vec<GameId>> {
-    let (ids, order) = row_ids(state, handle, selection.sort.into(), &selection.ranges)?;
+pub(crate) fn selected_ids(state: &AppState, handle: u32, selection: &ListSelectionDto) -> AppResult<Listed> {
+    let (listed, order) = row_ids(state, handle, selection.sort.into(), &selection.ranges)?;
     if selection.order.as_deref() != Some(order_name(handle, order).as_str()) {
         return Err(AppError::new(
             ErrorCode::ListChanged,
             "the list changed meanwhile, so nothing was done: select the games again",
         ));
     }
-    Ok(ids)
+    Ok(listed)
 }
 
-/// The game ids of rows of the list as it is now, and which order that is.
+/// The games of rows of the list as it is now, and which order that is.
 pub(crate) fn row_ids(
     state: &AppState,
     handle: u32,
     spec: SortSpec,
     ranges: &[(u32, u32)],
-) -> AppResult<(Vec<GameId>, u64)> {
+) -> AppResult<(Listed, u64)> {
     let db = state.db(handle)?;
     let mut filters = state.filters.lock().expect("filters lock");
     let db = db.lock().expect("db lock");
@@ -697,7 +711,7 @@ pub(crate) fn row_ids(
             order_id(&db, spec)?
         }
     };
-    Ok((ids, order))
+    Ok((Listed { ids, compactions: db.compactions() }, order))
 }
 
 /// `1 game`, `1,234 games`.
@@ -721,8 +735,8 @@ pub async fn copy_games(
     mode: CopyModeDto,
 ) -> AppResult<u64> {
     let source = state.db(handle)?;
-    let ids = selected_ids(&state, handle, &selection)?;
-    if ids.is_empty() {
+    let listed = selected_ids(&state, handle, &selection)?;
+    if listed.ids.is_empty() {
         return Err(AppError::invalid("select the games to copy first"));
     }
     let target = PathBuf::from(target);
@@ -752,13 +766,22 @@ pub async fn copy_games(
     };
     let moving = mode == CopyModeDto::Move;
     let label =
-        format!("{} {} to {name}", if moving { "Moving" } else { "Copying" }, games(ids.len() as u64));
+        format!("{} {} to {name}", if moving { "Moving" } else { "Copying" }, games(listed.ids.len() as u64));
     Ok(state.jobs.spawn("copy", label, move |ctx| {
         // In a server copy an origin is the game's id on the server.
-        let copy = if into_server_copy { chess_db::copy_games_as_new } else { chess_db::copy_games };
-        let summary = copy(&source, &ids, &dest, ctx).map_err(to_job_error)?;
+        let (ids, compactions) = (&listed.ids, listed.compactions);
+        let compacted = |e| match e {
+            DbError::Compacted => JobError::failed(format!(
+                "the database was compacted meanwhile, which renumbers its games. Some may be in {name} \
+                 already; none was marked as deleted here"
+            )),
+            e => to_job_error(e),
+        };
+        let summary =
+            copy_listed(&source, ids, compactions, &dest, !into_server_copy, ctx).map_err(compacted)?;
         if moving && !summary.copied.is_empty() {
-            source.lock().expect("db lock").set_deleted_many(&summary.copied, true).map_err(to_job_error)?;
+            let mut source = listed.lock(&source).map_err(compacted)?;
+            source.set_deleted_many(&summary.copied, true).map_err(to_job_error)?;
         }
         if summary.cancelled {
             log::info!("copying to {name} cancelled after {} games", summary.copied.len());
@@ -817,10 +840,14 @@ mod tests {
         mark(3);
         chess_db::build_sort(&db, sort.into(), &NoProgress).unwrap();
         let picked = rows(sort);
-        assert_eq!(selected_ids(&state, handle, &picked).unwrap(), [3, 1]);
+        assert_eq!(selected_ids(&state, handle, &picked).unwrap().ids, [3, 1]);
         assert!(refused(&ListSelectionDto { order: None, ..picked.clone() }));
         mark(4);
-        assert_eq!(selected_ids(&state, handle, &picked).unwrap(), [3, 1], "marked, but not sorted again");
+        assert_eq!(
+            selected_ids(&state, handle, &picked).unwrap().ids,
+            [3, 1],
+            "marked, but not sorted again"
+        );
         mark(0);
         chess_db::build_sort(&db, sort.into(), &NoProgress).unwrap();
         assert!(refused(&picked));
@@ -833,13 +860,17 @@ mod tests {
             .insert(handle, ActiveFilter::new(vec![1, 2, 3], "x".into(), Vec::new()));
         assert!(refused(&picked));
         let filtered = rows(natural);
-        assert_eq!(selected_ids(&state, handle, &filtered).unwrap(), [1, 3]);
+        assert_eq!(selected_ids(&state, handle, &filtered).unwrap().ids, [1, 3]);
         state.filters.lock().unwrap().clear();
         assert!(refused(&filtered));
-        assert_eq!(selected_ids(&state, handle, &picked).unwrap(), [0, 2]);
+        assert_eq!(selected_ids(&state, handle, &picked).unwrap().ids, [0, 2]);
 
+        // Compacted between looking the rows up and acting on them.
+        let listed = selected_ids(&state, handle, &picked).unwrap();
+        assert!(listed.lock(&db).is_ok());
         db.lock().unwrap().set_deleted(0, true).unwrap();
         db.lock().unwrap().compact(&NoProgress).unwrap();
+        assert!(matches!(listed.lock(&db), Err(chess_db::DbError::Compacted)));
         assert!(refused(&picked));
     }
 

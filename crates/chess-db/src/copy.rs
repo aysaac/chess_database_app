@@ -30,14 +30,16 @@ pub struct CopySummary {
 /// Appends games `ids` of `source` to `target`, in that order, in crash-safe
 /// batches. Games marked as deleted are skipped; the copies are never marked
 /// deleted. Each database is locked only while a batch is read from it or
-/// written to it, and never both at once.
+/// written to it, and never both at once. If `source` is compacted meanwhile,
+/// it stops with [`DbError::Compacted`]: the batches copied so far stay.
 pub fn copy_games(
     source: &Mutex<Database>,
     ids: &[GameId],
     target: &Mutex<Database>,
     progress: &dyn Progress,
 ) -> Result<CopySummary, DbError> {
-    copy(source, ids, target, true, progress)
+    let compactions = source.lock().expect("db lock").compactions();
+    copy_listed(source, ids, compactions, target, true, progress)
 }
 
 /// [`copy_games`] into a copy of a server's database (NET-03), where an
@@ -49,12 +51,17 @@ pub fn copy_games_as_new(
     target: &Mutex<Database>,
     progress: &dyn Progress,
 ) -> Result<CopySummary, DbError> {
-    copy(source, ids, target, false, progress)
+    let compactions = source.lock().expect("db lock").compactions();
+    copy_listed(source, ids, compactions, target, false, progress)
 }
 
-fn copy(
+/// [`copy_games`], or with `name_origin` false [`copy_games_as_new`], of ids
+/// read earlier, when `source` had been compacted `compactions` times
+/// ([`Database::compactions`]): it has them checked from then on.
+pub fn copy_listed(
     source: &Mutex<Database>,
     ids: &[GameId],
+    compactions: u64,
     target: &Mutex<Database>,
     name_origin: bool,
     progress: &dyn Progress,
@@ -74,6 +81,7 @@ fn copy(
         let mut batch_ids = Vec::with_capacity(chunk.len());
         {
             let db = source.lock().expect("db lock");
+            db.check_numbering(compactions)?;
             for &id in chunk {
                 let rec = db.record(id)?;
                 if rec.is_deleted() {
@@ -160,6 +168,32 @@ mod tests {
             ),
             Err(DbError::NotFound(99))
         ));
+    }
+
+    /// Its ids would be other games: a compaction before the first batch or
+    /// between two stops the copy.
+    #[test]
+    fn a_compaction_meanwhile_stops_the_copy() {
+        struct CompactMeanwhile<'a>(&'a Mutex<Database>);
+        impl Progress for CompactMeanwhile<'_> {
+            fn report(&self, _done: u64, _total: u64) {
+                self.0.lock().unwrap().compact(&NoProgress).unwrap();
+            }
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let source = fixture_db(dir.path(), "Source");
+        source.lock().unwrap().set_deleted(0, true).unwrap();
+        let target = Mutex::new(Database::create(&dir.path().join("Target")).unwrap());
+        let ids: Vec<GameId> = (0..CHUNK as u32 + 5).map(|i| 1 + i % 3).collect();
+        let stopped = copy_games(&source, &ids, &target, &CompactMeanwhile(&source));
+        assert!(matches!(stopped, Err(DbError::Compacted)));
+        assert_eq!(target.lock().unwrap().count(), CHUNK as u32, "the first batch stays");
+        assert!(matches!(copy_listed(&source, &[1], 0, &target, true, &NoProgress), Err(DbError::Compacted)));
+        assert_eq!(target.lock().unwrap().count(), CHUNK as u32);
+        assert_eq!(copy_games(&source, &[1], &target, &NoProgress).unwrap().copied, [1]);
     }
 
     /// Cancels after the first report.

@@ -710,6 +710,14 @@ impl Database {
         self.compactions
     }
 
+    /// Fails with [`DbError::Compacted`] if game ids read when
+    /// [`compactions`](Self::compactions) was that many mean other games by
+    /// now. For ids kept while the database wasn't locked: checked under the
+    /// lock they're used in.
+    pub fn check_numbering(&self, compactions: u64) -> Result<(), DbError> {
+        if self.compactions == compactions { Ok(()) } else { Err(DbError::Compacted) }
+    }
+
     pub fn names(&self, kind: NameKind) -> &NameTable {
         &self.names[kind as usize]
     }

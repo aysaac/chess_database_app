@@ -241,7 +241,7 @@ impl Batch {
             (db.compactions(), db.count())
         };
         let ids = match games {
-            BatchGamesDto::Selection { selection } => selected_ids(state, handle, selection)?,
+            BatchGamesDto::Selection { selection } => selected_ids(state, handle, selection)?.ids,
             BatchGamesDto::Filter => {
                 let filters = state.filters.lock().expect("filters lock");
                 let filter = filters.get(&handle);

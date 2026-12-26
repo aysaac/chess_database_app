@@ -147,6 +147,28 @@ class DbStore {
     jobs.onProgress((job) => {
       if (this.#importJobs.has(job.id)) this.#scheduleRefresh();
     });
+    jobs.onDone((job) => {
+      if (job.kind === "compact") void this.#renumbered();
+    });
+  }
+
+  /**
+   * A database was compacted, maybe by another window: the games open here
+   * and the rows shown may have other numbers, or be gone.
+   */
+  async #renumbered() {
+    await game.refreshAll();
+    const [info, filtered] = [this.info, !!this.info?.filter];
+    if (!info) return;
+    await this.refresh();
+    if (this.info?.handle !== info.handle) return;
+    if (filtered && !this.info.filter) this.quickText = "";
+    if (!this.importReport) return;
+    try {
+      this.importReport = await api.importReport(info.handle);
+    } catch (e) {
+      this.failed(info.handle, e);
+    }
   }
 
   #scheduleRefresh() {
@@ -882,7 +904,7 @@ class DbStore {
   async rowAt(index: number, list = this.selectionOf([])): Promise<GameRowDto | null> {
     if (!this.info || index < 0 || index >= this.listTotal) return null;
     try {
-      const page = await api.listGames(this.info.handle, list.sort, index, 1);
+      const page = await this.onRows(list, (h, sel) => api.listGames(h, sel.sort, index, 1));
       if (list.order !== null && page.order !== list.order) {
         await this.refresh();
         return null;
@@ -964,9 +986,9 @@ class DbStore {
   }
 
   /** Gives one game (the open one) medals, or takes them (GAME-11). */
-  async setMedals(handle: number, id: number, medals: MedalDto[], on: boolean): Promise<boolean> {
+  async setMedals(handle: number, session: number, medals: MedalDto[], on: boolean): Promise<boolean> {
     try {
-      await api.setMedals(handle, id, medals, on);
+      await api.setMedals(session, medals, on);
       if (this.info?.handle === handle) await this.refresh();
       return true;
     } catch (e) {
@@ -992,9 +1014,9 @@ class DbStore {
   }
 
   /** Marks one game (the open one), or takes marks (DB-11). */
-  async setMarks(handle: number, id: number, marks: MarkDto[], on: boolean): Promise<boolean> {
+  async setMarks(handle: number, session: number, marks: MarkDto[], on: boolean): Promise<boolean> {
     try {
-      await api.setMarks(handle, id, marks, on);
+      await api.setMarks(session, marks, on);
       if (this.info?.handle === handle) await this.refresh();
       return true;
     } catch (e) {

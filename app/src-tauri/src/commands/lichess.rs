@@ -13,7 +13,7 @@ use chess_net::study::{self, ExportSummary, ExportTarget, StudyImport};
 use chess_net::{Login, NetError, Token, oauth};
 use tauri::{AppHandle, Manager, State};
 
-use crate::commands::db::{row_ids, selected_ids, thousands, to_job_error};
+use crate::commands::db::{Listed, row_ids, selected_ids, thousands, to_job_error};
 use crate::commands::online::claim_download;
 use crate::dto::lichess::{
     LichessAccountDto, LogoutDto, SentStudyDto, StudyExportReportDto, StudyInfoDto, StudyPreviewDto,
@@ -331,24 +331,25 @@ const MOST_GAMES: usize = study::DAILY_STUDIES * study::MAX_CHAPTERS;
 
 /// The games of the list as it is, in its order (`sort`, as the list
 /// shows them): its filter, or all of them; deleted ones left out.
-fn listed_ids(state: &AppState, handle: u32, sort: SortSpecDto) -> AppResult<Vec<GameId>> {
+fn listed_ids(state: &AppState, handle: u32, sort: SortSpecDto) -> AppResult<Listed> {
     let db = state.db(handle)?;
     let filtered = state.filters.lock().expect("filters lock").get(&handle).map(|f| f.ids.len());
     let count = filtered.unwrap_or_else(|| db.lock().expect("db lock").count() as usize);
     if count > 100_000 {
         // Far more than an export takes, deleted or not: it's refused, so
         // their order doesn't matter.
-        return Ok((0..count as GameId).collect());
+        return Ok(Listed { ids: (0..count as GameId).collect(), compactions: 0 });
     }
-    let (ids, _) = row_ids(state, handle, sort.into(), &[(0, count as u32)])?;
-    let db = db.lock().expect("db lock");
-    let mut keep = Vec::with_capacity(ids.len());
-    for id in ids {
+    let (mut listed, _) = row_ids(state, handle, sort.into(), &[(0, count as u32)])?;
+    let db = listed.lock(&db)?;
+    let mut keep = Vec::with_capacity(listed.ids.len());
+    for &id in &listed.ids {
         if !db.record(id)?.is_deleted() {
             keep.push(id);
         }
     }
-    Ok(keep)
+    listed.ids = keep;
+    Ok(listed)
 }
 
 /// A game as it goes to a study: the app's own PGN, without the tags of a
@@ -469,10 +470,11 @@ pub async fn send_to_study(
             (ExportTarget::Existing(study::parse_study_link(&study)?.study), None)
         }
     };
-    let ids = match &selection {
+    let listed = match &selection {
         Some(sel) => selected_ids(&state, handle, sel)?,
         None => listed_ids(&state, handle, sort)?,
     };
+    let ids = &listed.ids;
     let most = match target {
         ExportTarget::New { .. } => MOST_GAMES,
         ExportTarget::Existing(_) => study::MAX_CHAPTERS,
@@ -500,7 +502,7 @@ pub async fn send_to_study(
     if let ExportTarget::Existing(study) = &target {
         // NET-13: a second copy of a linked game would come back as a new
         // game at the next sync.
-        let links = db.lock().expect("db lock").links()?;
+        let links = listed.lock(&db)?.links()?;
         let sent: HashSet<GameId> = ids.iter().copied().collect();
         let there = links.iter().filter(|l| l.study == *study && sent.contains(&l.game)).count();
         if there > 0 {
@@ -516,12 +518,12 @@ pub async fn send_to_study(
         let login = lichess::login(&state)
             .map_err(JobError::failed)?
             .ok_or_else(|| JobError::failed("log in to Lichess first"))?;
-        let mut pgns = Vec::with_capacity(ids.len());
-        for chunk in ids.chunks(256) {
+        let mut pgns = Vec::with_capacity(listed.ids.len());
+        for chunk in listed.ids.chunks(256) {
             if ctx.is_cancelled() {
                 return Err(JobError::Cancelled);
             }
-            let db = db.lock().expect("db lock");
+            let db = listed.lock(&db).map_err(to_job_error)?;
             for &id in chunk {
                 if db.record(id).map_err(to_job_error)?.is_deleted() {
                     continue;
@@ -680,15 +682,15 @@ mod tests {
         chess_db::build_sort(&db, by_white(true).into(), &chess_db::NoProgress).unwrap();
         db.lock().unwrap().set_deleted_many(&[1], true).unwrap();
         // A (1) is deleted: B, C, D.
-        assert_eq!(listed_ids(&state, handle, by_white(false)).unwrap(), [2, 0, 3]);
+        assert_eq!(listed_ids(&state, handle, by_white(false)).unwrap().ids, [2, 0, 3]);
         let natural = SortSpecDto { key: SortKeyDto::Id, descending: true };
-        assert_eq!(listed_ids(&state, handle, natural).unwrap(), [3, 2, 0]);
+        assert_eq!(listed_ids(&state, handle, natural).unwrap().ids, [3, 2, 0]);
         state
             .filters
             .lock()
             .unwrap()
             .insert(handle, ActiveFilter::new(vec![0, 1, 3], "x".into(), Vec::new()));
-        assert_eq!(listed_ids(&state, handle, by_white(true)).unwrap(), [3, 0]);
+        assert_eq!(listed_ids(&state, handle, by_white(true)).unwrap().ids, [3, 0]);
     }
 
     /// A 401 partway through an export (a study made, then the token turned

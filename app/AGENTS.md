@@ -103,6 +103,13 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   sends it back; `selected_ids` answers `listChanged` if it's another by now.
   A menu, dialog or drag that acts later keeps what `db.selectionOf` gave it
   when it opened, never bare ranges, and calls through `db.onRows`.
+- **A game id the page holds goes stale too**, when another window compacts
+  the database. Every window reloads its list and open games then
+  (`#renumbered` in `db.svelte.ts`), but a click can come first: act on the
+  open game by its session (`with_source` in `commands/game.rs`), and on a
+  row through `db.onRows` or `db.rowAt`. In Rust, ids kept while the database
+  isn't locked go with its compaction count (`Listed`,
+  `Database::check_numbering`).
 - **A new sort key isn't saved in `DbView.sort`** (`settings.rs`): versions
   before DB-11 lose their whole settings file over one they don't know. Give
   it a field of its own, as `marks_sort`.

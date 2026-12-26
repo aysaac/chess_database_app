@@ -5,6 +5,7 @@ use chess_db::Marks;
 use tauri::State;
 
 use crate::commands::db::selected_ids;
+use crate::commands::game::with_source;
 use crate::dto::ListSelectionDto;
 use crate::dto::mark::{MarkDto, mark_dtos, mark_set};
 use crate::error::AppResult;
@@ -16,26 +17,25 @@ fn change(marks: &[MarkDto], on: bool) -> (Marks, Marks) {
     if on { (marks, Marks::NONE) } else { (Marks::NONE, marks) }
 }
 
-/// The marks of one game (the open one's header shows them).
+/// The marks of the game open in `session`, which its header shows. By its
+/// session, not its number: the page's may be of before another window
+/// compacted the database.
 #[tauri::command]
-pub async fn game_marks(state: State<'_, AppState>, handle: u32, game: u32) -> AppResult<Vec<MarkDto>> {
-    let db = state.db(handle)?;
-    let marks = db.lock().expect("db lock").marks(game)?;
-    Ok(mark_dtos(marks))
+pub async fn game_marks(state: State<'_, AppState>, session: u32) -> AppResult<Vec<MarkDto>> {
+    Ok(mark_dtos(with_source(&state, session, |db, game| db.marks(game))?))
 }
 
-/// Gives a game `marks` (a colour in place of the one it has), or takes them
+/// Gives the game open in `session` `marks` (a colour in place of the one it has), or takes them
 /// (`on` false).
 #[tauri::command]
 pub async fn set_marks(
     state: State<'_, AppState>,
-    handle: u32,
-    game: u32,
+    session: u32,
     marks: Vec<MarkDto>,
     on: bool,
 ) -> AppResult<()> {
     let (add, remove) = change(&marks, on);
-    state.db(handle)?.lock().expect("db lock").change_marks(&[game], add, remove)?;
+    with_source(&state, session, |db, game| db.change_marks(&[game], add, remove))?;
     Ok(())
 }
 
@@ -49,8 +49,9 @@ pub async fn set_marks_rows(
     marks: Vec<MarkDto>,
     on: bool,
 ) -> AppResult<u32> {
-    let ids = selected_ids(&state, handle, &selection)?;
+    let listed = selected_ids(&state, handle, &selection)?;
     let (add, remove) = change(&marks, on);
-    let changed = state.db(handle)?.lock().expect("db lock").change_marks(&ids, add, remove)?;
+    let db = state.db(handle)?;
+    let changed = listed.lock(&db)?.change_marks(&listed.ids, add, remove)?;
     Ok(changed)
 }
