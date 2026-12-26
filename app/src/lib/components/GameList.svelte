@@ -288,7 +288,7 @@
     menu = null;
     medalMenu = null;
     markMenu = null;
-    game.listIndex = null;
+    game.forgetRows();
   }
 
   // Fetch pages for the visible window.
@@ -428,8 +428,11 @@
     if (!row || !db.info) return;
     // The number of a row on screen is another game's once another window
     // compacted the database; the list then loads again.
+    // `rowAt` says so itself, unless the list is already too short to ask.
+    if (index >= db.listTotal) return db.sayListChanged();
     const now = await db.rowAt(index);
-    if (now?.id === row.id && db.info) await game.open(db.info.handle, row.id, index, newTab ? "tab" : "auto");
+    if (now && now.id !== row.id) db.sayListChanged();
+    else if (now && db.info) await game.open(db.info.handle, row.id, index, newTab ? "tab" : "auto");
   }
 
   // Follow next/previous game (opened from the board) in the list. A game

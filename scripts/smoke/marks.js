@@ -235,6 +235,67 @@
     same(await deleted(), [last], "the game selected");
   };
 
+  /**
+   * A compaction the page didn't ask for (as another window's), with the
+   * answers about the open games slow to come: closing a tab and playing on
+   * meanwhile stay as they are, and no tab keeps the row it had.
+   */
+  const slowReload = async () => {
+    await db.createAt(OUT + "/Slow.chessdb");
+    for (const f of ["variations.pgn", "setup.pgn", "lichess.pgn"]) await db.importFrom(ROOT + "/testdata/pgn/" + f);
+    await settled();
+    const { handle } = db.info;
+    const tab = async (id) => {
+      await game.open(handle, id, id, "tab");
+      return game.activeSession;
+    };
+    const [behind, playing, closed] = [await tab(1), await tab(3), await tab(5)];
+    await game.activate(playing);
+    await db.refresh();
+    const real = api.gameView;
+    const failed = [];
+    const { notices } = window.__chessdb;
+    const show = notices.error;
+    notices.error = (e) => failed.push(e?.message ?? String(e));
+    let asked = null;
+    api.gameView = async (session) => {
+      asked = session;
+      const view = await real(session);
+      await wait(400);
+      return view;
+    };
+    try {
+      await api.setDeleted(handle, [0], true);
+      await jobs.waitFor(await api.compactDb(handle));
+      await game.closeTab(closed);
+      await until(() => asked === playing, "the game played on asked for");
+      await game.step("forward");
+      await game.step("forward");
+      const { cursor } = game.view;
+      await until(() => game.view.source?.game === 2, "it follows its game");
+      await wait(1000);
+      expect(game.view.cursor === cursor && (await real(playing)).cursor === cursor, "the board where it was played to");
+    } finally {
+      api.gameView = real;
+      notices.error = show;
+    }
+    same(failed, [], "no error for the closed tab");
+    await filled();
+    await game.activate(behind);
+    await wait(300);
+    same([game.view.source.game, game.listIndex], [0, null], "the tab behind has no row");
+    expect(!rows().some((r) => r.getAttribute("aria-selected") === "true"), "and selects none");
+
+    // A row opened in a list that changed: not opened, and it says why.
+    const opened = game.view.session;
+    await jobs.waitFor(await api.searchGames(handle, { white: "player1" }, false, false, null));
+    rows()[2].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until(() => document.body.textContent.includes("The list changed meanwhile"), "a word about it");
+    await until(() => rows().length === 1, "the list as it is");
+    expect(game.activeSession === opened, "no game opened");
+    await db.clearFilter();
+  };
+
   try {
     await log("start");
     await db.createAt(OUT + "/Marks.chessdb");
@@ -404,6 +465,7 @@
     item("Remove all marks").click();
     await until(() => db.info.marks === 0 && !column(), "no mark and no column left");
     await closePicker();
+    await slowReload();
     await twoWindows();
     await log("done");
   } catch (e) {

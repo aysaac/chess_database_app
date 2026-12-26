@@ -184,6 +184,11 @@ class GameStore {
     if (tab) tab.listIndex = index;
   }
 
+  /** The list's rows are other games now: no tab knows its row any more. */
+  forgetRows() {
+    for (const t of this.tabs) t.listIndex = null;
+  }
+
   get session(): number | null {
     return this.activeSession;
   }
@@ -386,7 +391,7 @@ class GameStore {
     }
   }
 
-  /** Reloads every tab's view (after a compaction renumbered their games). */
+  /** Reloads every tab's view (after a batch analysis wrote into their games). */
   async refreshAll() {
     for (const t of this.tabs) {
       try {
@@ -398,16 +403,20 @@ class GameStore {
   }
 
   /**
-   * Asks again which open database each tab's game is in, after opening one.
+   * Asks again which game of which open database each tab's is, after opening
+   * one or a compaction, which renumbers games.
    * Only that is taken: the user may have played on before the answer.
    */
   async refreshSources() {
     for (const t of this.tabs) {
-      if (!t.view.source) continue;
+      const old = t.view.source;
+      if (!old) continue;
       try {
         const { source } = await api.gameView(t.session);
-        const old = t.view.source;
-        if (source?.db !== old?.db || source?.game !== old?.game) t.view = { ...t.view, source };
+        const now = t.view.source;
+        // Saved elsewhere meanwhile: that answer is the newer one.
+        if (now?.db !== old.db || now.game !== old.game) continue;
+        if (source?.db !== old.db || source.game !== old.game) t.view = { ...t.view, source };
       } catch (e) {
         // A tab closed meanwhile has nothing to update.
         if (this.tabs.some((o) => o.session === t.session)) notices.error(e);

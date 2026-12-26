@@ -157,7 +157,7 @@ class DbStore {
    * and the rows shown may have other numbers, or be gone.
    */
   async #renumbered() {
-    await game.refreshAll();
+    await game.refreshSources();
     const [info, filtered] = [this.info, !!this.info?.filter];
     if (!info) return;
     await this.refresh();
@@ -165,7 +165,8 @@ class DbStore {
     if (filtered && !this.info.filter) this.quickText = "";
     if (!this.importReport) return;
     try {
-      this.importReport = await api.importReport(info.handle);
+      const report = await api.importReport(info.handle);
+      if (this.info?.handle === info.handle) this.importReport = report;
     } catch (e) {
       this.failed(info.handle, e);
     }
@@ -623,7 +624,7 @@ class DbStore {
       this.order = null;
       this.filterVersion++;
       this.listVersion++;
-      await game.refreshAll();
+      await game.refreshSources();
       // The warnings' game ids were renumbered too.
       if (this.importReport) this.importReport = await api.importReport(info.handle);
       if (done.state === "done") void this.ensureIndex();
@@ -899,13 +900,16 @@ class DbStore {
   /**
    * The row at `index` of the list as shown (sort and filter applied), or of
    * the `list` a selection was made in. Null, with the list loaded again, if
-   * its rows are other games by now.
+   * its rows are other games by now (said so for the list as shown; a
+   * selection's rows are asked for together, and refused when it's used).
    */
-  async rowAt(index: number, list = this.selectionOf([])): Promise<GameRowDto | null> {
+  async rowAt(index: number, selection?: ListSelectionDto): Promise<GameRowDto | null> {
     if (!this.info || index < 0 || index >= this.listTotal) return null;
+    const list = selection ?? this.selectionOf([]);
     try {
       const page = await this.onRows(list, (h, sel) => api.listGames(h, sel.sort, index, 1));
       if (list.order !== null && page.order !== list.order) {
+        if (!selection) this.sayListChanged();
         await this.refresh();
         return null;
       }
@@ -914,6 +918,11 @@ class DbStore {
       notices.error(e);
       return null;
     }
+  }
+
+  /** Why a click on a row did nothing: another window changed the list (`listChanged`). */
+  sayListChanged() {
+    notices.show("The list changed meanwhile, so nothing was done: select the games again", "error");
   }
 
   async setDeleted(ids: number[], deleted: boolean) {

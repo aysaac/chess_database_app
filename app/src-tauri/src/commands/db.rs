@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chess_core::material::MaterialQuery;
 use chess_db::{
-    Database, DbError, EloMode, GameId, GameSet, HeaderQuery, Progress, ResultFilter, SortSpec, build_sort,
-    copy_listed, export_pgn as export_db, game_mainline, import_pgn as import_db, order_id, page_ids,
-    search_headers, search_material,
+    CompactSummary, Database, DbError, EloMode, GameId, GameSet, HeaderQuery, Progress, ResultFilter,
+    SortSpec, build_sort, copy_listed, export_pgn as export_db, game_mainline, import_pgn as import_db,
+    order_id, page_ids, search_headers, search_material,
 };
 use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State, Webview};
@@ -555,6 +555,21 @@ fn search_steps(within: Option<Vec<FilterStep>>, search: FilterStep) -> Vec<Filt
     }
 }
 
+/// Compacts `db`, open as `handle`, and gives the open games their new
+/// numbers before anyone else gets at the database: a save waiting for it
+/// sets its tab's number too, which must not be mapped again.
+pub(crate) fn compact(
+    state: &AppState,
+    handle: u32,
+    db: &Mutex<Database>,
+    progress: &dyn Progress,
+) -> Result<CompactSummary, DbError> {
+    let mut db = db.lock().expect("db lock");
+    let summary = db.compact(progress)?;
+    state.remap_sources(handle, &summary.mapping);
+    Ok(summary)
+}
+
 /// Compacts the database (DB-06) in a background job: deleted games and
 /// the space of old game versions are removed for good, games are
 /// renumbered. The filter is cleared; open games follow their new ids.
@@ -569,8 +584,7 @@ pub async fn compact_db(app: AppHandle, state: State<'_, AppState>, handle: u32)
     }
     state.clear_filter(handle);
     Ok(state.jobs.spawn("compact", "Compacting the database", move |ctx| {
-        let summary = db.lock().expect("db lock").compact(ctx).map_err(to_job_error)?;
-        app.state::<AppState>().remap_sources(handle, &summary.mapping);
+        let summary = compact(&app.state::<AppState>(), handle, &db, ctx).map_err(to_job_error)?;
         let mb = |b: u64| format!("{:.1} MB", b as f64 / 1e6);
         let games = match summary.removed {
             1 => "1 deleted game".to_owned(),
@@ -648,8 +662,12 @@ pub async fn set_deleted_rows(
 ) -> AppResult<u32> {
     let listed = selected_ids(&state, handle, &selection)?;
     let db = state.db(handle)?;
-    crate::commands::sync::note_local_edits(&state, handle, &listed.ids);
-    let changed = listed.lock(&db)?.set_deleted_many(&listed.ids, deleted)?;
+    let path = state.list_path(handle);
+    let mut db = listed.lock(&db)?;
+    if let Some(path) = path {
+        crate::commands::sync::note_local_edits_in(&state, &path, &mut db, &listed.ids);
+    }
+    let changed = db.set_deleted_many(&listed.ids, deleted)?;
     Ok(changed)
 }
 
