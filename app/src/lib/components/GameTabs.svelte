@@ -3,7 +3,8 @@
   import { drag } from "../stores/drag.svelte";
   import { game } from "../stores/game.svelte";
 
-  // Open games as tabs (UI-05).
+  // Open games as tabs (UI-05). The arrow keys step through the game here
+  // too; Ctrl+Tab goes to the next tab.
   function title(t: GameTab): string {
     const h = t.view.headers;
     if (h.white || h.black) {
@@ -13,16 +14,6 @@
     return t.view.fen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR") || t.notation?.moves.length
       ? "New game"
       : "New game from a position";
-  }
-
-  function onKey(e: KeyboardEvent) {
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    game.cycleTab(step);
-    requestAnimationFrame(() =>
-      (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>("[aria-selected='true']")?.focus(),
-    );
   }
 </script>
 
@@ -34,7 +25,6 @@
   aria-label="Open games"
   tabindex="-1"
   data-drop="tabs"
-  onkeydown={onKey}
 >
   {#each game.tabs as t (t.session)}
     {@const active = t.session === game.activeSession}
@@ -42,7 +32,6 @@
       <button
         role="tab"
         aria-selected={active}
-        tabindex={active ? 0 : -1}
         title={title(t) + (t.view.dirty ? " (unsaved changes)" : "")}
         onclick={() => game.activate(t.session)}
         onauxclick={(e) => e.button === 1 && game.closeTab(t.session)}

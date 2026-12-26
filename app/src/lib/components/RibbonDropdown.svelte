@@ -55,16 +55,13 @@
   let trigger = $state<HTMLButtonElement>();
   let popup = $state<HTMLDivElement>();
 
-  /** What ↑/↓ move between: this dropdown's items, not those of a menu open inside it. */
-  function items(): HTMLElement[] {
-    if (!popup) return [];
+  /** What gets the focus as the dropdown opens. */
+  function firstItem(): HTMLElement | undefined {
     const selector = kind === "menu" ? "[role^='menuitem']" : "button";
-    return [...popup.querySelectorAll<HTMLButtonElement>(selector)].filter(
-      (el) => !el.disabled && el.closest("[data-popup]") === popup,
-    );
+    return [...(popup?.querySelectorAll<HTMLButtonElement>(selector) ?? [])].find((el) => !el.disabled);
   }
 
-  async function show(focus: "first" | "last" = "first") {
+  async function show() {
     if (open) return;
     open = true;
     alignRight = false;
@@ -73,8 +70,7 @@
     if (!popup) return;
     // Keep it in the window.
     alignRight = popup.getBoundingClientRect().right > window.innerWidth - 8;
-    const list = items();
-    (focus === "first" ? list[0] : list.at(-1))?.focus();
+    firstItem()?.focus();
   }
 
   function close(refocus = true) {
@@ -83,50 +79,13 @@
     if (refocus) trigger?.focus();
   }
 
+  // Tab goes through the items and Enter picks one. The arrow keys, Home and
+  // End are left to the window: they only ever step through the game.
   function onKey(e: KeyboardEvent) {
-    if (!open) {
-      if (e.target === trigger && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-        e.preventDefault();
-        e.stopPropagation();
-        void show(e.key === "ArrowDown" ? "first" : "last");
-      }
-      return;
-    }
-    const list = items();
-    const i = list.indexOf(document.activeElement as HTMLElement);
-    let next: HTMLElement | undefined;
-    switch (e.key) {
-      case "Escape":
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-        return;
-      case "ArrowDown":
-        next = list[(i + 1) % list.length];
-        break;
-      case "ArrowUp":
-        next = list[i <= 0 ? list.length - 1 : i - 1];
-        break;
-      case "Home":
-        next = list[0];
-        break;
-      case "End":
-        next = list.at(-1);
-        break;
-      case "ArrowLeft":
-      case "ArrowRight":
-        // Not a move through the game while a menu has the focus.
-        e.stopPropagation();
-        return;
-      case "Tab":
-        if (kind === "menu") close(false);
-        return;
-      default:
-        return;
-    }
+    if (!open || e.key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
-    next?.focus();
+    close();
   }
 
   /** Closes after an item did its action (its own handler runs first). */

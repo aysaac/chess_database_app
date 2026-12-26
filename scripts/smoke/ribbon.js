@@ -200,6 +200,7 @@
     "nothing-to-paste message, got " + notice());
 
     // ---- New game ▾ and Ctrl+N.
+    await game.play("g1", "f3");
     const arrow = rb("More ways to start a game");
     expect(arrow.getAttribute("aria-haspopup") === "menu" && arrow.getAttribute("aria-expanded") === "false", "a menu button");
     arrow.click();
@@ -208,17 +209,25 @@
     expect($$("[role='menuitem']", menu).map((b) => b.textContent.trim()).join("|") === "New game (Ctrl+N)|Set up position…",
       "its items");
     await until(() => document.activeElement === item(menu, "New game"), "the first item has the focus");
-    key(document.activeElement, "ArrowDown");
-    expect(document.activeElement === item(menu, "Set up position"), "↓ moves to the next item");
-    key(document.activeElement, "ArrowDown");
-    expect(document.activeElement === item(menu, "New game"), "↓ wraps around");
-    key(document.activeElement, "End");
-    expect(document.activeElement === item(menu, "Set up position"), "End goes to the last");
+    // The arrow keys step through the game, and don't move in the menu.
+    const plies = game.view.cursorPath.length;
+    expect(plies > 0, "a move to step back from");
+    for (const k of ["ArrowDown", "ArrowUp", "ArrowLeft"]) {
+      key(document.activeElement, k);
+      expect(document.activeElement === item(menu, "New game"), k + " stays on the item");
+    }
+    await until(() => game.view.cursorPath.length === plies - 1, "← in a menu steps back");
+    key(document.activeElement, "ArrowRight");
+    await until(() => game.view.cursorPath.length === plies, "→ in a menu steps forward");
+    expect(popupOf(arrow) && $$("[role='menuitem']", menu).every((b) => b.tabIndex === 0), "Tab reaches every item");
     await shot("r04-new-game-menu");
     key(document.activeElement, "Escape");
     await until(() => !popupOf(arrow) && document.activeElement === arrow, "Escape closes it, focus on its button");
     key(arrow, "ArrowDown");
-    await until(() => popupOf(arrow) && document.activeElement === item(popupOf(arrow), "New game"), "↓ on the button opens it");
+    await wait(100);
+    expect(!popupOf(arrow), "↓ on the button doesn't open it");
+    arrow.click();
+    await until(() => popupOf(arrow), "the menu open again");
     item(popupOf(arrow), "Set up position").click();
     await until(() => $("[role='dialog'][aria-label='Set up a position']"), "Set up position… opens the editor");
     expect(!popupOf(arrow), "the menu closed");
