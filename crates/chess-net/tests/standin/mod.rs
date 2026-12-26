@@ -25,6 +25,8 @@
 //!   2026-11-16): an Event of "{study}: Chapter {n}" where it has none (or
 //!   `?`), a Date where it has none, no `?` Site, Round, White or Black, and
 //!   its own Annotator.
+//! - `/masters` and `/lichess` are the opening explorer's (OPEN-02), with
+//!   what `explorer` holds; `/lichess` answers 401 without a known token.
 //! - `stale` serves the next whole-study exports from a copy made when it
 //!   was set ([`Lichess::serve_stale`]), as lichess.org's cache of a public
 //!   study's export does for about 10 seconds. A failed request
@@ -105,6 +107,13 @@ pub struct State {
     pub stale: Option<(String, Study, usize)>,
     /// The `Retry-After` of a 429 from `fail`.
     pub retry_after: Option<u64>,
+    /// The opening explorer (OPEN-02): (`masters` or `lichess`, the FEN's
+    /// first four fields) → its JSON. A position not in it has no games.
+    pub explorer: HashMap<(String, String), serde_json::Value>,
+    /// (masters or lichess, id) → PGN of the explorer's games.
+    pub explorer_games: HashMap<(String, String), String>,
+    /// How long the explorer takes to answer.
+    pub explorer_delay: std::time::Duration,
     codes: HashMap<String, Grant>,
     next: u64,
     clock: i64,
@@ -179,6 +188,11 @@ impl Lichess {
         st.studies.push(study);
     }
 
+    /// What the explorer answers for `fen` in `source` (`masters`, `lichess`).
+    pub fn add_explorer(&self, source: &str, fen: &str, answer: serde_json::Value) {
+        self.state.lock().unwrap().explorer.insert((source.into(), epd(fen)), answer);
+    }
+
     pub fn requests(&self) -> Vec<String> {
         self.state.lock().unwrap().requests.clone()
     }
@@ -219,6 +233,11 @@ impl Lichess {
         let copy = st.study(study).cloned().expect("the study");
         st.stale = Some((study.to_owned(), copy, n));
     }
+}
+
+/// A FEN without its move counters.
+fn epd(fen: &str) -> String {
+    fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
 }
 
 /// A game's tag lines and its movetext.
@@ -392,7 +411,13 @@ fn serve(stream: TcpStream, state: &Mutex<State>, base: &str) {
             }
             r
         }
-        None => route(&req, state, base),
+        None => {
+            if matches!(req.path.as_str(), "/masters" | "/lichess") {
+                let delay = state.lock().unwrap().explorer_delay;
+                std::thread::sleep(delay);
+            }
+            route(&req, state, base)
+        }
     };
     {
         let mut st = state.lock().unwrap();
@@ -762,6 +787,25 @@ fn route(req: &Request, state: &Mutex<State>, base: &str) -> Reply {
             );
             json_reply(200, json!({ "id": "GaMe0001", "createdAt": 1_700_000_000_000i64, "pgn": pgn }))
         }
+        // OPEN-02: the opening explorer, on a server of its own at Lichess.
+        ("GET", [source @ ("masters" | "lichess")]) => {
+            let refused =
+                if *source == "lichess" { who.is_none() } else { req.token().is_some() && who.is_none() };
+            if refused {
+                return reply(401, "<html>401 Authorization Required</html>");
+            }
+            let Some(fen) = req.query.get("fen") else { return reply(400, "bad request: no fen") };
+            let none = || json!({ "white": 0, "draws": 0, "black": 0, "moves": [], "topGames": [], "opening": null });
+            json_reply(200, st.explorer.get(&(source.to_string(), epd(fen))).cloned().unwrap_or_else(none))
+        }
+        ("GET", ["masters", "pgn", id]) => match st.explorer_games.get(&("masters".into(), id.to_string())) {
+            Some(pgn) => reply(200, pgn.clone()),
+            None => reply(404, "game not found"),
+        },
+        ("GET", ["game", "export", id]) => match st.explorer_games.get(&("lichess".into(), id.to_string())) {
+            Some(pgn) => reply(200, pgn.clone()),
+            None => reply(404, "<!DOCTYPE html><html>"),
+        },
         _ => reply(404, "<!DOCTYPE html><html>"),
     }
 }

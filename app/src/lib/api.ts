@@ -45,6 +45,9 @@ import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
 import type { DroppedFileDto } from "./bindings/DroppedFileDto";
 import type { DuplicatesDto } from "./bindings/DuplicatesDto";
 import type { EngineDto } from "./bindings/EngineDto";
+import type { ExplorerAnswerDto } from "./bindings/ExplorerAnswerDto";
+import type { ExplorerQueryDto } from "./bindings/ExplorerQueryDto";
+import type { ExplorerSourceDto } from "./bindings/ExplorerSourceDto";
 import type { FenCheckDto } from "./bindings/FenCheckDto";
 import type { GameLineDto } from "./bindings/GameLineDto";
 import type { GamePage } from "./bindings/GamePage";
@@ -261,6 +264,15 @@ export const api = {
     invoke<TopGameDto[]>("plan_games", { handle, session, moves, plan }),
   gameLine: (handle: number, game: number, session: number) =>
     invoke<GameLineDto>("game_line", { handle, game, session }),
+  /** What an online database has at the board's position (OPEN-02); gives up this window's lookup before. */
+  explorerTree: (session: number, query: ExplorerQueryDto) =>
+    invoke<ExplorerAnswerDto>("explorer_tree", { session, query }),
+  explorerStop: (treeOnly = false) => invoke<void>("explorer_stop", { treeOnly }),
+  /** Null when this window asked for another game meanwhile (so is the next one). */
+  explorerGamePgn: (source: ExplorerSourceDto, id: string) =>
+    invoke<string | null>("explorer_game_pgn", { source, id }),
+  explorerGameLine: (session: number, source: ExplorerSourceDto, id: string) =>
+    invoke<GameLineDto | null>("explorer_game_line", { session, source, id }),
 
   openGame: async (handle: number, game: number, ply: number | null = null) =>
     invoke<GameViewDto>("open_game", { page: await pageNumber(), handle, game, ply }),
