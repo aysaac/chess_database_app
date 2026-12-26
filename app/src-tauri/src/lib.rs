@@ -210,6 +210,8 @@ pub fn run() {
             commands::book::open_book,
             commands::book::book_moves,
             commands::book::build_book,
+            // Online tablebase lookup (NET-07).
+            commands::tablebase::tablebase_lookup,
             commands::reference::reference_view,
             commands::reference::reference_lines,
             commands::reference::game_line,

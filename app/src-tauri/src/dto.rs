@@ -21,6 +21,8 @@ pub mod medal;
 pub mod study_sync;
 /// Databases kept up to date, and the server sign-in (NET-01, IO-10, NET-03).
 pub mod sync;
+/// Online tablebase lookup (NET-07).
+pub mod tablebase;
 /// Replay training (TRN-03).
 pub mod training;
 

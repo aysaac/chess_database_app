@@ -27,6 +27,7 @@ import type { BatchOptionsDto } from "./bindings/BatchOptionsDto";
 import type { AppError } from "./bindings/AppError";
 import type { BoardImageDto } from "./bindings/BoardImageDto";
 import type { BookDto } from "./bindings/BookDto";
+import type { TablebaseDto } from "./bindings/TablebaseDto";
 import type { BookInfoDto } from "./bindings/BookInfoDto";
 import type { BookOptionsDto } from "./bindings/BookOptionsDto";
 import type { CheckResultDto } from "./bindings/CheckResultDto";
@@ -239,6 +240,8 @@ export const api = {
   /** Builds a Polyglot book from a database's games, as a job. */
   buildBook: (handle: number, path: string, options: BookOptionsDto) =>
     invoke<number>("build_book", { handle, path, options }),
+  /** What the online tablebase says of the position on screen (NET-07). */
+  tablebaseLookup: (session: number) => invoke<TablebaseDto>("tablebase_lookup", { session }),
   openingTree: (handle: number, session: number) => invoke<TreeDto>("opening_tree", { handle, session }),
   searchPosition: (handle: number, session: number) =>
     invoke<DbInfoDto>("search_position", { handle, session }),

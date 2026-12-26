@@ -483,6 +483,14 @@
       onclick={() => panels.show("book")}
     />
     <RibbonButton
+      icon="database"
+      label="Tablebase"
+      title="Show the Tablebase tab: the online tablebase's result for this position and each move (7 pieces or fewer)"
+      {compact}
+      aria-pressed={panels.isShowing("tablebase")}
+      onclick={() => panels.show("tablebase")}
+    />
+    <RibbonButton
       icon="layout-dashboard"
       label="Reset layout"
       title="Put the panels back where they start: Notation, Opening tree, Reference, Replay training, Plan explorer and Book on the right, the game list at the bottom"
