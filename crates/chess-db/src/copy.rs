@@ -80,9 +80,10 @@ fn differs(source: &Database, id: GameId, target: &Database, there: GameId) -> R
     if source.read_blob(id)? != target.read_blob(there)? {
         return Ok(true);
     }
-    let (a, b) = (source.row(id)?, target.row(there)?);
-    Ok(GameRow { id: 0, deleted: false, medals: Default::default(), ..a }
-        != GameRow { id: 0, deleted: false, medals: Default::default(), ..b })
+    // Not what the index adds (the opening), nor medals or the deleted mark.
+    let plain =
+        |r: GameRow| GameRow { id: 0, deleted: false, medals: Default::default(), opening: None, ..r };
+    Ok(plain(source.row(id)?) != plain(target.row(there)?))
 }
 
 /// [`copy_games`] for a collecting database (DB-14's clip): a game that
@@ -260,7 +261,8 @@ mod tests {
         let source = fixture_db(dir.path(), "Source");
         let target = Mutex::new(Database::create(&dir.path().join("Clip")).unwrap());
         let once = |ids: &[GameId]| {
-            copy_games_once(&source, ids, source.lock().unwrap().compactions(), &target, &NoProgress).unwrap()
+            let compactions = source.lock().unwrap().compactions();
+            copy_games_once(&source, ids, compactions, &target, &NoProgress).unwrap()
         };
 
         let first = once(&[0, 1, 1, 2]);

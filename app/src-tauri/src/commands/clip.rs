@@ -152,7 +152,11 @@ fn added(n: usize, already: u64, differ: u64, skipped_deleted: u64) -> String {
     if already > 0 {
         let mut note = format!("{} already there", games(already));
         if differ > 0 {
-            note.push_str(&format!(", {differ} of them differ from the original and were left as they are"));
+            note.push_str(&if differ == 1 {
+                ", 1 of them differs from the original and was left as it is".to_owned()
+            } else {
+                format!(", {differ} of them differ from the original and were left as they are")
+            });
         }
         notes.push(note);
     }
