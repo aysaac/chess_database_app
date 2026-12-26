@@ -16,7 +16,9 @@ use chess_core::position;
 use chess_core::shakmaty::{Chess, Move};
 
 use crate::crosstable::{Outcome, Who, outcome, performance, rounded_mean};
-use crate::positions::{PosEntry, TreeStats, find_position, for_each_game, game_entries, ranked_moves};
+use crate::positions::{
+    NO_MOVE, PosEntry, TreeStats, find_position, for_each_game, game_entries, ranked_moves,
+};
 use crate::record::{FLAG_SETUP, IndexRecord};
 use crate::reference::{TopGame, top_games, top_key};
 use crate::{Database, DbError, GameId, GameSet, GameStat, NameKind, NoProgress, Progress};
@@ -163,6 +165,12 @@ impl PlayerGames {
     pub fn with(&self, white: bool) -> &[GameId] {
         if white { &self.white } else { &self.black }
     }
+
+    /// The [`Database::compactions`] these games, and everything else in the
+    /// dossier, were found at.
+    pub fn compactions(&self) -> u64 {
+        self.compactions
+    }
 }
 
 /// Everything about a player but the openings (see [`player_tree`]).
@@ -243,16 +251,6 @@ fn split(records: &Records) -> PlayerGames {
         records.games.iter().filter(|(_, r)| (r.white == player) == white).map(|&(id, _)| id).collect()
     };
     PlayerGames { white: ids(true), black: ids(false), compactions: records.compactions }
-}
-
-/// `name`'s games, found again for [`player_tree`] once the database
-/// changed. Reads every game's record.
-pub fn player_games(
-    db: &Mutex<Database>,
-    name: &str,
-    progress: &dyn Progress,
-) -> Result<PlayerGames, DbError> {
-    Ok(split(&records_of(db, name, progress)?))
 }
 
 /// The dossier of the player called `name`, exactly as the database spells
@@ -336,7 +334,8 @@ fn build(db: &Database, name: &str, records: &Records) -> Result<Dossier, DbErro
 }
 
 /// What a player plays, and meets, at a position with one colour. The
-/// stats' Elos are the player's and the opponents', whoever is to move.
+/// stats' Elos are the player's and the opponents', whoever is to move; the
+/// opponents' are counted as in a [`Tally`], over the same games.
 #[derive(Debug, Clone, Default)]
 pub struct PlayerTree {
     pub total: TreeStats,
@@ -351,8 +350,8 @@ pub struct PlayerTree {
 
 /// The player's games with one colour (`games`, see [`player_dossier`])
 /// reaching `pos`, `ply` plies into a game from the usual start. `None` if
-/// the database was compacted since `games` were found: find them again
-/// ([`player_games`]).
+/// the database was compacted since `games` were found: make the dossier
+/// again.
 pub fn player_tree(
     db: &Mutex<Database>,
     games: &PlayerGames,
@@ -392,8 +391,15 @@ pub fn player_tree(
     let mut top = Vec::with_capacity(entries.len());
     for e in &entries {
         let Some(g) = stats.get(e.game as usize).filter(|g| !g.deleted) else { continue };
-        total.add(g, white);
-        by_move[usize::from(e.next)].add(g, white);
+        // The same games as in `Tally::add`: only one that ends at the start
+        // position has no moves.
+        let forfeit = matches!(g.result, 1 | 2) && e.ply == 0 && e.next == NO_MOVE;
+        let mut counted = *g;
+        if g.result == 0 || forfeit {
+            *(if white { &mut counted.black_elo } else { &mut counted.white_elo }) = 0;
+        }
+        total.add(&counted, white);
+        by_move[usize::from(e.next)].add(&counted, white);
         top.push(top_key(g, e.game, e.ply));
     }
     let moves = ranked_moves(pos, &by_move).into_iter().map(|(next, m)| (m, by_move[next].clone())).collect();
@@ -535,29 +541,34 @@ mod tests {
     #[test]
     fn tree_with_and_without_the_index() {
         let (_d, db) = db();
-        let games = player_dossier(&db, TAL, &NoProgress).unwrap().games;
+        let d = player_dossier(&db, TAL, &NoProgress).unwrap();
+        let games = &d.games;
         let start = Chess::default();
         // 1.d4 d5 2.e4 e6 and 1.e4 e6 2.d4 d5 are the same position.
         let french = after(&["e2e4", "e7e6", "d2d4", "d7d5"]);
         let check = |what: &str| {
-            let t = player_tree(&db, &games, true, &start, 0).unwrap().unwrap();
+            let t = player_tree(&db, games, true, &start, 0).unwrap().unwrap();
             assert_eq!(moves(&start, &t), ["e4:2", "d4:1", "end:1"], "{what}");
             assert_eq!((t.total.games, t.partial), (4, false), "{what}");
             // The strongest first, as in the Reference tab.
             assert_eq!(t.top_games.iter().map(|g| g.row.id).collect::<Vec<_>>(), [4, 2, 0, 3], "{what}");
-            let t = player_tree(&db, &games, true, &french, 4).unwrap().unwrap();
+            let t = player_tree(&db, games, true, &french, 4).unwrap().unwrap();
             assert_eq!(moves(&french, &t), ["end:2"], "{what}");
             // As Black: what the opponents open with, Elos still from his side.
-            let t = player_tree(&db, &games, false, &start, 0).unwrap().unwrap();
+            let t = player_tree(&db, games, false, &start, 0).unwrap().unwrap();
             assert_eq!(t.total.games, 3, "{what}");
             assert_eq!((t.total.elo_sum, t.total.elo_count), (2700 + 2650, 2), "{what}");
-            assert_eq!((t.total.opp_elo_sum, t.total.opp_elo_count), (2720 + 2750 + 2400, 3), "{what}");
+            // …and the opponents' without the unfinished game, as in the results.
+            assert_eq!(t.total.average_opponent(), d.black.average_opponent(), "{what}");
+            let t = player_tree(&db, games, true, &start, 0).unwrap().unwrap();
+            // …nor the forfeit.
+            assert_eq!(t.total.average_opponent(), Some(2730), "{what}");
         };
         check("not indexed");
         update_position_index(&db, &NoProgress).unwrap();
         check("indexed");
         // Past the indexed plies his games are replayed.
-        let t = player_tree(&db, &games, true, &french, 100).unwrap().unwrap();
+        let t = player_tree(&db, games, true, &french, 100).unwrap().unwrap();
         assert_eq!(t.total.games, 2);
     }
 
@@ -572,7 +583,7 @@ mod tests {
         db.lock().unwrap().compact(&NoProgress).unwrap();
         assert!(player_tree(&db, &games, true, &start, 0).unwrap().is_none());
         assert!(player_tree(&db, &games, true, &start, 100).unwrap().is_none());
-        let games = player_games(&db, TAL, &NoProgress).unwrap();
+        let games = player_dossier(&db, TAL, &NoProgress).unwrap().games;
         assert_eq!(games.white, [1, 2, 3]);
         assert_eq!(player_tree(&db, &games, true, &start, 0).unwrap().unwrap().total.games, 3);
     }

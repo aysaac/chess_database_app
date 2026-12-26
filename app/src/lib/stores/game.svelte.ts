@@ -285,6 +285,30 @@ class GameStore {
   }
 
   /**
+   * Opens a game of a player's dossier (REF-01), `ply` moves in. Unlike
+   * `open` it throws, with "changed" when the id is from before a compaction
+   * (`compactions`), and asks Rust which tab has the game: another window
+   * may have compacted, which this one's tabs weren't told either.
+   */
+  async openFromDossier(handle: number, game: number, compactions: number, ply: number, newTab: boolean) {
+    let r = await api.dossierOpenGame(handle, game, compactions, ply, newTab);
+    if (r.kind === "tab") {
+      const { session } = r;
+      if (this.tabs.some((t) => t.session === session)) {
+        await this.activate(session);
+        const move = ply ? this.notation?.moves[ply - 1] : undefined;
+        if (move) await this.goto(move.id);
+        return;
+      }
+      // Being closed right now.
+      r = await api.dossierOpenGame(handle, game, compactions, ply, true);
+    }
+    if (r.kind !== "opened") return;
+    const { view } = r;
+    await this.#show(async () => view, newTab ? "tab" : "auto", null);
+  }
+
+  /**
    * Opens games dropped from the list (QOL-04). On the board the first opens
    * like a double-click; on the tab strip (`newTabs`) it gets a new tab. The
    * others always get new tabs, and games already open are only shown.

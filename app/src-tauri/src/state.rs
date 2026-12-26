@@ -750,6 +750,13 @@ impl AppState {
         }
     }
 
+    /// The tab of `page` that shows game `id` of database `handle`.
+    pub fn session_of(&self, page: &Page, handle: u32, id: GameId) -> Option<u32> {
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let shows = |s: &Session| s.source == Some((handle, id)) && s.page.as_ref() == Some(page);
+        sessions.by_id.iter().filter(|(_, s)| shows(s)).map(|(&id, _)| id).min()
+    }
+
     /// Runs `f` on a session while holding the sessions lock. Afterwards a
     /// running analysis of this session picks up a changed position.
     pub fn with_session<T>(&self, id: u32, f: impl FnOnce(&mut Session) -> AppResult<T>) -> AppResult<T> {

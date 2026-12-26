@@ -175,6 +175,7 @@ pub fn run() {
             commands::dossier::player_dossier,
             commands::dossier::dossier_tree,
             commands::dossier::dossier_game_line,
+            commands::dossier::dossier_open_game,
             commands::dossier::show_player_games,
             commands::names::list_names,
             commands::names::show_name_games,

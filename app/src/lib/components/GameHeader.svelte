@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { api } from "../api";
   import type { HeadersDto } from "../bindings/HeadersDto";
   import type { MedalDto } from "../bindings/MedalDto";
@@ -51,6 +52,15 @@
     return () => (stale = true);
   });
 
+  // Each tab's players as saved: a name typed in but not saved yet isn't in
+  // the database, or is someone else there, so it has no dossier (REF-01).
+  let savedPlayers = $state.raw<Record<number, string[]>>({});
+  $effect(() => {
+    if (!view || view.dirty) return;
+    const { session, headers } = view;
+    untrack(() => (savedPlayers = { ...savedPlayers, [session]: [headers.white, headers.black] }));
+  });
+
   async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {
     const at = picking;
     if (!at) return false;
@@ -89,7 +99,7 @@
 </script>
 
 {#snippet player(name: string, elo: number | null)}
-  {#if view?.source && hasDossier(name)}
+  {#if view?.source && hasDossier(name) && savedPlayers[view.session]?.includes(name)}
     {@const handle = view.source.db}
     <button class="player" title="{name}: results, openings, opponents and best games" onclick={() => dossier.show(handle, name)}
       >{playerLabel(name, elo)}</button

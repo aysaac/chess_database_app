@@ -45,7 +45,7 @@ pub use database::{
     CompactSummary, Database, DbInfo, DbSummary, EXTENSION, GameRow, GameStat, NameKind, PreparedGame,
 };
 pub use dossier::{
-    Dossier, Opponent, PlayerGames, PlayerTree, Tally, YearScore, player_dossier, player_games, player_tree,
+    Dossier, Opponent, PlayerGames, PlayerTree, Tally, YearScore, player_dossier, player_tree,
 };
 pub use duplicates::{
     DeletedCopies, DuplicateGroup, DuplicateOptions, Duplicates, Filled, delete_copies, fill_kept_games,

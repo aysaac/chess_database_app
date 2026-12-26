@@ -1449,6 +1449,13 @@ pub struct DossierEloDto {
 #[ts(export)]
 pub struct DossierDto {
     pub name: String,
+    /// The database's number of compactions: another number means other
+    /// games have these ids. Sent back with every id from here or the tree.
+    #[ts(type = "number")]
+    pub compactions: u64,
+    /// The database's state: the same number means nothing changed.
+    #[ts(type = "number")]
+    pub generation: u64,
     pub all: DossierScoreDto,
     pub white: DossierScoreDto,
     pub black: DossierScoreDto,
@@ -1476,6 +1483,20 @@ pub enum DossierReplyDto {
     Job {
         #[ts(type = "number")]
         job: u64,
+    },
+}
+
+/// A game opened from a dossier.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum DossierGameDto {
+    /// It's open in this tab already.
+    Tab {
+        session: u32,
+    },
+    Opened {
+        view: Box<GameViewDto>,
     },
 }
 

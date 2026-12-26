@@ -47,13 +47,12 @@
     });
   });
 
-  // The database's games changed or were renumbered (a compaction that was
-  // still running): the dossier's would be others.
+  // The list says the database's games may have changed.
   let version = db.listVersion;
   $effect(() => {
     if (db.listVersion === version) return;
     version = db.listVersion;
-    untrack(() => dossier.reload());
+    untrack(() => dossier.refresh());
   });
 
   // The player's games in the game list, brought forward as the cross-table does.
@@ -71,7 +70,7 @@
   <div class="dossier" tabindex="-1" bind:this={root}>
     <div class="bar">
       {#if dossier.back.length}
-        <button class="outlined" onclick={() => dossier.goBack()}>Back to {dossier.back.at(-1)?.name}</button>
+        <button class="outlined" onclick={() => dossier.goBack()}>Back to {dossier.back.at(-1)?.target.name}</button>
       {/if}
       <p class="summary">{data ? dossierSummary(data) : ""}</p>
       {#if data?.all.games}
@@ -83,191 +82,193 @@
       {/if}
     </div>
 
-    {#if dossier.error}
-      <p class="message" role="alert">
-        {dossier.error}
-        <button class="link" onclick={() => dossier.reload()}>Try again</button>
-      </p>
-    {:else if !data}
-      <p class="message soft" role="status">
-        Finding the player's games…{#if job}{" "}{progress}%{/if}
-      </p>
-    {:else if data.all.games === 0}
-      <p class="message">All of this player's games are marked as deleted.</p>
-    {:else if dossier.view === "overview"}
-      <div class="overview">
-        <section class="results" aria-label="Results">
-          <table class="stats-table">
-            <thead>
-              <tr>
-                <th scope="col">Results</th>
-                <th scope="col" class="num">Games</th>
-                <th scope="col" class="bar-col">Won · drawn · lost</th>
-                <th scope="col" class="num">Score</th>
-                <th scope="col" class="num">Won</th>
-                <th scope="col" class="num">Drawn</th>
-                <th scope="col" class="num">Lost</th>
-                <th scope="col" class="num" title="Average Elo of the opponents who have one">Opp. Elo</th>
-                <th scope="col" class="num" title="Performance rating (FIDE), over the games against opponents with an Elo"
-                  >Perf</th
-                >
-              </tr>
-            </thead>
-            <tbody>
-              {#each [{ label: "All games", s: data.all }, { label: "With White", s: data.white }, { label: "With Black", s: data.black }] as r (r.label)}
-                <tr>
-                  <th scope="row">{r.label}</th>
-                  <DossierScore score={r.s} />
-                  <td class="num">{formatCount(r.s.wins)}</td>
-                  <td class="num">{formatCount(r.s.draws)}</td>
-                  <td class="num">{formatCount(r.s.losses)}</td>
-                  <td class="num" title="Over {formatCount(r.s.ratedGames)} games">{r.s.avgOpponent ?? ""}</td>
-                  <td class="num">{r.s.performance ?? ""}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </section>
-        <section class="years" aria-label="Score by year">
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="scroll" tabindex="0" role="group" aria-label="Score by year">
+    <div class="body" class:stale={dossier.settling} inert={dossier.settling}>
+      {#if dossier.error}
+        <p class="message" role="alert">
+          {dossier.error}
+          <button class="link" onclick={() => dossier.reload()}>Try again</button>
+        </p>
+      {:else if !data}
+        <p class="message soft" role="status">
+          Finding the player's games…{#if job}{" "}{progress}%{/if}
+        </p>
+      {:else if data.all.games === 0}
+        <p class="message">All of this player's games are marked as deleted.</p>
+      {:else if dossier.view === "overview"}
+        <div class="overview">
+          <section class="results" aria-label="Results">
             <table class="stats-table">
               <thead>
                 <tr>
-                  <th scope="col">Year</th>
+                  <th scope="col">Results</th>
                   <th scope="col" class="num">Games</th>
                   <th scope="col" class="bar-col">Won · drawn · lost</th>
                   <th scope="col" class="num">Score</th>
-                  <th scope="col" class="num" title="The player's average Elo in the year's games">Elo</th>
-                  <th scope="col" class="num" title="Performance rating (FIDE) in the year">Perf</th>
+                  <th scope="col" class="num">Won</th>
+                  <th scope="col" class="num">Drawn</th>
+                  <th scope="col" class="num">Lost</th>
+                  <th scope="col" class="num" title="Average Elo of the opponents who have one, without unfinished games and forfeits">Opp. Elo</th>
+                  <th scope="col" class="num" title="Performance rating (FIDE), over the games against opponents with an Elo"
+                    >Perf</th
+                  >
                 </tr>
               </thead>
               <tbody>
-                {#each data.years as y (y.year)}
+                {#each [{ label: "All games", s: data.all }, { label: "With White", s: data.white }, { label: "With Black", s: data.black }] as r (r.label)}
                   <tr>
-                    <th scope="row">{y.year ?? "No date"}</th>
-                    <DossierScore score={y.score} />
-                    <td class="num">{y.elo ?? ""}</td>
-                    <td class="num">{y.score.performance ?? ""}</td>
+                    <th scope="row">{r.label}</th>
+                    <DossierScore score={r.s} />
+                    <td class="num">{formatCount(r.s.wins)}</td>
+                    <td class="num">{formatCount(r.s.draws)}</td>
+                    <td class="num">{formatCount(r.s.losses)}</td>
+                    <td class="num" title="Over {formatCount(r.s.ratedGames)} games">{r.s.avgOpponent ?? ""}</td>
+                    <td class="num">{r.s.performance ?? ""}</td>
                   </tr>
                 {/each}
               </tbody>
             </table>
-          </div>
-        </section>
-        <section class="opponents" aria-label={opponentsTitle(data)}>
-          <div class="scroll">
-            <table class="stats-table">
-              <thead>
-                <tr>
-                  <th scope="col" class="name">{opponentsTitle(data)}</th>
-                  <th scope="col" class="num">Games</th>
-                  <th scope="col" class="bar-col">Won · drawn · lost</th>
-                  <th scope="col" class="num">Score</th>
-                  <th scope="col" class="num" title="Their average Elo in these games">Elo</th>
-                  <th scope="col" class="num" title="Year they last met">Last</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each data.opponents as o (o.name)}
-                  <tr>
-                    <td class="name">
-                      <button class="link" title="{o.name}: open their dossier" onclick={() => dossier.showOpponent(o.name)}
-                        >{o.name}</button
-                      >
-                    </td>
-                    <DossierScore score={o.score} />
-                    <td class="num">{o.score.avgOpponent ?? ""}</td>
-                    <td class="num">{o.lastYear ?? ""}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-    {:else if dossier.view === "openings"}
-      <div class="openings">
-        <div class="path">
-          <div class="views" role="group" aria-label="Colour">
-            <button aria-pressed={dossier.white} onclick={() => dossier.setWhite(true)}>With White</button>
-            <button aria-pressed={!dossier.white} onclick={() => dossier.setWhite(false)}>With Black</button>
-          </div>
-          <nav aria-label="Moves to this position">
-            <button class="step" disabled={!line.length} onclick={() => dossier.goTo(0)}>Start</button>
-            {#each line as p, i (i)}
-              <button
-                class="step move"
-                aria-current={i === line.length - 1 ? "step" : undefined}
-                onclick={() => dossier.goTo(i + 1)}>{figurine(p.white ? moveLabel(p) : (p.san ?? ""))}</button
-              >
-            {/each}
-          </nav>
-          <span class="opening">{#if tree?.opening}{tree.opening.eco} {tree.opening.name}{/if}</span>
-        </div>
-        {#if tree}
-          <div class="moves scroll" class:stale={dossier.treeLoading} inert={dossier.treeLoading}>
-            {#if tree.total.games === 0}
-              <p class="message">
-                No games with {dossier.white ? "White" : "Black"} {line.length ? "reach this position" : "from the usual start"}.
-              </p>
-            {:else}
+          </section>
+          <section class="years" aria-label="Score by year">
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div class="scroll" tabindex="0" role="group" aria-label="Score by year">
               <table class="stats-table">
                 <thead>
-                  <tr><th scope="col">Move</th><StatsHead player /></tr>
+                  <tr>
+                    <th scope="col">Year</th>
+                    <th scope="col" class="num">Games</th>
+                    <th scope="col" class="bar-col">Won · drawn · lost</th>
+                    <th scope="col" class="num">Score</th>
+                    <th scope="col" class="num" title="The player's average Elo in the year's games">Elo</th>
+                    <th scope="col" class="num" title="Performance rating (FIDE) in the year">Perf</th>
+                  </tr>
                 </thead>
                 <tbody>
-                  {#each tree.moves as r (r.uci ?? "end")}
+                  {#each data.years as y (y.year)}
                     <tr>
-                      <td>
-                        {#if r.uci && r.san}
-                          <button class="move" title="Play {r.san} here" onclick={() => dossier.play(r.uci!)}
-                            >{figurine(r.san)}</button
-                          >
-                        {:else}
-                          <span class="soft">Game ends</span>
-                        {/if}
-                      </td>
-                      <StatsCells row={r} />
+                      <th scope="row">{y.year ?? "No date"}</th>
+                      <DossierScore score={y.score} />
+                      <td class="num">{y.elo ?? ""}</td>
+                      <td class="num">{y.score.performance ?? ""}</td>
                     </tr>
                   {/each}
                 </tbody>
-                <tfoot>
-                  <tr><th scope="row">Total</th><StatsCells row={tree.total} /></tr>
-                </tfoot>
               </table>
-            {/if}
-            {#if tree.partial}
-              <p class="message soft">
-                Some of this player's games aren't indexed yet or reach the position too late, and aren't counted.
-              </p>
-            {/if}
-          </div>
-          <div class="bottom">
-            <div class="games-cell" class:stale={dossier.treeLoading} inert={dossier.treeLoading}>
-              <TopGames games={tree.topGames} source={dossier} />
             </div>
-            <div class="mini-cell"><MiniBoard source={dossier} /></div>
-          </div>
-        {:else if dossier.treeError}
-          <p class="message" role="alert">
-            {dossier.treeError}
-            <button class="link" onclick={() => dossier.retryTree()}>Try again</button>
-          </p>
-        {:else}
-          <p class="message soft" role="status">Looking up the player's openings…</p>
-        {/if}
-      </div>
-    {:else if data.bestGames.length === 0}
-      <p class="message">This player has no wins in the database.</p>
-    {:else}
-      <div class="bottom best">
-        <div class="games-cell">
-          <TopGames games={data.bestGames} source={dossier} title={bestGamesTitle(data)} />
+          </section>
+          <section class="opponents" aria-label={opponentsTitle(data)}>
+            <div class="scroll">
+              <table class="stats-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="name">{opponentsTitle(data)}</th>
+                    <th scope="col" class="num">Games</th>
+                    <th scope="col" class="bar-col">Won · drawn · lost</th>
+                    <th scope="col" class="num">Score</th>
+                    <th scope="col" class="num" title="Their average Elo in these games">Elo</th>
+                    <th scope="col" class="num" title="Year they last met">Last</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each data.opponents as o (o.name)}
+                    <tr>
+                      <td class="name">
+                        <button class="link" title="{o.name}: open their dossier" onclick={() => dossier.showOpponent(o.name)}
+                          >{o.name}</button
+                        >
+                      </td>
+                      <DossierScore score={o.score} />
+                      <td class="num">{o.score.avgOpponent ?? ""}</td>
+                      <td class="num">{o.lastYear ?? ""}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
-        <div class="mini-cell"><MiniBoard source={dossier} /></div>
-      </div>
-    {/if}
+      {:else if dossier.view === "openings"}
+        <div class="openings">
+          <div class="path">
+            <div class="views" role="group" aria-label="Colour">
+              <button aria-pressed={dossier.white} onclick={() => dossier.setWhite(true)}>With White</button>
+              <button aria-pressed={!dossier.white} onclick={() => dossier.setWhite(false)}>With Black</button>
+            </div>
+            <nav aria-label="Moves to this position">
+              <button class="step" disabled={!line.length} onclick={() => dossier.goTo(0)}>Start</button>
+              {#each line as p, i (i)}
+                <button
+                  class="step move"
+                  aria-current={i === line.length - 1 ? "step" : undefined}
+                  onclick={() => dossier.goTo(i + 1)}>{figurine(p.white ? moveLabel(p) : (p.san ?? ""))}</button
+                >
+              {/each}
+            </nav>
+            <span class="opening">{#if tree?.opening}{tree.opening.eco} {tree.opening.name}{/if}</span>
+          </div>
+          {#if tree}
+            <div class="moves scroll" class:stale={dossier.treeLoading} inert={dossier.treeLoading}>
+              {#if tree.total.games === 0}
+                <p class="message">
+                  No games with {dossier.white ? "White" : "Black"} {line.length ? "reach this position" : "from the usual start"}.
+                </p>
+              {:else}
+                <table class="stats-table">
+                  <thead>
+                    <tr><th scope="col">Move</th><StatsHead player /></tr>
+                  </thead>
+                  <tbody>
+                    {#each tree.moves as r (r.uci ?? "end")}
+                      <tr>
+                        <td>
+                          {#if r.uci && r.san}
+                            <button class="move" title="Play {r.san} here" onclick={() => dossier.play(r.uci!)}
+                              >{figurine(r.san)}</button
+                            >
+                          {:else}
+                            <span class="soft">Game ends</span>
+                          {/if}
+                        </td>
+                        <StatsCells row={r} />
+                      </tr>
+                    {/each}
+                  </tbody>
+                  <tfoot>
+                    <tr><th scope="row">Total</th><StatsCells row={tree.total} /></tr>
+                  </tfoot>
+                </table>
+              {/if}
+              {#if tree.partial}
+                <p class="message soft">
+                  Some of this player's games aren't indexed yet or reach the position too late, and aren't counted.
+                </p>
+              {/if}
+            </div>
+            <div class="bottom">
+              <div class="games-cell" class:stale={dossier.treeLoading} inert={dossier.treeLoading}>
+                <TopGames games={tree.topGames} source={dossier} />
+              </div>
+              <div class="mini-cell"><MiniBoard source={dossier} /></div>
+            </div>
+          {:else if dossier.treeError}
+            <p class="message" role="alert">
+              {dossier.treeError}
+              <button class="link" onclick={() => dossier.retryTree()}>Try again</button>
+            </p>
+          {:else}
+            <p class="message soft" role="status">Looking up the player's openings…</p>
+          {/if}
+        </div>
+      {:else if data.bestGames.length === 0}
+        <p class="message">This player has no wins in the database.</p>
+      {:else}
+        <div class="bottom best">
+          <div class="games-cell">
+            <TopGames games={data.bestGames} source={dossier} title={bestGamesTitle(data)} />
+          </div>
+          <div class="mini-cell"><MiniBoard source={dossier} /></div>
+        </div>
+      {/if}
+    </div>
   </div>
 
   {#snippet actions()}
@@ -285,6 +286,13 @@
     height: min(680px, calc(100vh - 176px));
     min-height: 220px;
     font-size: 13px;
+  }
+
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .dossier:focus {
@@ -449,8 +457,10 @@
     border-radius: var(--radius);
   }
 
+  /* Only once it takes a moment. */
   .stale {
     opacity: 0.55;
+    transition: opacity 100ms 150ms;
   }
 
   .bottom {

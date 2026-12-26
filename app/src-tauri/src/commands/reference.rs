@@ -3,13 +3,15 @@
 //! main line and lines (`reference_lines`, a job for common positions), and
 //! a game's main line for the mini board (`game_line`).
 
+use std::sync::MutexGuard;
+
 use chess_core::notation::{san, uci};
 use chess_core::openings;
 use chess_core::position;
 use chess_core::shakmaty::{Chess, Move, Position};
 use chess_db::reference::LINES_JOB_GAMES;
 use chess_db::{
-    Line, NoProgress, ReferenceLines, ReferenceOverview, TopGame, find_position, game_mainline,
+    Database, Line, NoProgress, ReferenceLines, ReferenceOverview, TopGame, find_position, game_mainline,
     reference_lines as count_lines, reference_overview,
 };
 use tauri::{AppHandle, Manager, State};
@@ -235,14 +237,14 @@ pub async fn game_line(
 }
 
 fn line_of_game(state: &AppState, handle: u32, game: u32, session: u32) -> AppResult<GameLineDto> {
-    line_to(state, handle, game, &position_of(state, session)?)
+    let pos = position_of(state, session)?;
+    let db = state.db(handle)?;
+    line_to(db.lock().expect("db lock"), game, &pos)
 }
 
 /// A game's main line as positions, with where it reaches `pos`.
-pub(crate) fn line_to(state: &AppState, handle: u32, game: u32, pos: &Chess) -> AppResult<GameLineDto> {
+pub(crate) fn line_to(db: MutexGuard<'_, Database>, game: u32, pos: &Chess) -> AppResult<GameLineDto> {
     let target = position::hash(pos);
-    let db = state.db(handle)?;
-    let db = db.lock().expect("db lock");
     let row = db.row(game)?;
     let (start, moves) = game_mainline(&db, game)?;
     drop(db);
@@ -279,7 +281,7 @@ mod tests {
     use crate::state::{DbUse, Session};
     use chess_core::game::{Game, GameEditor};
     use chess_core::pgn::read_pgn_str;
-    use chess_db::{Database, update_position_index};
+    use chess_db::update_position_index;
 
     #[test]
     fn surnames() {

@@ -8,7 +8,16 @@ import type { TopGameDto } from "./TopGameDto";
 /**
  * A player's dossier (REF-01), without the openings (`DossierTreeDto`).
  */
-export type DossierDto = { name: string, all: DossierScoreDto, white: DossierScoreDto, black: DossierScoreDto, 
+export type DossierDto = { name: string, 
+/**
+ * The database's number of compactions: another number means other
+ * games have these ids. Sent back with every id from here or the tree.
+ */
+compactions: number, 
+/**
+ * The database's state: the same number means nothing changed.
+ */
+generation: number, all: DossierScoreDto, white: DossierScoreDto, black: DossierScoreDto, 
 /**
  * Newest first; the games without a year last.
  */

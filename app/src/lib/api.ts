@@ -38,6 +38,7 @@ import type { CourseDto } from "./bindings/CourseDto";
 import type { CourseInfoDto } from "./bindings/CourseInfoDto";
 import type { DbInfoDto } from "./bindings/DbInfoDto";
 import type { DbViewDto } from "./bindings/DbViewDto";
+import type { DossierGameDto } from "./bindings/DossierGameDto";
 import type { DossierReplyDto } from "./bindings/DossierReplyDto";
 import type { DossierTreeDto } from "./bindings/DossierTreeDto";
 import type { DownloadRequestDto } from "./bindings/DownloadRequestDto";
@@ -206,13 +207,20 @@ export const api = {
   /** Limits the list to one edition of an event (DB-16's Show games). */
   showEditionGames: (handle: number, event: number, edition: number) =>
     invoke<DbInfoDto>("show_edition_games", { handle, event, edition }),
-  /** A player's dossier (REF-01), or the job making it. */
-  playerDossier: (handle: number, name: string) => invoke<DossierReplyDto>("player_dossier", { handle, name }),
-  /** What a player plays with one colour after `moves` (UCI) from the usual start. */
-  dossierTree: (handle: number, name: string, white: boolean, moves: string[]) =>
-    invoke<DossierTreeDto>("dossier_tree", { handle, name, white, moves }),
-  dossierGameLine: (handle: number, game: number, moves: string[]) =>
-    invoke<GameLineDto>("dossier_game_line", { handle, game, moves }),
+  /** A player's dossier (REF-01), or the job making it; `fresh` off takes what that job made. */
+  playerDossier: (handle: number, name: string, fresh: boolean) =>
+    invoke<DossierReplyDto>("player_dossier", { handle, name, fresh }),
+  /**
+   * What a player plays with one colour after `moves` (UCI) from the usual
+   * start. This and the next two take the dossier's `compactions`, and fail
+   * with "changed" if its games were renumbered since.
+   */
+  dossierTree: (handle: number, name: string, compactions: number, white: boolean, moves: string[]) =>
+    invoke<DossierTreeDto>("dossier_tree", { handle, name, compactions, white, moves }),
+  dossierGameLine: (handle: number, game: number, compactions: number, moves: string[]) =>
+    invoke<GameLineDto>("dossier_game_line", { handle, game, compactions, moves }),
+  dossierOpenGame: async (handle: number, game: number, compactions: number, ply: number, newTab: boolean) =>
+    invoke<DossierGameDto>("dossier_open_game", { page: await pageNumber(), handle, game, compactions, ply, newTab }),
   showPlayerGames: (handle: number, name: string) => invoke<DbInfoDto>("show_player_games", { handle, name }),
   updateIndex: (handle: number) => invoke<number | null>("update_index", { handle }),
   /** Checks that a file is a Polyglot opening book (IO-06). */

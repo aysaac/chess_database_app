@@ -6,7 +6,10 @@
 // the main one staying put, the line's buttons, a top game on the mini
 // board), Best games (stepping, opening one at the move shown), going on
 // from there when it's opened again, Show games, Escape after the focused
-// button is gone, a name the database doesn't have, and light mode. Run it
+// button is gone, a name the database doesn't have, and light mode. Also
+// what happens to an open dossier when the list says the games changed (it
+// stays on screen) and when another window compacts without this one being
+// told (its game ids are refused, and it's made again). Run it
 // with OFFSCREEN_SIZE=900x1000 too, for the narrow layout. With the 1M
 // Lichess games (__BIG__) it times the player with the most games, found by
 // a job, and closes one while its job runs.
@@ -97,7 +100,7 @@
 
     // ---- Overview, from the Players list.
     await fromPlayersList("Tal, Mikhail");
-    const all = await api.playerDossier(db.info.handle, "Tal, Mikhail");
+    const all = await api.playerDossier(db.info.handle, "Tal, Mikhail", true);
     await log("Tal: " + JSON.stringify(all.dossier));
     const results = rows("results").map(cells);
     await log("results: " + JSON.stringify(results));
@@ -144,6 +147,39 @@
     await tree(() => button("With Black").click(), b, "his games with Black");
     await until(() => $(".dossier .mini .cg-wrap.orientation-black, .dossier .mini .orientation-black"), "the board seen from Black");
     await shot("04-openings-black");
+    // Back to the colour shown before the other one is here.
+    button("With White").click();
+    button("With Black").click();
+    await until(() => !dossier.treeLoading, "the tree");
+    same(dossier.white, false, "With White, then With Black at once: White");
+    // An opponent and back: still there.
+    dossier.showOpponent(opponent);
+    await ready(opponent);
+    button("Back to Tal, Mikhail").click();
+    await ready("Tal, Mikhail");
+    await until(() => dossier.tree && !dossier.treeLoading, "his openings again");
+    same([dossier.view, dossier.white, dossier.tree.total.games].join(" "), `openings false ${b}`, "back at");
+
+    // ---- The list says the games changed, as it does several times a
+    // second during an import: nothing blinks, and a real change is shown.
+    topGames()[0].click();
+    await until(() => dossier.mini, "a game on the mini board");
+    let blank = 0;
+    const watch = setInterval(() => (blank += !dossier.data || !dossier.tree || !dossier.mini || !dialog()), 5);
+    for (let i = 0; i < 5; i++) {
+      db.listVersion++;
+      await wait(150);
+    }
+    const drawn = dossier.data.bestGames.at(-1).id;
+    await api.setDeleted(db.info.handle, [drawn], true);
+    db.listVersion++;
+    await until(() => dossier.data.all.games === a - 1, "the dossier without the deleted game");
+    await api.setDeleted(db.info.handle, [drawn], false);
+    db.listVersion++;
+    await until(() => dossier.data.all.games === a, "the dossier with it again");
+    await wait(100);
+    clearInterval(watch);
+    same(blank, 0, "times it went blank or put the mini board back:");
 
     // ---- Best games: opened at the move shown, and the dossier goes on from there.
     button("Best games").click();
@@ -173,7 +209,61 @@
     key(document.activeElement, "Escape");
     await closed();
 
+    // ---- Another window compacts: this one isn't told. The unrated opponent's
+    // game goes, and every one after it has another id.
+    await tree(() => headerName().click(), dossier.tree.total.games, "the dossier again");
+    button("Best games").click();
+    await until(() => topGames().length, "his best games");
+    const label = (tr) => $$("td", tr).slice(0, 4).map(text).join(" ");
+    const compact = async (id) => {
+      await api.setDeleted(db.info.handle, [id], true);
+      const done = await jobs.waitFor(await api.compactDb(db.info.handle));
+      same(done.state, "done", "the compaction");
+    };
+    const byName = (g) => `${g.white} ${g.black}`;
+    const strongest = dossier.data.bestGames[0];
+    let compactions = dossier.data.compactions;
+    await compact(dossier.data.bestGames.at(-1).id);
+    same(dossier.data.compactions, compactions, "the dossier not told, at");
+    topGames()[0].click();
+    await until(() => dossier.data?.compactions > compactions, "the dossier made again on a click");
+    expect(notices.current?.text.includes("compacted"), "it said why, got " + notices.current?.text);
+    same(byName(dossier.data.bestGames[0]), byName(strongest), "the strongest win");
+    expect(dossier.data.bestGames[0].id !== strongest.id, "its new id");
+    expect(!dossier.mini && dossier.selected === null, "nothing selected any more");
+    // Straight to opening it: refused, then right.
+    compactions = dossier.data.compactions;
+    await compact(dossier.data.years.length && dossier.data.bestGames.at(-1).id);
+    topGames()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await until(() => dossier.data?.compactions > compactions, "the dossier made again on opening");
+    expect(dialog(), "the dossier still open");
+    await log("after compacting: " + topGames().map(label).join(" | "));
+    // Closed on a selected game while it happens: gone when it's opened again.
+    topGames()[0].click();
+    await until(() => dossier.mini, "the game on the mini board");
+    same(dossier.mini.title.includes("Keres"), true, "the game against Keres shown:");
+    dossier.close();
+    await closed();
+    compactions = dossier.data.compactions;
+    await compact(0);
+    headerName().click();
+    expect(dossier.settling, "what it had last time blocked at first");
+    await until(() => !dossier.settling && dossier.data?.compactions > compactions, "the dossier made again");
+    expect(!dossier.mini && dossier.selected === null, "its old selection gone");
+    const top = topGames()[0];
+    top.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await closed();
+    same([game.view.headers.white, game.view.headers.black].join(" "), byName(strongest), "the game opened");
+
+    // A name that isn't saved has no dossier.
+    const headers = JSON.parse(JSON.stringify(game.view.headers));
+    await game.setHeaders({ ...headers, white: "Somebody Else" });
+    await until(() => $$("header .player").length === 1, "no button for the unsaved name");
+    await game.undo();
+    await until(() => $$("header .player").length === 2, "both again");
+
     // ---- From the game list's menu, then Show games.
+    await db.refresh();
     listTab("games").click();
     await until(() => $(".list .viewport .row"), "the game list");
     $(".list .viewport .row").dispatchEvent(
@@ -216,7 +306,27 @@
 
     // ---- 1M games: the player with the most, by a job.
     if (BIG) {
+      // With a dossier open during the import: it stays, and goes on following.
+      dossier.show(db.info.handle, "Tal, Mikhail");
+      await ready("Tal, Mikhail");
+      button("Best games").click();
+      await until(() => topGames().length, "his best games");
+      topGames()[0].click();
+      await until(() => dossier.mini, "a game on the mini board");
+      let gone = 0;
+      let updates = 0;
+      let last = dossier.data;
+      const during = setInterval(() => {
+        gone += !dossier.data || !dossier.mini;
+        if (dossier.data !== last) updates++;
+        last = dossier.data;
+      }, 5);
       expect(await db.importFrom(ROOT + "/testdata/large/lichess_1m.pgn"), "the 1M games imported");
+      clearInterval(during);
+      await log(`1M import with a dossier open: loaded again ${updates} times, blank ${gone} times`);
+      same(gone, 0, "times it went blank during the import:");
+      dossier.close();
+      await closed();
       await until(() => db.info.index.upToDate, "the index", 300000);
       const list = await api.listNames(db.info.handle, "player", "", true, 1);
       const most = list.rows[0].name;
