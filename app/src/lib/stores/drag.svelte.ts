@@ -4,7 +4,8 @@
 // drop: that behaves the same in every webview and leaves the window's
 // OS-level file drop (IO-09) to Tauri.
 import { formatCount } from "../format";
-import { firstRows, type Ranges } from "../selection";
+import type { ListSelectionDto } from "../bindings/ListSelectionDto";
+import { firstRows } from "../selection";
 import { db } from "./db.svelte";
 import { game } from "./game.svelte";
 import { notices } from "./notify.svelte";
@@ -16,7 +17,7 @@ export type DropTarget = { kind: DropKind; path?: string; name?: string };
 /** Games being dragged: rows of the list as shown. */
 export type GamesDrag = {
   handle: number;
-  ranges: Ranges;
+  rows: ListSelectionDto;
   count: number;
   /** "Carlsen – Nakamura" for one game, "12 games" for more. */
   label: string;
@@ -122,18 +123,18 @@ class DragStore {
     switch (t.kind) {
       case "board":
       case "tabs": {
-        const indexes = firstRows(g.ranges, MAX_OPEN);
-        const rows = await db.rowsAt(indexes);
+        const indexes = firstRows(g.rows.ranges, MAX_OPEN);
+        const rows = await db.rowsAt(indexes, g.rows);
         const found = indexes.flatMap((index, i) => (rows[i] ? [{ id: rows[i].id, index }] : []));
         await game.openRows(g.handle, found, t.kind === "tabs");
         if (g.count > MAX_OPEN) notices.show(`Opened the first ${MAX_OPEN} of ${formatCount(g.count)} games`);
         break;
       }
       case "db":
-        if (t.path) await db.copyRows(g.ranges, t.path, mode);
+        if (t.path) await db.copyRows(g.rows, t.path, mode);
         break;
       case "new-db":
-        await db.copyRowsToNewDialog(g.ranges, mode);
+        await db.copyRowsToNewDialog(g.rows, mode);
         break;
     }
   }

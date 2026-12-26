@@ -5,6 +5,7 @@ use chess_db::Medals;
 use tauri::State;
 
 use crate::commands::db::selected_ids;
+use crate::commands::game::with_source;
 use crate::dto::ListSelectionDto;
 use crate::dto::medal::{MedalDto, medal_dtos, medal_set};
 use crate::error::AppResult;
@@ -16,25 +17,24 @@ fn change(medals: &[MedalDto], on: bool) -> (Medals, Medals) {
     if on { (medals, Medals::NONE) } else { (Medals::NONE, medals) }
 }
 
-/// The medals of one game (the open one's header shows them).
+/// The medals of the game open in `session`, which its header shows. By its
+/// session, not its number: the page's may be of before another window
+/// compacted the database.
 #[tauri::command]
-pub async fn game_medals(state: State<'_, AppState>, handle: u32, game: u32) -> AppResult<Vec<MedalDto>> {
-    let db = state.db(handle)?;
-    let medals = db.lock().expect("db lock").medals(game)?;
-    Ok(medal_dtos(medals))
+pub async fn game_medals(state: State<'_, AppState>, session: u32) -> AppResult<Vec<MedalDto>> {
+    Ok(medal_dtos(with_source(&state, session, |db, game| db.medals(game))?))
 }
 
-/// Gives a game `medals`, or takes them (`on` false).
+/// Gives the game open in `session` `medals`, or takes them (`on` false).
 #[tauri::command]
 pub async fn set_medals(
     state: State<'_, AppState>,
-    handle: u32,
-    game: u32,
+    session: u32,
     medals: Vec<MedalDto>,
     on: bool,
 ) -> AppResult<()> {
     let (add, remove) = change(&medals, on);
-    state.db(handle)?.lock().expect("db lock").change_medals(&[game], add, remove)?;
+    with_source(&state, session, |db, game| db.change_medals(&[game], add, remove))?;
     Ok(())
 }
 
@@ -48,8 +48,9 @@ pub async fn set_medals_rows(
     medals: Vec<MedalDto>,
     on: bool,
 ) -> AppResult<u32> {
-    let ids = selected_ids(&state, handle, &selection)?;
+    let listed = selected_ids(&state, handle, &selection)?;
     let (add, remove) = change(&medals, on);
-    let changed = state.db(handle)?.lock().expect("db lock").change_medals(&ids, add, remove)?;
+    let db = state.db(handle)?;
+    let changed = listed.lock(&db)?.change_medals(&listed.ids, add, remove)?;
     Ok(changed)
 }

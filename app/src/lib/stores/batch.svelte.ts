@@ -1,7 +1,7 @@
-import { api, isAppError } from "../api";
+import { api } from "../api";
 import type { BatchGamesDto } from "../bindings/BatchGamesDto";
 import type { BatchOptionsDto } from "../bindings/BatchOptionsDto";
-import type { Ranges } from "../selection";
+import type { ListSelectionDto } from "../bindings/ListSelectionDto";
 import { analysis } from "./analysis.svelte";
 import { db } from "./db.svelte";
 import { game } from "./game.svelte";
@@ -11,7 +11,7 @@ import { notices } from "./notify.svelte";
 /** The batch analysis (ANL-03): its dialog, and what every window does as one runs. */
 class BatchStore {
   /** The "Analyse games" dialog is open: for these rows, or (null) the list's games. */
-  dialog = $state<{ ranges: Ranges | null } | null>(null);
+  dialog = $state<{ rows: ListSelectionDto | null } | null>(null);
   /** The job this window has seen running, whichever window started it. */
   #seen = 0;
 
@@ -36,13 +36,9 @@ class BatchStore {
     const handle = db.info?.handle;
     if (handle === undefined) return false;
     try {
-      try {
-        await api.analyseGames(handle, games, options);
-      } catch (e) {
-        // A game saved meanwhile dropped the list's sort order, which the
-        // selected rows are in.
-        if (games.kind !== "selection" || !isAppError(e) || e.code !== "notSorted") throw e;
-        await db.setSort(games.selection.sort, true);
+      if (games.kind === "selection") {
+        await db.onRows(games.selection, (h, selection) => api.analyseGames(h, { kind: "selection", selection }, options));
+      } else {
         await api.analyseGames(handle, games, options);
       }
       return true;

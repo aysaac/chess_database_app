@@ -274,8 +274,10 @@
     await shot("06-menu");
     const box = $(".menu").getBoundingClientRect();
     expect(box.bottom <= window.innerHeight, "the menu inside the window");
-    const who = text(items()[1]).replace("Dossier of ", "");
-    items()[1].click();
+    // Not Tal: Show games lists his game against himself, which his dossier leaves out.
+    const other = items().find((i) => !text(i).includes("Tal, Mikhail"));
+    const who = text(other).replace("Dossier of ", "");
+    other.click();
     await ready(who);
     const theirs = dossier.data.all.games;
     button("Show games").click();

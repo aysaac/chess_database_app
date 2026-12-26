@@ -19,7 +19,8 @@ pub(crate) fn temp_path(path: &Path) -> PathBuf {
 }
 
 /// Exports `ids` (or all non-deleted games when `None`), each with its
-/// medals (GAME-11) as a `Medals` tag. Returns the number of games written.
+/// medals (GAME-11) as a `Medals` tag, but not its marks (DB-11: they're the
+/// user's own bookkeeping here). Returns the number of games written.
 pub fn export_pgn(
     db: &Mutex<Database>,
     ids: Option<Vec<GameId>>,

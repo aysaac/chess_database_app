@@ -2,17 +2,21 @@
   import { untrack } from "svelte";
   import { api } from "../api";
   import type { HeadersDto } from "../bindings/HeadersDto";
+  import type { MarkDto } from "../bindings/MarkDto";
   import type { MedalDto } from "../bindings/MedalDto";
   import { hasDossier } from "../dossier";
   import { playerLabel, resultLabel } from "../format";
+  import { MARKS, changeMarks } from "../marks";
+  import { MEDALS } from "../medals";
   import { placeUnder } from "../popover";
   import { db } from "../stores/db.svelte";
   import { dossier } from "../stores/dossier.svelte";
   import { game } from "../stores/game.svelte";
   import CrossTableDialog from "./CrossTableDialog.svelte";
   import HeaderEditor from "./HeaderEditor.svelte";
+  import MarkBadges from "./MarkBadges.svelte";
   import MedalMarks from "./MedalMarks.svelte";
-  import MedalPicker from "./MedalPicker.svelte";
+  import TagPicker from "./TagPicker.svelte";
 
   let editing = $state(false);
   /** The cross-table of the game's event (DB-16): its database and game, while open. */
@@ -21,36 +25,57 @@
   const view = $derived(game.view);
   const h = $derived(view?.headers);
 
-  // The saved game's medals (GAME-11). They're its database's, not the
+  // The saved game's medals (GAME-11) and marks (DB-11). They're its database's, not the
   // editing session's: given at once, with no Save.
   const sourceDb = $derived(view?.source?.db);
   const sourceGame = $derived(view?.source?.game);
+  const session = $derived(view?.session);
   let medals = $state<MedalDto[]>([]);
+  let marks = $state<MarkDto[]>([]);
   let medalsFor = "";
-  let picking = $state<{ handle: number; game: number } | null>(null);
+  let picking = $state<{ handle: number; session: number } | null>(null);
+  /** The game being marked, likewise. */
+  let marking = $state<{ handle: number; session: number } | null>(null);
+  let markButton = $state<HTMLButtonElement>();
   let medalButton = $state<HTMLButtonElement>();
 
   $effect(() => {
     // They may have been changed in the list.
     void db.listVersion;
-    const [handle, id] = [sourceDb, sourceGame];
+    const [handle, id, tab] = [sourceDb, sourceGame, session];
     const key = `${handle}:${id}`;
     if (key !== medalsFor) {
       medalsFor = key;
       medals = [];
+      marks = [];
       picking = null;
+      marking = null;
     }
-    if (handle === undefined || id === undefined) return;
+    if (handle === undefined || id === undefined || tab === undefined) return;
     let stale = false;
-    api.gameMedals(handle, id).then(
+    api.gameMedals(tab).then(
       (m) => {
         if (!stale) medals = m;
       },
       // Its database was closed: it can't be given any either.
       () => {},
     );
+    api.gameMarks(tab).then(
+      (m) => {
+        if (!stale) marks = m;
+      },
+      () => {},
+    );
     return () => (stale = true);
   });
+
+  async function setMarks(change: MarkDto[], on: boolean): Promise<boolean> {
+    const at = marking;
+    if (!at) return false;
+    const ok = await db.setMarks(at.handle, at.session, change, on);
+    if (ok && at.session === session) marks = changeMarks(marks, change, on);
+    return ok;
+  }
 
   // Each tab's players as saved: a name typed in but not saved yet isn't in
   // the database, or is someone else there, so it has no dossier (REF-01).
@@ -64,8 +89,8 @@
   async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {
     const at = picking;
     if (!at) return false;
-    const ok = await db.setMedals(at.handle, at.game, change, on);
-    if (ok && at.handle === sourceDb && at.game === sourceGame) {
+    const ok = await db.setMedals(at.handle, at.session, change, on);
+    if (ok && at.session === session) {
       const rest = medals.filter((m) => !change.includes(m));
       medals = on ? [...rest, ...change] : rest;
     }
@@ -136,8 +161,16 @@
             aria-haspopup="menu"
             aria-expanded={picking !== null}
             title="Give this game medals (best game, novelty, endgame…)"
-            onclick={() => (picking = picking || !view.source ? null : { handle: view.source.db, game: view.source.game })}
+            onclick={() => (picking = picking || !view.source ? null : { handle: view.source.db, session: view.session })}
             >Medals</button
+          >
+          <button
+            bind:this={markButton}
+            aria-haspopup="menu"
+            aria-expanded={marking !== null}
+            title="Mark this game with a colour or a flag of your own"
+            onclick={() => (marking = marking || !view.source ? null : { handle: view.source.db, session: view.session })}
+            >Marks</button
           >
         {/if}
         <button onclick={() => (editing = true)}>Edit details</button>
@@ -151,6 +184,7 @@
       {#if view.dirty}<span class="dirty">Unsaved changes</span>{/if}
     </p>
     {#if medals.length}<p class="details"><MedalMarks {medals} names /></p>{/if}
+    {#if marks.length}<p class="details"><MarkBadges {marks} names /></p>{/if}
     {#if status}<p class="status">{status}</p>{/if}
   </header>
 {/if}
@@ -161,13 +195,30 @@
 {/if}
 
 {#if picking && medalButton}
-  <MedalPicker
-    {medals}
+  <TagPicker
+    items={MEDALS}
+    given={medals}
+    rows={8}
+    removeAll="Remove all medals"
     label="Medals of this game"
     opener={() => medalButton}
     place={(box) => placeUnder(medalButton!, box)}
     onChange={changeMedals}
     onClose={() => (picking = null)}
+  />
+{/if}
+
+{#if marking && markButton}
+  <TagPicker
+    items={MARKS}
+    given={marks}
+    rows={6}
+    removeAll="Remove all marks"
+    label="Marks of this game"
+    opener={() => markButton}
+    place={(box) => placeUnder(markButton!, box)}
+    onChange={setMarks}
+    onClose={() => (marking = null)}
   />
 {/if}
 
@@ -188,20 +239,24 @@
     border-bottom: 1px solid var(--rule);
   }
 
+  /* In a narrow panel the buttons go under the players, then wrap. */
   .title {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 0 12px;
   }
 
   .buttons {
     display: flex;
-    flex: none;
+    flex-wrap: wrap;
+    margin-left: auto;
     gap: 2px;
   }
 
   h1 {
+    flex: 1 1 180px;
     margin: 0;
     font-family: var(--font-book);
     font-size: 21px;

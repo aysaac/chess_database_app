@@ -10,6 +10,7 @@ class Jobs {
   #finished = new Map<number, JobDto>();
   #waiters = new Map<number, ((job: JobDto) => void)[]>();
   #progressListeners = new Set<Listener>();
+  #doneListeners = new Set<Listener>();
 
   constructor() {
     onJob((job) => this.#update(job));
@@ -38,6 +39,13 @@ class Jobs {
     else if (job.message && !silent && !["sort", "index", "filter"].includes(job.kind)) notices.show(job.message);
     this.#waiters.get(job.id)?.forEach((resolve) => resolve(job));
     this.#waiters.delete(job.id);
+    if (job.state === "done") this.#doneListeners.forEach((l) => l(job));
+  }
+
+  /** Calls `listener` when any job is done, whichever window started it. */
+  onDone(listener: Listener): () => void {
+    this.#doneListeners.add(listener);
+    return () => this.#doneListeners.delete(listener);
   }
 
   /** Resolves with the job's final status. */

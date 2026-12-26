@@ -51,7 +51,7 @@ pub async fn save_db_layout(
         .map(|(id, w)| (id, w.clamp(MIN_WIDTH, MAX_WIDTH)))
         .collect();
     state.update_db_view(handle, |v| {
-        v.sort = (!natural).then_some(sort);
+        v.set_sort((!natural).then_some(sort));
         v.columns = columns;
     })
 }

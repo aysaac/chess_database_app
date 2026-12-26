@@ -21,6 +21,7 @@ A database is a directory named `<Name>.chessdb/`:
 | `games.links` | 32-byte header, then the games' links to Lichess study chapters (NET-13; see [below](#gameslinks)); only once a game was linked |
 | `chessbase.json` | Which games are which ChessBase cloud games (NET-15; `chess_net::chessbase::sync`, [`chessbase-cloud.md`](chessbase-cloud.md)); only in a copy of a cloud database. Not part of the format: chess-db neither reads nor writes it |
 | `games.medals` | 32-byte header, then the games' medals (GAME-11; see [below](#gamesmedals)); only once a game was given one |
+| `games.marks` | The same for the user's marks on games (DB-11; see [below](#gamesmarks)); only once a game was marked |
 | `players.names` | Name table for White/Black |
 | `events.names` | Name table for Event |
 | `sites.names` | Name table for Site |
@@ -229,7 +230,7 @@ saved there have none. The last entry for an id wins (there is only ever one
 so far). A compaction keeps the entries of the games it keeps.
 
 It was the first table keyed by permanent id; `games.links` is the second,
-`games.medals` the third.
+`games.medals` the third, `games.marks` the fourth.
 
 ### `games.links`
 
@@ -317,11 +318,12 @@ reads or writes the file:
 ### `games.medals`
 
 The medals of each game that has any (GAME-11; code:
-`crates/chess-db/src/medals.rs`). Like `games.links` it needs no format
-version of its own in `db.meta`: it's keyed by permanent id, so an app from
-before it can't make it wrong. Such an app shows no medals and copies games
-without them; its compaction leaves the medals of the games it removed,
-with ids no game has, until the next compaction here.
+`crates/chess-db/src/medals.rs`, the file itself `uid_table.rs`). Like
+`games.links` it needs no format version of its own in `db.meta`: it's keyed
+by permanent id, so an app from before it can't make it wrong. Such an app
+shows no medals and copies games without them; its compaction leaves the
+medals of the games it removed, with ids no game has, until the next
+compaction here.
 
 The file exists once a game was given a medal. It's read when the database
 is opened, and no handle to it is kept.
@@ -364,6 +366,44 @@ piece play, endgame, tactical blunder, strategical blunder, user-defined.
   database from opening: its games have no medals, giving one fails and
   says why, and a compaction leaves the file as it is.
 
+### `games.marks`
+
+The user's own marks on games (DB-11; code: `crates/chess-db/src/marks.rs`):
+a colour and flags. The file is laid out, written and compacted exactly as
+`games.medals` (same code, `uid_table.rs`), and all said there of older apps
+and of files that can't be read holds for it. Only the magic, `CHDBMRK1`, and
+the meaning of an entry's 2 bytes differ:
+
+| Bit | Mark |
+|---|---|
+| 0–5 | Red, orange, yellow, green, blue, purple: at most one of them |
+| 8 | Favourite |
+| 9 | To do |
+| 10 | Checked |
+
+Bits 6, 7 and 11 to 15 are 0. A new mark needs a new version of the file. If
+an entry is damaged so that it has several colours, the lowest bit counts;
+bits no mark has are ignored.
+
+**Marks or medals.** Medals say what a game is known for, in ChessBase's
+fixed terms: they're about the game, and go with it into a PGN file. Marks
+are the user's bookkeeping in this database (what red means is up to them),
+so:
+
+- **PGN leaves them out.** A file to pass on doesn't say which games are
+  someone's to-do list, no other program would read a tag for them, and
+  importing a file never marks games. To keep them, copy the games to another
+  database or back up the database's folder.
+- Copying games to another database (`copy_games`) and Save as new take them
+  along, as they do medals: that is the same user's work, moved.
+- A copy of a server's database (NET-03) keeps its own; they aren't sent.
+
+They're in a file of their own, not in spare bits of the 64-byte record,
+because a compaction in an older app would keep those bits but a replaced
+game or a copy there would lose them, and because a mark is no change to the
+game: it isn't a local edit to send (NET-16), and nothing made from the games
+(the position index, the other sort orders) goes stale.
+
 ### The upgrade to version 3
 
 Opening a version 1 or 2 database:
@@ -371,15 +411,17 @@ Opening a version 1 or 2 database:
 1. Writes `games.ids.tmp` with a new id for every committed game (deleted
    ones too), fsyncs it and renames it to `games.ids`.
 2. Writes an empty `games.origins` the same way, and deletes a
-   `games.links` and a `games.medals` (only a version 3 database set back to
-   2 by hand has them: they name the ids replaced in step 1).
+   `games.links`, a `games.medals` and a `games.marks` (only a version 3
+   database set back to 2 by hand has them: they name the ids replaced in
+   step 1).
 3. Writes `db.meta` with version 3 (temp file + rename).
 
 No id is handed out before step 3. After a crash before it, the database is
 still version 2 and the next open does it all again, replacing a
 `games.ids` already there (an older app may have changed the games since).
 Temp files left over (`games.ids.tmp`, `games.origins.tmp`,
-`games.links.tmp`, `games.medals.tmp`, `db.tmp`) are deleted on open. What it costs is under
+`games.links.tmp`, `games.medals.tmp`, `games.marks.tmp`, `db.tmp`) are
+deleted on open. What it costs is under
 [Measured](#measured-prototype-release-build-sep-2026).
 
 ## Position index (SRCH-04)
@@ -454,7 +496,8 @@ Appending a batch of games (an import commits one batch every ~300 ms):
    committed end of `games.links`, fsync, write the new committed end in
    its header, fsync. For games with medals (GAME-11), write them after the
    committed entries of `games.medals`, fsync, write the new entry count in
-   its header, fsync.
+   its header, fsync. For games with marks (DB-11), the same in
+   `games.marks`.
 4. Write the index records after the committed ones, then fsync.
 5. Write the new committed count in the `games.idx` header, then fsync.
 
@@ -464,7 +507,8 @@ none: entries past the committed end, fsync, the new end, fsync. A
 `games.links` is made empty as `games.links.tmp`, fsynced and renamed.
 Giving and taking medals (`Database::change_medals`) is likewise the commit
 of step 3, all of a call's games or none; the first medals make the file as
-`games.medals.tmp`, fsynced and renamed.
+`games.medals.tmp`, fsynced and renamed. So is marking games
+(`Database::change_marks`), with `games.marks`.
 
 Opening a database:
 
@@ -479,9 +523,9 @@ Opening a database:
   read. A link committed before its game (a crash between steps 3 and 5)
   names an id no game has: it's never given out, its chapter is free, and
   the next compaction drops it.
-- Entries past `games.medals`'s committed count are ignored, and the next
-  ones are written over them. Medals of an id no game has are never looked
-  up.
+- Entries past the committed count of `games.medals` or `games.marks` are
+  ignored, and the next ones are written over them. Medals and marks of an
+  id no game has are never looked up.
 - Blob bytes nobody references are harmless.
 - `games.ids` holding fewer ids than there are games, or missing (no crash
   does this: ids are synced before the count), gives the games without one
@@ -495,8 +539,10 @@ Compacting (DB-06) writes the new files next to the old ones as `*.new`:
 `games.idx`, `games.blob` and the name tables, `games.ids` (the kept games'
 ids, in their new slots), `games.origins` (the kept games' entries; only
 when the table has any entries) and `games.links` (the kept games' links;
-only when there is the file, and this app can read it), and fsyncs them. Then `compact.commit` is written, the `.new`
-files are renamed over the old ones and the marker is removed. Opening a
+only when there is the file, and this app can read it), likewise
+`games.medals` and `games.marks`, and fsyncs them. Then `compact.commit` is
+written, the `.new` files are renamed over the old ones and the marker is
+removed. Opening a
 database finishes the renames if the marker exists, and deletes `.new` files
 otherwise.
 
@@ -535,6 +581,7 @@ database is **consistent** when:
 | Every game has a permanent id: version 4 UUID bits, no two the same | gives it a new one (of two the same, the later game) |
 | Origins and links name ids of games here | drops those entries |
 | Links decode, base and layer | can't: link the game again |
+| `games.medals` and `games.marks`, where there, can be read | can't: a backup, or delete the file |
 | The position index's entries are in order, its fences fit, and together with `positions.dirty` they are exactly what the games make, as are `openings.idx`'s openings | builds it again |
 
 Warnings, not errors: temporary and `.new` files and uncommitted tails of a

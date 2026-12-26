@@ -9,6 +9,9 @@ pub enum ErrorCode {
     NotFound,
     Locked,
     NotSorted,
+    /// The selected rows may be other games by now (another window sorted,
+    /// filtered or compacted the database): nothing was done.
+    ListChanged,
     AlreadyExists,
     NotADatabase,
     InvalidInput,
@@ -58,6 +61,7 @@ impl From<DbError> for AppError {
             DbError::UnsupportedVersion(_) | DbError::Corrupt(_) => ErrorCode::Corrupt,
             DbError::NotFound(_) => ErrorCode::NotFound,
             DbError::NotSorted => ErrorCode::NotSorted,
+            DbError::Compacted => ErrorCode::ListChanged,
             DbError::Cancelled => ErrorCode::Internal,
             DbError::Invalid(_) => ErrorCode::InvalidInput,
         };

@@ -26,8 +26,10 @@ in [`docs/io-03-cbh.md`](../../docs/io-03-cbh.md).
   (`PreparedGame::with_origin`, `Database::origin`).
 - Data about a game that a compaction must keep goes in a side table keyed
   by `GameUid`, like `games.origins`, `games.links` (NET-13's study
-  links, `links.rs`) and `games.medals` (GAME-11, `medals.rs`), not in the 64-byte record. A table an older app
-  doesn't know must stay right when that app edits, deletes or compacts
+  links, `links.rs`), `games.medals` (GAME-11, `medals.rs`) and
+  `games.marks` (DB-11, `marks.rs`), not in the 64-byte record. A few bits
+  a game: a `TableValue` in a `UidTable` (`uid_table.rs`), as those two. A
+  table an older app doesn't know must stay right when that app edits, deletes or compacts
   games (it will, without reading it): keyed by `GameUid`, it does.
 - A new file in a database must be added to compaction (its `.new` file
   and `recover_compaction`) and, if it's created on upgrade, to the upgrade

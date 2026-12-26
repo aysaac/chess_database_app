@@ -86,7 +86,13 @@ impl GameEditor {
     }
 
     pub fn mark_saved(&mut self) {
-        self.saved_revision = self.revision;
+        self.mark_saved_at(self.revision);
+    }
+
+    /// Marks the content of `revision` as saved: edits made since then, while
+    /// it was being written, are still unsaved.
+    pub fn mark_saved_at(&mut self, revision: u64) {
+        self.saved_revision = revision;
     }
 
     pub fn can_undo(&self) -> bool {

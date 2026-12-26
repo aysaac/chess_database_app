@@ -1,18 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { CopyModeDto } from "../bindings/CopyModeDto";
+  import type { ListSelectionDto } from "../bindings/ListSelectionDto";
   import { formatCount } from "../format";
-  import { count, type Ranges } from "../selection";
+  import { count } from "../selection";
   import { db } from "../stores/db.svelte";
   import Modal from "./Modal.svelte";
 
   // Copies or moves the selected games to another database (DB-06): the
   // menu and keyboard way to do what dragging them onto a database does
   // (QOL-04).
-  let { ranges, mode, onClose }: { ranges: Ranges; mode: CopyModeDto; onClose: () => void } = $props();
+  let { rows, mode, onClose }: { rows: ListSelectionDto; mode: CopyModeDto; onClose: () => void } = $props();
 
   let list: HTMLDivElement;
-  const n = $derived(count(ranges));
+  const n = $derived(count(rows.ranges));
   const what = $derived(n === 1 ? "1 game" : `${formatCount(n)} games`);
   const verb = $derived(mode === "move" ? "Move" : "Copy");
 
@@ -23,13 +24,13 @@
 
   // Props are read before `onClose`: closing clears what they come from.
   function copyTo(path: string) {
-    const [r, m] = [ranges, mode];
+    const [r, m] = [$state.snapshot(rows), mode];
     onClose();
     void db.copyRows(r, path, m);
   }
 
   function toNew() {
-    const [r, m] = [ranges, mode];
+    const [r, m] = [$state.snapshot(rows), mode];
     onClose();
     void db.copyRowsToNewDialog(r, m);
   }

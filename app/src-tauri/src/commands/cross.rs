@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, Weak};
 use chess_core::material::MaterialQuery;
 use chess_core::position;
 use chess_db::{
-    CrossSource, Database, DbError, GameId, GameSet, HeaderQuery, Progress, SortSpec, SortedIds, ensure_sort,
-    find_position, merge_page, merged_total, scan_position, subset_in,
+    CrossSource, Database, DbError, GameId, GameSet, HeaderQuery, Progress, SortKey, SortSpec, SortedIds,
+    ensure_sort, find_position, merge_page, merged_total, scan_position, subset_in,
 };
 use tauri::{AppHandle, Manager, State};
 
@@ -275,6 +275,11 @@ pub async fn cross_sort(
     sort: SortSpecDto,
 ) -> AppResult<Option<u64>> {
     let spec: SortSpec = sort.into();
+    if spec.key == SortKey::Marks {
+        // Marks (DB-11) may change with the orders kept, which merging the
+        // databases' results can't have.
+        return Err(AppError::invalid("results from several databases can't be sorted by marks"));
+    }
     if ordered(&state, search, spec)?.is_some() {
         return Ok(None);
     }

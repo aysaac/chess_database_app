@@ -1,6 +1,6 @@
 import { api, errorMessage, isAppError } from "../api";
 import type { LichessAccountDto } from "../bindings/LichessAccountDto";
-import type { Ranges } from "../selection";
+import type { ListSelectionDto } from "../bindings/ListSelectionDto";
 import { notices } from "./notify.svelte";
 
 /**
@@ -21,7 +21,7 @@ class LichessStore {
   /** Where that dialog makes a new database, once picked with Change… (empty: in Documents). */
   importTarget = $state("");
   /** The "Send games to Lichess" dialog is open: for these rows, or (null) the list's games. */
-  exportDialog = $state<{ ranges: Ranges | null } | null>(null);
+  exportDialog = $state<{ rows: ListSelectionDto | null } | null>(null);
 
   #loaded = false;
   /** Bumped by each login and by a cancel: a login that returns after either is ignored. */

@@ -20,4 +20,8 @@ generation: number,
 /**
  * Games with medals (GAME-11): the list has a column for them if any do.
  */
-medals: number, };
+medals: number, 
+/**
+ * Games with marks (DB-11), likewise.
+ */
+marks: number, };
