@@ -51,6 +51,7 @@ async function exposeStores() {
     { panels },
     { dock },
     { reference },
+    { plans },
     { onboarding },
     { notices },
     { library },
@@ -69,6 +70,7 @@ async function exposeStores() {
     import("./lib/stores/panels.svelte"),
     import("./lib/stores/dock.svelte"),
     import("./lib/stores/reference.svelte"),
+    import("./lib/stores/plans.svelte"),
     import("./lib/stores/onboarding.svelte"),
     import("./lib/stores/notify.svelte"),
     import("./lib/stores/library.svelte"),
@@ -80,12 +82,18 @@ async function exposeStores() {
   ]);
   Object.assign(window, {
     __chessdb: {
-      db, game, jobs, analysis, prefs, tree, panels, dock, reference, onboarding, notices, library, appearance,
+      db, game, jobs, analysis, prefs, tree, panels, dock, reference, plans, onboarding, notices, library, appearance,
       online, lichess, api, invoke,
       win: getCurrentWindow(),
       LogicalSize,
     },
   });
+  // The opening book (IO-06).
+  const { book } = await import("./lib/stores/book.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { book });
+  // Files dropped on the window (IO-09).
+  const { fileDrop } = await import("./lib/stores/fileDrop.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { fileDrop });
   // The search across databases (SRCH-13), and courses (TRN-07).
   const { course } = await import("./lib/stores/course.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { cross, course });

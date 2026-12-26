@@ -8,7 +8,7 @@ use chess_db::{Database, GameId, GameUid, SortSpec, sorted_subset};
 use chess_jobs::{JobId, JobManager};
 
 use crate::commands::duplicates::DbDuplicates;
-use crate::dto::{ImportReportDto, LinesDto};
+use crate::dto::{ImportReportDto, LinesDto, PlansDto};
 use crate::engines::Analysis;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::settings::{DbView, EngineConfig, FilterStep, SavedFilter, Settings};
@@ -84,42 +84,100 @@ impl LinesKey {
     }
 }
 
-/// Lines cached at most.
-const LINES_CACHED: usize = 32;
+/// Results cached at most.
+const COUNTS_CACHED: usize = 32;
 
-/// The Reference tab's lines (OPEN-14): the most recently counted, and the
+/// What's counted from every game reaching a position (the Reference tab's
+/// lines, OPEN-14; the plans, OPEN-16): the most recent results, and the
 /// jobs counting them for common positions.
-#[derive(Default)]
-pub struct LinesCache {
+pub struct CountCache<K, V> {
     /// Most recently used first.
-    cached: VecDeque<(LinesKey, LinesDto)>,
-    /// Running jobs, with the number of games each reads.
-    jobs: Vec<(LinesKey, JobId, u32)>,
+    cached: VecDeque<(K, V)>,
+    jobs: Vec<Counting<K>>,
 }
 
-impl LinesCache {
-    pub fn get(&mut self, key: &LinesKey) -> Option<LinesDto> {
+/// A job counting for `key`.
+struct Counting<K> {
+    key: K,
+    job: JobId,
+    /// How many games it reads.
+    games: u32,
+    /// The pages waiting for it, once per answer that named it, less those
+    /// that `leave` gave up: windows at the same position share a job.
+    waiting: Vec<Page>,
+}
+
+impl<K, V> Default for CountCache<K, V> {
+    fn default() -> Self {
+        CountCache { cached: VecDeque::new(), jobs: Vec::new() }
+    }
+}
+
+/// The Reference tab's lines (OPEN-14).
+pub type LinesCache = CountCache<LinesKey, LinesDto>;
+/// The Plan Explorer's plans (OPEN-16), by how many moves they look ahead.
+pub type PlansCache = CountCache<(LinesKey, u16), PlansDto>;
+
+impl<K: PartialEq, V: Clone> CountCache<K, V> {
+    pub fn get(&mut self, key: &K) -> Option<V> {
         let i = self.cached.iter().position(|(k, _)| k == key)?;
         let entry = self.cached.remove(i)?;
-        let lines = entry.1.clone();
+        let value = entry.1.clone();
         self.cached.push_front(entry);
-        Some(lines)
+        Some(value)
     }
 
-    pub fn put(&mut self, key: LinesKey, lines: LinesDto) {
+    pub fn put(&mut self, key: K, value: V) {
         self.cached.retain(|(k, _)| *k != key);
-        self.cached.push_front((key, lines));
-        self.cached.truncate(LINES_CACHED);
+        self.cached.push_front((key, value));
+        self.cached.truncate(COUNTS_CACHED);
     }
 
-    /// The job still counting the lines for `key`, and how many games it reads.
-    pub fn running(&mut self, key: &LinesKey, jobs: &JobManager) -> Option<(JobId, u32)> {
-        self.jobs.retain(|(_, job, _)| jobs.status(*job).is_some_and(|s| !s.state.is_finished()));
-        self.jobs.iter().find(|(k, _, _)| k == key).map(|&(_, job, games)| (job, games))
+    /// The job still counting for `key`, and how many games it reads. The
+    /// caller waits for it from here on, until it ends or they `leave` it.
+    pub fn running(&mut self, key: &K, jobs: &JobManager, page: &Page) -> Option<(JobId, u32)> {
+        self.jobs.retain(|c| jobs.status(c.job).is_some_and(|s| !s.state.is_finished()));
+        let counting = self.jobs.iter_mut().find(|c| c.key == *key)?;
+        counting.waiting.push(page.clone());
+        Some((counting.job, counting.games))
     }
 
-    pub fn add_job(&mut self, key: LinesKey, job: JobId, games: u32) {
-        self.jobs.push((key, job, games));
+    pub fn add_job(&mut self, key: K, job: JobId, games: u32, page: &Page) {
+        self.jobs.push(Counting { key, job, games, waiting: vec![page.clone()] });
+    }
+
+    /// `page` gives up one wait for `job`, which is cancelled when nobody
+    /// else waits. Does nothing for a job that isn't counting here.
+    pub fn leave(&mut self, job: JobId, jobs: &JobManager, page: &Page) {
+        if let Some(c) = self.jobs.iter_mut().find(|c| c.job == job)
+            && let Some(i) = c.waiting.iter().position(|p| p == page)
+        {
+            c.waiting.swap_remove(i);
+        }
+        self.cancel_unwanted(jobs);
+    }
+
+    /// The pages `now`'s window showed before it are gone, and wait for
+    /// nothing. (`now` itself may already wait for something.)
+    pub fn leave_window(&mut self, now: &Page, jobs: &JobManager) {
+        for c in &mut self.jobs {
+            c.waiting.retain(|p| p.window != now.window || p.number >= now.number);
+        }
+        self.cancel_unwanted(jobs);
+    }
+
+    fn cancel_unwanted(&mut self, jobs: &JobManager) {
+        self.jobs.retain(|c| {
+            if c.waiting.is_empty() {
+                jobs.cancel(c.job);
+            }
+            !c.waiting.is_empty()
+        });
+    }
+
+    /// `job` is being cancelled: whoever asks for its key next needs a new one.
+    pub fn forget(&mut self, job: JobId) {
+        self.jobs.retain(|c| c.job != job);
     }
 }
 
@@ -259,6 +317,8 @@ pub struct AppState {
     /// Where the app keeps its own data, such as the sample database (QOL-08).
     data_dir: OnceLock<PathBuf>,
     pub analysis: Mutex<Option<Analysis>>,
+    /// The batch analysis running (ANL-03): one at a time.
+    pub batch: Mutex<crate::commands::batch::RunningBatch>,
     /// The download of online games running (NET-01), by its label: one at a
     /// time, so two can't add the same games to a database twice, and each
     /// server gets one request at a time. A study's import or export
@@ -275,10 +335,15 @@ pub struct AppState {
     /// The searches for duplicate games (DB-08) in each database in the
     /// list, by handle. Lock order: `duplicates` before a database.
     pub duplicates: Mutex<HashMap<u32, DbDuplicates>>,
+    /// What the last checks and repairs (DB-12) found, until their dialogs
+    /// take it. Held only for that.
+    pub checks: Mutex<crate::commands::check::Checks>,
     /// The Reference tab's counted lines (OPEN-14). Held only to read or
     /// store them (and to ask `jobs` about its jobs), never while taking a
     /// database or session lock.
     pub lines: Mutex<LinesCache>,
+    /// The Plan Explorer's counted plans (OPEN-16), held as `lines` is.
+    pub plans: Mutex<PlansCache>,
     /// Searches across databases (SRCH-13) and their results. Held only to
     /// read or store them, never while taking a database lock.
     pub cross: Mutex<crate::commands::cross::CrossSearches>,
@@ -287,6 +352,9 @@ pub struct AppState {
     /// window spawned it for this path), by the new window's label; taken
     /// (removed) once that window reads it.
     pub editor_targets: Mutex<HashMap<String, Option<PathBuf>>>,
+    /// Files dropped on another window (IO-09) that a new editor window
+    /// imports into its database once it's open; by label, taken once.
+    pub editor_imports: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl AppState {
@@ -655,8 +723,32 @@ impl AppState {
     /// a session still on its way for that page is refused (R6-1).
     pub fn drop_window_sessions(&self, window: &str) {
         let mut sessions = self.sessions.lock().expect("sessions lock");
-        *sessions.pages.entry(window.to_owned()).or_default() += 1;
+        let number = sessions.pages.entry(window.to_owned()).or_default();
+        *number += 1;
+        let now = Page::new(window, *number);
         sessions.by_id.retain(|_, s| s.page.as_ref().is_none_or(|p| p.window != window));
+        drop(sessions);
+        self.lines.lock().expect("lines lock").leave_window(&now, &self.jobs);
+        self.plans.lock().expect("plans lock").leave_window(&now, &self.jobs);
+    }
+
+    /// The page `window` shows now.
+    pub fn page(&self, window: &str) -> Page {
+        Page::new(window, self.page_number(window))
+    }
+
+    /// `page` was just given `job` to wait for: gives it up again if the
+    /// page went meanwhile, after `drop_window_sessions` gave up its others.
+    pub fn leave_if_gone(&self, page: &Page, job: JobId) {
+        if self.page_number(&page.window) != page.number {
+            self.leave_job(page, job);
+        }
+    }
+
+    /// `page` gives up one wait for `job` (`CountCache::leave`).
+    pub fn leave_job(&self, page: &Page, job: JobId) {
+        self.lines.lock().expect("lines lock").leave(job, &self.jobs, page);
+        self.plans.lock().expect("plans lock").leave(job, &self.jobs, page);
     }
 
     /// How many sessions the window labelled `window` has, of any page.
@@ -673,10 +765,7 @@ impl AppState {
     /// written under it. Deleting duplicates (DB-08) leaves the groups whose
     /// kept game is open (R5-1).
     pub fn open_games(&self, db: &Mutex<Database>) -> Vec<GameId> {
-        let handles: Vec<u32> = {
-            let dbs = self.dbs.lock().expect("dbs lock");
-            dbs.iter().filter(|(_, o)| std::ptr::eq(Arc::as_ptr(&o.db), db)).map(|(&h, _)| h).collect()
-        };
+        let handles = self.handles_of(db);
         let sessions = self.sessions.lock().expect("sessions lock");
         let mut games: Vec<GameId> = sessions
             .by_id
@@ -688,6 +777,43 @@ impl AppState {
         games.sort_unstable();
         games.dedup();
         games
+    }
+
+    fn handles_of(&self, db: &Mutex<Database>) -> Vec<u32> {
+        let dbs = self.dbs.lock().expect("dbs lock");
+        dbs.iter().filter(|(_, o)| std::ptr::eq(Arc::as_ptr(&o.db), db)).map(|(&h, _)| h).collect()
+    }
+
+    /// The games of `db` open in a tab with unsaved changes. Call it under
+    /// `db`'s lock, like [`open_games`](Self::open_games).
+    pub fn unsaved_games(&self, db: &Mutex<Database>) -> HashSet<GameId> {
+        let handles = self.handles_of(db);
+        let sessions = self.sessions.lock().expect("sessions lock");
+        let unsaved = sessions.by_id.values().filter(|s| s.editor.is_dirty()).filter_map(|s| s.source);
+        unsaved.filter(|(h, _)| handles.contains(h)).map(|(_, game)| game).collect()
+    }
+
+    /// Runs `f` on the editor of each tab that shows a game of `db` without
+    /// unsaved changes, for what a job just wrote into those games. Call it
+    /// under `db`'s lock, like [`open_games`](Self::open_games).
+    pub fn edit_open_games(&self, db: &Mutex<Database>, mut f: impl FnMut(GameId, &mut GameEditor)) {
+        let handles = self.handles_of(db);
+        let mut sessions = self.sessions.lock().expect("sessions lock");
+        for session in sessions.by_id.values_mut().filter(|s| !s.editor.is_dirty()) {
+            if let Some((h, game)) = session.source
+                && handles.contains(&h)
+            {
+                f(game, &mut session.editor);
+            }
+        }
+    }
+
+    /// Whether an engine works for the user right now: the interactive
+    /// analysis (ENG-02) or a blunder check (ANL-01). A batch analysis
+    /// (ANL-03) waits meanwhile.
+    pub fn engine_in_use(&self) -> bool {
+        self.analysis.lock().expect("analysis lock").as_ref().is_some_and(Analysis::is_alive)
+            || self.jobs.list().iter().any(|j| j.kind == "review" && !j.state.is_finished())
     }
 
     /// After a compaction renumbered the games of `handle`: sessions and
@@ -732,6 +858,102 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_that_goes_gives_up_its_counts() {
+        let state = AppState::default();
+        let count = || {
+            state.jobs.spawn("plans", "", |ctx| {
+                loop {
+                    ctx.check_cancelled()?;
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            })
+        };
+        let ended = |job| {
+            (0..2000).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                state.jobs.status(job).is_none_or(|s| s.state.is_finished())
+            })
+        };
+        let key = |position| (LinesKey { handle: 1, position, generation: 0, indexed: 0 }, 10);
+        let page = state.page("editor-1");
+        let job = count();
+        state.plans.lock().unwrap().add_job(key(1), job, 60_000, &page);
+        state.leave_if_gone(&page, job);
+        assert!(
+            state.plans.lock().unwrap().running(&key(1), &state.jobs, &page).is_some(),
+            "it's still there"
+        );
+        state.drop_window_sessions("editor-1");
+        assert!(ended(job));
+
+        // An answer on its way when the page went is given up when it comes.
+        let late = count();
+        state.plans.lock().unwrap().add_job(key(2), late, 60_000, &page);
+        state.leave_if_gone(&page, late);
+        assert!(ended(late));
+    }
+
+    #[test]
+    fn a_shared_count_is_cancelled_when_its_last_window_leaves() {
+        let jobs = JobManager::new();
+        let count = |jobs: &JobManager| {
+            jobs.spawn("plans", "", |ctx| {
+                loop {
+                    ctx.check_cancelled()?;
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            })
+        };
+        let ended = |job| {
+            for _ in 0..2000 {
+                if jobs.status(job).is_none_or(|s| s.state.is_finished()) {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            false
+        };
+        let running = |job| jobs.status(job).is_some_and(|s| !s.state.is_finished());
+        let mut cache = CountCache::<u8, ()>::default();
+        let (a, b) = (Page::new("editor-1", 0), Page::new("editor-2", 0));
+        let job = count(&jobs);
+        cache.add_job(1, job, 60_000, &a);
+        assert_eq!(cache.running(&1, &jobs, &b), Some((job, 60_000)), "a second window waits for it");
+        assert_eq!(cache.running(&2, &jobs, &b), None);
+
+        cache.leave(job + 100, &jobs, &a);
+        cache.leave(job, &jobs, &a);
+        cache.leave(job, &jobs, &a);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(running(job), "the other window still waits");
+        cache.leave(job, &jobs, &b);
+        assert_eq!(cache.running(&1, &jobs, &b), None, "a job being cancelled isn't given out");
+        assert!(ended(job));
+        cache.leave(job, &jobs, &b);
+
+        // A window that closes waits for nothing, however often it asked.
+        let job = count(&jobs);
+        cache.add_job(1, job, 60_000, &a);
+        cache.running(&1, &jobs, &a);
+        cache.running(&1, &jobs, &b);
+        cache.leave_window(&a, &jobs);
+        assert!(cache.jobs[0].waiting.contains(&a), "the page showing now stays");
+        cache.leave_window(&Page::new("editor-1", 1), &jobs);
+        assert!(!cache.jobs[0].waiting.contains(&a));
+        assert_eq!(cache.running(&1, &jobs, &b), Some((job, 60_000)), "the other one still waits");
+        cache.leave_window(&Page::new("editor-2", 1), &jobs);
+        assert!(ended(job));
+
+        // The user cancels it for every window; asking again needs a new job.
+        let job = count(&jobs);
+        cache.add_job(1, job, 60_000, &a);
+        cache.forget(job);
+        jobs.cancel(job);
+        assert_eq!(cache.running(&1, &jobs, &a), None);
+        assert!(ended(job));
+    }
 
     #[test]
     fn a_database_stays_open_while_anything_uses_it() {

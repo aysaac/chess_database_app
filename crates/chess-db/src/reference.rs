@@ -158,7 +158,7 @@ fn best_key(elo: u16, year: u16, game: GameId) -> u64 {
 /// Elo when only one is known; games with neither come last), then the
 /// newest year (unknown last), then the newest game. Carries the ply in its
 /// low bits.
-fn top_key(g: &GameStat, game: GameId, ply: u16) -> u128 {
+pub(crate) fn top_key(g: &GameStat, game: GameId, ply: u16) -> u128 {
     // Twice the average, so it stays whole.
     let strength = match (u32::from(g.white_elo), u32::from(g.black_elo)) {
         (0, 0) => 0,
@@ -273,6 +273,11 @@ fn top_games(db: &Database, mut keys: Vec<u128>) -> Result<Vec<TopGame>, DbError
         keys.truncate(TOP_GAMES);
     }
     keys.sort_unstable_by(|a, b| b.cmp(a));
+    read_top_games(db, &keys)
+}
+
+/// The games of `keys` (see [`top_key`]), in their order.
+pub(crate) fn read_top_games(db: &Database, keys: &[u128]) -> Result<Vec<TopGame>, DbError> {
     keys.iter()
         .map(|&k| {
             let game = (k >> 16) as GameId;
@@ -497,6 +502,31 @@ fn pick_lines(
     out
 }
 
+/// The games reaching a position, deleted ones left out: ascending, each
+/// with the ply where it reaches it and its stats.
+pub(crate) struct ReachedGames {
+    pub ids: Vec<GameId>,
+    pub plies: Vec<u16>,
+    pub stats: Vec<GameStat>,
+}
+
+pub(crate) fn reached_games(db: &Mutex<Database>, hits: &PositionHits) -> Result<ReachedGames, DbError> {
+    let mut ids: Vec<GameId> = Vec::with_capacity(hits.entries.len());
+    let mut plies: Vec<u16> = Vec::with_capacity(hits.entries.len());
+    let mut stats: Vec<GameStat> = Vec::with_capacity(hits.entries.len());
+    let mut db = db.lock().expect("db lock");
+    let all = db.game_stats()?;
+    for e in &hits.entries {
+        if let Some(g) = all.get(e.game as usize).filter(|g| !g.deleted) {
+            ids.push(e.game);
+            plies.push(e.ply);
+            stats.push(*g);
+        }
+    }
+    debug_assert!(ids.windows(2).all(|w| w[0] < w[1]), "hits come in game order");
+    Ok(ReachedGames { ids, plies, stats })
+}
+
 /// The main line and lines from `pos`, from the games `hits` found there
 /// (see [`find_position`]). Reads each game's next moves, so it's slow for
 /// common positions: run it as a job from [`LINES_JOB_GAMES`] games.
@@ -506,24 +536,7 @@ pub fn reference_lines(
     hits: &PositionHits,
     progress: &dyn Progress,
 ) -> Result<ReferenceLines, DbError> {
-    // The games (ascending, as `find_position` returns them), each with the
-    // ply where it reaches the position and its stats.
-    let mut ids: Vec<GameId> = Vec::with_capacity(hits.entries.len());
-    let mut plies: Vec<u16> = Vec::with_capacity(hits.entries.len());
-    let mut stats: Vec<GameStat> = Vec::with_capacity(hits.entries.len());
-    {
-        let mut db = db.lock().expect("db lock");
-        let all = db.game_stats()?;
-        for e in &hits.entries {
-            if let Some(g) = all.get(e.game as usize).filter(|g| !g.deleted) {
-                ids.push(e.game);
-                plies.push(e.ply);
-                stats.push(*g);
-            }
-        }
-    }
-    debug_assert!(ids.windows(2).all(|w| w[0] < w[1]), "hits come in game order");
-
+    let ReachedGames { ids, plies, stats } = reached_games(db, hits)?;
     let mut seqs: Vec<Packed> = Vec::with_capacity(ids.len());
     let work = |id: GameId, _rec: &IndexRecord, blob: &[u8]| -> Option<Packed> {
         let i = ids.binary_search(&id).ok()?;

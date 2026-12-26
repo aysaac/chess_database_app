@@ -1,14 +1,17 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use chess_core::material::MaterialQuery;
 use chess_db::{
-    Database, EloMode, GameId, GameSet, HeaderQuery, ResultFilter, SortSpec, build_sort,
+    Database, DbError, EloMode, GameId, GameSet, HeaderQuery, Progress, ResultFilter, SortSpec, build_sort,
     export_pgn as export_db, game_mainline, import_pgn as import_db, page_ids, search_headers,
+    search_material,
 };
 use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::commands::reference::{positions, year_of};
+use crate::dto::material::MaterialQueryDto;
 use crate::dto::sync::SyncSourceDto;
 use crate::dto::{
     CopyModeDto, DbInfoDto, FilterDto, GameLineDto, GamePage, GameRowDto, HeaderQueryDto, ImportReportDto,
@@ -44,7 +47,7 @@ pub(crate) fn info(state: &AppState, handle: u32) -> AppResult<DbInfoDto> {
     let mut db = db.lock().expect("db lock");
     let index = index_status(&db);
     let deleted = db.game_stats()?.iter().filter(|g| g.deleted).count() as u32;
-    Ok(DbInfoDto::new(handle, db.info(), filter, index, deleted))
+    Ok(DbInfoDto::new(handle, db.info(), filter, index, deleted, db.generation()))
 }
 
 pub fn index_status(db: &Database) -> IndexStatusDto {
@@ -418,12 +421,55 @@ pub(crate) fn describe(q: &HeaderQuery) -> String {
     if q.skip_deleted {
         parts.push("not deleted".into());
     }
+    if q.medals == chess_db::Medals::EVERY {
+        parts.push("with a medal".into());
+    } else if !q.medals.is_empty() {
+        let names: Vec<_> = q.medals.iter().map(chess_db::Medal::name).collect();
+        parts.push(format!("Medal: {}", names.join(" or ")));
+    }
     if parts.is_empty() { "All games".into() } else { parts.join(" · ") }
+}
+
+/// A description of a search for players and so on, for material, or both.
+pub(crate) fn describe_search(query: &HeaderQuery, material: Option<&MaterialQuery>) -> String {
+    match material {
+        None => describe(query),
+        Some(m) if *query == HeaderQuery::default() => format!("Material: {m}"),
+        Some(m) => format!("{} · material: {m}", describe(query)),
+    }
+}
+
+/// The games matching a header search (SRCH-01) and, of those, the ones
+/// with some material (SRCH-06), ascending; `within` earlier results only.
+pub(crate) fn find_games(
+    db: &Mutex<Database>,
+    query: &HeaderQuery,
+    material: Option<&MaterialQuery>,
+    within: Option<&GameSet>,
+    progress: &dyn Progress,
+) -> Result<Vec<GameId>, DbError> {
+    /// The header search is over at once: only the reading that follows
+    /// shows its progress.
+    struct Quiet<'a>(&'a dyn Progress);
+    impl Progress for Quiet<'_> {
+        fn report(&self, _done: u64, _total: u64) {}
+        fn is_cancelled(&self) -> bool {
+            self.0.is_cancelled()
+        }
+    }
+    let Some(material) = material else { return search_headers(db, query, within, progress) };
+    if *query == HeaderQuery::default() {
+        return search_material(db, material, within, progress);
+    }
+    let first = search_headers(db, query, within, &Quiet(progress))?;
+    search_material(db, material, Some(&GameSet::from_ids(&first)), progress)
 }
 
 /// Starts a header search (SRCH-01) that becomes the list's filter when it
 /// finishes. `within` searches the current results (SRCH-14); `quick` marks
 /// quick-filter searches (SRCH-02), which report no completion notice.
+/// With `material`, only the games with that material (SRCH-06), which reads
+/// every game the rest of the search leaves.
 /// An empty query clears the filter and starts no job (`None`).
 #[tauri::command]
 pub async fn search_games(
@@ -433,6 +479,7 @@ pub async fn search_games(
     query: HeaderQueryDto,
     within: bool,
     quick: bool,
+    material: Option<MaterialQueryDto>,
 ) -> AppResult<Option<u64>> {
     let db = state.db(handle)?;
     let mut before = None;
@@ -444,20 +491,26 @@ pub async fn search_games(
             })
         })
         .flatten();
-    let steps = search_steps(before, FilterStep::Header { query: query.clone(), quick });
+    let header = FilterStep::Header { query: query.clone(), quick };
     let query: HeaderQuery = query.into();
-    if query == HeaderQuery::default() && base.is_none() {
+    let steps = match material {
+        None => search_steps(before, header),
+        Some(m) if query == HeaderQuery::default() => search_steps(before, FilterStep::Material { query: m }),
+        Some(m) => search_steps(Some(search_steps(before, header)), FilterStep::Material { query: m }),
+    };
+    let material: Option<MaterialQuery> = material.map(Into::into);
+    if query == HeaderQuery::default() && material.is_none() && base.is_none() {
         state.clear_filter(handle);
         return Ok(None);
     }
-    let mut description = describe(&query);
+    let mut description = describe_search(&query, material.as_ref());
     if let Some((_, base_desc)) = &base {
         description = format!("{base_desc}, then {description}");
     }
     let (kind, label) = if quick { ("filter", "Filtering games") } else { ("search", "Searching games") };
     Ok(Some(state.jobs.spawn(kind, label, move |ctx| {
         let within = base.as_ref().map(|(ids, _)| GameSet::from_ids(ids));
-        let ids = search_headers(&db, &query, within.as_ref(), ctx).map_err(to_job_error)?;
+        let ids = find_games(&db, &query, material.as_ref(), within.as_ref(), ctx).map_err(to_job_error)?;
         let n = ids.len() as u64;
         app.state::<AppState>().set_filter(handle, ActiveFilter::new(ids, description, steps));
         Ok(match n {
@@ -489,6 +542,12 @@ fn search_steps(within: Option<Vec<FilterStep>>, search: FilterStep) -> Vec<Filt
 #[tauri::command]
 pub async fn compact_db(app: AppHandle, state: State<'_, AppState>, handle: u32) -> AppResult<u64> {
     let db = state.db(handle)?;
+    // A batch analysis (ANL-03) knows its games by their ids, and would stop.
+    if state.batch.lock().expect("batch lock").is_on(&db, &state.jobs) {
+        return Err(AppError::invalid(
+            "the games of this database are being analysed: compact it after that, or cancel the analysis first",
+        ));
+    }
     state.clear_filter(handle);
     Ok(state.jobs.spawn("compact", "Compacting the database", move |ctx| {
         let summary = db.lock().expect("db lock").compact(ctx).map_err(to_job_error)?;
@@ -689,6 +748,17 @@ mod tests {
         assert_eq!(super::thousands(1000), "1,000");
         assert_eq!(super::thousands(1_000_000), "1,000,000");
         assert_eq!(super::thousands(12_345_678), "12,345,678");
+    }
+
+    #[test]
+    fn a_medal_search_is_described() {
+        use chess_db::{HeaderQuery, Medal, Medals};
+        let with = |medals: Medals| super::describe(&HeaderQuery { medals, ..HeaderQuery::default() });
+        assert_eq!(with(Medals::EVERY), "with a medal");
+        assert_eq!(
+            with([Medal::Endgame, Medal::BestGame].into_iter().collect()),
+            "Medal: Best game or Endgame"
+        );
     }
 
     /// A search within a filter that isn't saved (a cross-table edition's

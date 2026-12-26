@@ -79,7 +79,7 @@ class TrainingStore {
   /** Whether `panel` would show the moves to guess: it's covered. */
   covers(panel: PanelId): boolean {
     const lines = panel === "analysis" && (analysis.status.running || analysis.starting);
-    const spoils = panel === "notation" || panel === "tree" || panel === "reference" || lines;
+    const spoils = ["notation", "tree", "reference", "plans", "book"].includes(panel) || lines;
     return spoils && this.active && this.state?.mode !== "read" && panels.isShowing(panel);
   }
 

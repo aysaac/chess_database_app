@@ -4,9 +4,11 @@
   import type { PanelId } from "../stores/panels.svelte";
   import { training } from "../stores/training.svelte";
   import AnalysisPane from "./AnalysisPane.svelte";
+  import BookPanel from "./BookPanel.svelte";
   import ListPane from "./ListPane.svelte";
   import NotationPanel from "./NotationPanel.svelte";
   import OpeningTree from "./OpeningTree.svelte";
+  import PlanExplorer from "./PlanExplorer.svelte";
   import ReferencePanel from "./ReferencePanel.svelte";
   import TrainingPanel from "./TrainingPanel.svelte";
 
@@ -29,6 +31,12 @@
 {:else if id === "training"}
   <!-- Replay training (TRN-03). -->
   <TrainingPanel />
+{:else if id === "plans"}
+  <!-- The Plan Explorer (OPEN-16). -->
+  <PlanExplorer />
+{:else if id === "book"}
+  <!-- An opening book's moves (IO-06). -->
+  <BookPanel />
 {:else if id === "analysis"}
   <!-- The engine's lines (ENG-02), while it runs. Its tab stays (UI-04: it
        can be dragged), with a line saying the engine is off. -->

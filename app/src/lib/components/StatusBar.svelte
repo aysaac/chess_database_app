@@ -65,7 +65,15 @@
       <span class="job">
         <span>{job.label}</span>
         <progress max="100" value={percent(job.done, job.total)}></progress>
-        <span class="soft">{percent(job.done, job.total)}%</span>
+        {#if job.kind === "batch"}
+          <!-- ANL-03 runs for hours: how many games, how fast and how long. -->
+          <span class="soft">
+            {#if job.total}{formatCount(job.done)} of {formatCount(job.total)}:{/if}
+            {job.message}
+          </span>
+        {:else}
+          <span class="soft">{percent(job.done, job.total)}%</span>
+        {/if}
         <button onclick={() => jobs.cancel(job.id)}>Cancel</button>
       </span>
     {/each}

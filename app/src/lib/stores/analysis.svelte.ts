@@ -242,6 +242,19 @@ class AnalysisStore {
     }
   }
 
+  /** Reads whether the analysis still runs: a batch analysis (ANL-03) stops it from Rust. */
+  async syncStatus() {
+    try {
+      this.status = await api.analysisStatus();
+      if (!this.status.running) {
+        this.#latest = null;
+        this.#threat = null;
+      }
+    } catch (e) {
+      notices.error(e);
+    }
+  }
+
   async setLines(n: number) {
     const lines = Math.max(1, Math.min(5, n));
     prefs.set("analysisLines", lines);

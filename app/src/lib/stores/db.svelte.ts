@@ -8,11 +8,13 @@ import type { DbViewDto } from "../bindings/DbViewDto";
 import type { DownloadRequestDto } from "../bindings/DownloadRequestDto";
 import type { GameRowDto } from "../bindings/GameRowDto";
 import type { HeaderQueryDto } from "../bindings/HeaderQueryDto";
+import type { MaterialQueryDto } from "../bindings/MaterialQueryDto";
 import type { ImportReportDto } from "../bindings/ImportReportDto";
 import type { JobDto } from "../bindings/JobDto";
 import type { OutgoingDto } from "../bindings/OutgoingDto";
 import type { SyncWayDto } from "../bindings/SyncWayDto";
 import type { ListSelectionDto } from "../bindings/ListSelectionDto";
+import type { MedalDto } from "../bindings/MedalDto";
 import type { NameKindDto } from "../bindings/NameKindDto";
 import type { RecentDbDto } from "../bindings/RecentDbDto";
 import type { ReferenceDbDto } from "../bindings/ReferenceDbDto";
@@ -55,7 +57,7 @@ export async function inDocuments(name = ""): Promise<string | undefined> {
 }
 
 class DbStore {
-  info = $state<DbInfoDto | null>(null);
+  #info = $state<DbInfoDto | null>(null);
   sort = $state<SortSpecDto>({ key: "id", descending: false });
   /** Bumped whenever cached list rows may be stale. */
   listVersion = $state(0);
@@ -68,9 +70,26 @@ class DbStore {
   quickText = $state("");
   /** The last header search, to start the search dialog from. */
   lastQuery = $state<Partial<HeaderQueryDto>>({});
+  /** The material that search was for (SRCH-06), if any. */
+  lastMaterial = $state<MaterialQueryDto | null>(null);
   searching = $state(false);
   /** The reference database (DB-13) the opening tree can use, if one is set. */
   reference = $state<ReferenceDbDto | null>(null);
+
+  get info(): DbInfoDto | null {
+    return this.#info;
+  }
+
+  set info(info: DbInfoDto | null) {
+    this.#info = info;
+    // The open database can be the reference too. What's known of that one
+    // goes along, or once the list closes, it would be as before the changes
+    // made here (a compaction gives the games other ids).
+    const reference = this.reference?.info;
+    if (info && reference?.handle === info.handle && info.generation >= reference.generation) {
+      this.reference!.info = { ...info, filter: null };
+    }
+  }
   /** Warnings of the last import into the open database, until dismissed. */
   importReport = $state<ImportReportDto | null>(null);
   /**
@@ -509,7 +528,10 @@ class DbStore {
     }
     if (this.info?.handle !== handle) return;
     this.columns = view.columns;
-    if (view.lastQuery) this.lastQuery = view.lastQuery;
+    if (view.lastQuery || view.lastMaterial) {
+      this.lastQuery = view.lastQuery ?? {};
+      this.lastMaterial = view.lastMaterial;
+    }
     await Promise.all([
       view.sort && this.setSort(view.sort, false, false),
       view.filter && this.#restoreFilter(handle, view.filter, view.quickText),
@@ -686,10 +708,14 @@ class DbStore {
    * imported (false if cancelled or failed).
    */
   async importFrom(path: string): Promise<boolean> {
-    const done = await this.#addGames((handle) =>
+    return (await this.importFile(path))?.state === "done";
+  }
+
+  /** `importFrom`, resolving with the job's final status (null if it couldn't start). */
+  importFile(path: string): Promise<JobDto | null> {
+    return this.#addGames((handle) =>
       /\.cbh$/i.test(path) ? api.importCb(handle, path) : api.importPgn(handle, path),
     );
-    return done?.state === "done";
   }
 
   /**
@@ -793,15 +819,24 @@ class DbStore {
 
   /**
    * Runs a header search whose results become the list (SRCH-01/14);
-   * `quick` is the filter box (SRCH-02). An empty query shows all games.
+   * `quick` is the filter box (SRCH-02). With `material`, only the games with
+   * that material (SRCH-06). An empty query shows all games.
    */
-  async search(query: Partial<HeaderQueryDto>, within = false, quick = false) {
+  async search(
+    query: Partial<HeaderQueryDto>,
+    within = false,
+    quick = false,
+    material: MaterialQueryDto | null = null,
+  ) {
     const info = this.info;
     if (!info) return;
-    if (!quick) this.lastQuery = query;
+    if (!quick) {
+      this.lastQuery = query;
+      this.lastMaterial = material;
+    }
     this.searching = true;
     try {
-      const job = await api.searchGames(info.handle, query, within, quick);
+      const job = await api.searchGames(info.handle, query, within, quick, material);
       if (job !== null) {
         const done = await jobs.waitFor(job);
         if (done.state !== "done") return;
@@ -885,6 +920,34 @@ class DbStore {
       else notices.show(deleted ? `Marked ${what} as deleted` : `Restored ${what}`);
     } catch (e) {
       notices.error(e);
+    }
+  }
+
+  /**
+   * Gives the games of the selected rows medals, or takes them (GAME-11).
+   * Resolves with whether it worked.
+   */
+  async setMedalsRows(ranges: Ranges, medals: MedalDto[], on: boolean): Promise<boolean> {
+    if (!this.info || !ranges.length) return false;
+    try {
+      await this.#onRows(ranges, (h, sel) => api.setMedalsRows(h, sel, medals, on));
+      await this.refresh();
+      return true;
+    } catch (e) {
+      notices.error(e);
+      return false;
+    }
+  }
+
+  /** Gives one game (the open one) medals, or takes them (GAME-11). */
+  async setMedals(handle: number, id: number, medals: MedalDto[], on: boolean): Promise<boolean> {
+    try {
+      await api.setMedals(handle, id, medals, on);
+      if (this.info?.handle === handle) await this.refresh();
+      return true;
+    } catch (e) {
+      notices.error(e);
+      return false;
     }
   }
 

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use chess_core::position;
 use chess_db::{
     Database, GameId, GameSet, NameKind, Progress, SortSpec, find_position, games_with_name, scan_position,
-    search_headers,
+    search_headers, search_material,
 };
 use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State};
@@ -136,6 +136,10 @@ pub fn run_steps(
                     _ => scan_position(db, &pos, progress).map_err(to_job_error)?,
                 }
             }
+            FilterStep::Material { query } => {
+                // Within the earlier results too.
+                search_material(db, &(*query).into(), within.as_ref(), progress).map_err(to_job_error)?
+            }
             FilterStep::Unknown => {
                 return Err(JobError::failed(
                     "the filter was saved by a newer version of the app, so all games are shown",
@@ -143,7 +147,7 @@ pub fn run_steps(
             }
         };
         if let Some(set) = &within
-            && !matches!(step, FilterStep::Header { .. })
+            && !matches!(step, FilterStep::Header { .. } | FilterStep::Material { .. })
         {
             found.retain(|&id| set.contains(id));
         }
@@ -204,6 +208,29 @@ mod tests {
             run(&[FilterStep::Position { fen: start, full: false }, decisive]).unwrap(),
             from_start.iter().copied().filter(|id| [0, 2, 5].contains(id)).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_material_filter_is_made_again_within_the_steps_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Mutex::new(Database::create(&dir.path().join("Material")).unwrap());
+        let pgn = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/pgn/material.pgn");
+        chess_db::import_pgn(&db, &pgn, &NoProgress).unwrap();
+        // R+P vs R, either way round, as the dialog sends it.
+        let material: FilterStep = serde_json::from_str(
+            r#"{"kind": "material", "query": {
+                "white": {"queens": {"min": 0, "max": 0}, "rooks": {"min": 1, "max": 1},
+                    "minors": {"min": 0, "max": 0}, "pawns": {"min": 1, "max": 1}},
+                "black": {"queens": {"min": 0, "max": 0}, "rooks": {"min": 1, "max": 1},
+                    "minors": {"min": 0, "max": 0}, "pawns": {"min": 0, "max": 0}},
+                "eitherColor": true}}"#,
+        )
+        .unwrap();
+        let drawn =
+            header(HeaderQueryDto { result: Some(ResultFilterDto::Draw), ..Default::default() }, false);
+        assert_eq!(run_steps(&db, std::slice::from_ref(&material), &NoProgress).unwrap(), [0, 1, 3]);
+        assert_eq!(run_steps(&db, &[drawn.clone(), material.clone()], &NoProgress).unwrap(), [0, 3]);
+        assert_eq!(run_steps(&db, &[material, drawn], &NoProgress).unwrap(), [0, 3]);
     }
 
     #[test]

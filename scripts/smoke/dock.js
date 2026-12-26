@@ -93,10 +93,10 @@
   const inside = (a, b) =>
     a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
   const SIDES = ["left", "right", "top", "bottom"];
-  /** The layout as "left: -; right: notation+tree+reference+training | analysis; …". */
+  /** The layout as "left: -; right: notation+tree+reference+training+plans+book | analysis; …". */
   const where = () =>
     SIDES.map((s) => `${s}: ${panels.layout.zones[s].groups.map((g) => g.panels.join("+")).join(" | ") || "-"}`).join("; ");
-  const DEFAULT = "left: -; right: notation+tree+reference+training | analysis; top: -; bottom: games";
+  const DEFAULT = "left: -; right: notation+tree+reference+training+plans+book | analysis; top: -; bottom: games";
   const boardSize = () => rect(".board-square").width;
   /** The board square, in the middle, clear of every side; nothing scrolls sideways. */
   const checkBoard = (what) => {
@@ -181,7 +181,7 @@
       await log("start");
       // ---- The default layout.
       expect(where() === DEFAULT, "the default layout, got " + where());
-      for (const id of ["notation", "tree", "reference", "training", "analysis", "games"]) {
+      for (const id of ["notation", "tree", "reference", "training", "plans", "book", "analysis", "games"]) {
         const t = tab(id);
         expect(t && t.closest("[role='tablist']")?.dataset.dockStrip, `${id}: a tab in a group's tab strip`);
       }
@@ -209,7 +209,7 @@
       await shot("d01-default");
 
       // ---- Each panel to each side, as a group of its own.
-      for (const id of ["notation", "tree", "reference", "training", "analysis", "games"]) {
+      for (const id of ["notation", "tree", "reference", "training", "plans", "book", "analysis", "games"]) {
         for (const side of ["left", "top", "right", "bottom"]) {
           panels.reset();
           await wait(250);
@@ -248,7 +248,7 @@
       const right1 = sizeOf("right");
       await dragTo("notation", () => onBand("left", "end"));
       await wait(250);
-      expect(where() === "left: notation; right: tree+reference+training | analysis; top: -; bottom: games" &&
+      expect(where() === "left: notation; right: tree+reference+training+plans+book | analysis; top: -; bottom: games" &&
         Math.abs(sizeOf("right") - right1) < 1.5, `nothing changes: ${where()}, right ${right1} → ${sizeOf("right")}`);
       // The game list docked on the left: the bottom side goes, and the board grows.
       panels.reset();
@@ -300,7 +300,7 @@
       // ---- Next to the nearest group: above the notation.
       const above = await dragTo("tree", () => onBand("right", "start"));
       expect(above === "Dock on the right, above Notation", "the label above the notation, got " + above);
-      expect(where() === "left: -; right: tree | notation+reference+training | analysis; top: -; bottom: games",
+      expect(where() === "left: -; right: tree | notation+reference+training+plans+book | analysis; top: -; bottom: games",
         "the tree above the notation: " + where());
 
       // ---- Into another group: the label names it; it joins where the pointer is.
@@ -312,11 +312,11 @@
         panels.isShowing("tree"), "the tree after the game list in its group, showing: " + where());
       const intoNotation = await dragTo("games", () => onStrip("notation"));
       expect(intoNotation === "Move into Notation", "the label into the notation's group, got " + intoNotation);
-      expect(where() === "left: -; right: games+notation+reference+training | analysis; top: -; bottom: tree",
+      expect(where() === "left: -; right: games+notation+reference+training+plans+book | analysis; top: -; bottom: tree",
         "the game list first in the notation's group: " + where());
       const withBottom = boardSize();
       await dragTo("tree", () => onStrip("analysis"));
-      expect(where() === "left: -; right: games+notation+reference+training | tree+analysis; top: -; bottom: -",
+      expect(where() === "left: -; right: games+notation+reference+training+plans+book | tree+analysis; top: -; bottom: -",
         "the bottom side gone: " + where());
       await until(() => !$("#dock-bottom"), "no bottom side");
       await wait(300);
@@ -329,9 +329,9 @@
       await wait(250);
       const here = await dragTo("reference", () => onStrip("notation"));
       expect(here === "Move Reference here", "the reorder label, got " + here);
-      expect(panels.groupOf("reference").panels.join() === "reference,notation,tree,training", "Reference first: " + where());
-      await dragTo("notation", () => pastStrip("tree"));
-      expect(panels.groupOf("reference").panels.join() === "reference,tree,notation,training", "Notation after the tree: " + where());
+      expect(panels.groupOf("reference").panels.join() === "reference,notation,tree,training,plans,book", "Reference first: " + where());
+      await dragTo("notation", () => pastStrip("book"));
+      expect(panels.groupOf("reference").panels.join() === "reference,tree,training,plans,book,notation", "Notation last: " + where());
 
       // ---- The tab menu: right-click, then Move to ▸ Left.
       panels.reset();
@@ -349,7 +349,7 @@
       document.activeElement.click();
       await until(() => !$(".tab-menu") && panels.sideOf("tree") === "left", "Move to ▸ Left");
       await until(() => document.activeElement === tab("tree"), "the focus on the moved tab");
-      expect(where() === "left: tree; right: notation+reference+training | analysis; top: -; bottom: games", "the tree on the left: " + where());
+      expect(where() === "left: tree; right: notation+reference+training+plans+book | analysis; top: -; bottom: games", "the tree on the left: " + where());
 
       // Shift+F10 on a focused tab; ↓ to Move into ▸ the notation's group; Enter.
       tab("games").focus();
@@ -360,7 +360,7 @@
       const target = panels.groupOf("notation").id;
       for (let i = 0; i < 8 && document.activeElement?.dataset.group !== target; i++) key(document.activeElement, "ArrowDown");
       expect(document.activeElement?.dataset.group === target &&
-        document.activeElement.textContent.trim() === "Notation · Reference · Replay training", "↓ reaches the notation's group");
+        document.activeElement.textContent.trim() === "Notation · Reference · Replay training · Plan explorer · Book", "↓ reaches the notation's group");
       document.activeElement.click();
       await until(() => panels.groupOf("games")?.id === target, "the game list in the notation's group");
       await until(() => document.activeElement === tab("games"), "the focus on the moved tab");
@@ -438,7 +438,7 @@
       key(tab("tree"), "F10", { shiftKey: true });
       await until(() => $(".tab-menu [data-side='right']"), "the tree's menu");
       $(".tab-menu [data-side='right']").click();
-      await until(() => where() === "left: -; right: notation+reference+training | tree | analysis; top: -; bottom: games",
+      await until(() => where() === "left: -; right: notation+reference+training+plans+book | tree | analysis; top: -; bottom: games",
         "the tree in a group of its own below the notation: " + where());
       await wait(200);
       const between = $("#dock-right > [role='separator']");
@@ -470,7 +470,7 @@
 
       // ---- Saved: notation at the bottom, the right side at 40%.
       await dragTo("notation", () => onBand("bottom", "start"));
-      expect(where() === "left: -; right: tree+reference+training | analysis; top: -; bottom: notation | games",
+      expect(where() === "left: -; right: tree+reference+training+plans+book | analysis; top: -; bottom: notation | games",
         "the notation left of the game list: " + where());
       panels.resizeSide("right", 0.4);
       await untilAsync(async () => {
@@ -488,7 +488,7 @@
 
     if (phase === "restore") {
       await log("after the reload: the saved layout");
-      await until(() => prefs.raw("layout") !== undefined && where() === "left: -; right: tree+reference+training | analysis; top: -; bottom: notation | games",
+      await until(() => prefs.raw("layout") !== undefined && where() === "left: -; right: tree+reference+training+plans+book | analysis; top: -; bottom: notation | games",
         "the layout restored, got " + where());
       await wait(500);
       const before = Number(sessionStorage.getItem("smoke-dock-right"));
@@ -526,8 +526,8 @@
         const p = (await api.uiPrefs()).values;
         return p.layout?.version === 2 && p.layout.zones.bottom.size === 0.4 && !("listShare" in p);
       }, "the layout saved with the bottom side at 0.4, and listShare gone");
-      // A version 2 layout without the Reference tab (a panel added later):
-      // it joins its default neighbours.
+      // A version 2 layout without the Reference, Plan explorer and Book tabs (panels
+      // added later): they join their default neighbours.
       await api.setUiPref("layout", {
         version: 2,
         zones: {
@@ -542,11 +542,11 @@
     }
 
     if (phase === "incomplete") {
-      await log("after the reload: a layout without the Reference tab");
+      await log("after the reload: a layout without the Reference, Plan explorer and Book tabs");
       await until(() => prefs.raw("layout") !== undefined, "the prefs loaded");
       await wait(500);
-      expect(where() === "left: tree+notation+reference+training; right: -; top: games | analysis; bottom: -",
-        "Reference added to its neighbours' group: " + where());
+      expect(where() === "left: tree+notation+reference+training+plans+book; right: -; top: games | analysis; bottom: -",
+        "Reference, Replay training, Plan explorer and Book added to their neighbours' group: " + where());
       checkBoard("left and top");
       await shot("d09-left-and-top");
       // Unreadable: a side's size out of range.

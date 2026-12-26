@@ -105,7 +105,7 @@
 
     // ---- The third panel tab, shown from the ribbon; nothing queried before.
     const labels = $$("[role='tab']", $("#panel-tab-reference").closest("[role='tablist']")).map((t) => text($(".label:not([aria-hidden])", t)));
-    expect(labels.join(" | ") === "Notation | Opening tree | Reference", "three panel tabs, got " + labels.join(" | "));
+    expect(labels.join(" | ") === "Notation | Opening tree | Reference | Plan explorer | Book", "five panel tabs, got " + labels.join(" | "));
     await wait(300);
     expect(!panels.isShowing("reference") && views === 0, "no Reference query while hidden, got " + views);
     rb("Reference").click();

@@ -31,7 +31,7 @@ use crate::{DbError, GameId};
 
 pub(crate) const LINKS_FILE: &str = "games.links";
 
-const MAGIC: &[u8; 8] = b"CHDBLNK1";
+pub(crate) const MAGIC: &[u8; 8] = b"CHDBLNK1";
 /// Version in the header. A newer one is refused by the link calls only:
 /// the database still opens, and a compaction leaves the file as it is.
 const VERSION: u32 = 1;
@@ -162,7 +162,7 @@ fn header(end: u64) -> [u8; HEADER as usize] {
 }
 
 /// The committed end in a links file's header, checked.
-fn read_header(file: &File, path: &Path) -> Result<u64, DbError> {
+pub(crate) fn read_header(file: &File, path: &Path) -> Result<u64, DbError> {
     let mut h = [0u8; 24];
     read_exact_at(file, &mut h, 0).map_err(|_| corrupt(path, "truncated header"))?;
     if &h[..8] != MAGIC {

@@ -9,12 +9,14 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use chess_core::material::{CountRange, MaterialPattern, MaterialQuery, SideMaterial, Span};
 use chess_core::position::parse_uci;
 use chess_core::shakmaty::{Chess, Position};
+use chess_db::plans::DEFAULT_PLAN_MOVES;
 use chess_db::{
     Database, HeaderQuery, NoProgress, ResultFilter, SortKey, SortSpec, build_sort, find_position, import_cb,
-    import_pgn, page_ids, position_tree, reference_lines, reference_overview, search_headers,
-    update_position_index,
+    import_pgn, page_ids, plan_games, plan_tree, position_tree, reference_lines, reference_overview,
+    search_headers, search_material, update_position_index,
 };
 
 fn peak_rss_mb() -> Option<f64> {
@@ -150,6 +152,39 @@ fn run(db_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         println!("{label:<14}{:.0} ms ({found} games)", t.elapsed().as_secs_f64() * 1e3);
     }
 
+    // Material search (SRCH-06): reads every game's moves.
+    {
+        let (one, two, any) = (CountRange::exactly(1), CountRange::exactly(2), CountRange::ANY);
+        let bare = SideMaterial::BARE_KING;
+        let rook = SideMaterial { rooks: one, ..bare };
+        for (label, white, black, at_end) in [
+            ("R+P vs R", SideMaterial { pawns: one, ..rook }, rook, false),
+            ("  at the end", SideMaterial { pawns: one, ..rook }, rook, true),
+            (
+                "2 minors vs R",
+                SideMaterial { minors: two, bishops: any, knights: any, pawns: any, ..bare },
+                SideMaterial { pawns: any, ..rook },
+                false,
+            ),
+            ("Q vs R+R", SideMaterial { queens: one, ..bare }, SideMaterial { rooks: two, ..bare }, false),
+            (
+                "3 queens",
+                SideMaterial { queens: CountRange::new(3, 9), ..Default::default() },
+                Default::default(),
+                false,
+            ),
+        ] {
+            let query = MaterialQuery {
+                pattern: MaterialPattern { white, black },
+                either_color: true,
+                span: Span { at_end, ..Span::default() },
+            };
+            let t = Instant::now();
+            let found = search_material(&db, &query, None, &NoProgress)?.len();
+            println!("material    {label:<14}{:.1} s ({found} games)", t.elapsed().as_secs_f64());
+        }
+    }
+
     let t = Instant::now();
     let summary = update_position_index(&db, &NoProgress)?;
     let size = db.lock().unwrap().positions().size_bytes();
@@ -210,6 +245,20 @@ fn run(db_path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             overview.total.games,
             lines.lines.len(),
             lines.main_line.map_or(0, |l| l.moves.len())
+        );
+        let t = Instant::now();
+        let plans = plan_tree(&db, &pos, &hits, DEFAULT_PLAN_MOVES, &NoProgress)?;
+        let counted = t.elapsed().as_secs_f64() * 1e3;
+        // The rarest plan listed takes the most reading to find games for.
+        let rarest = plans.white.iter().chain(&plans.black).min_by_key(|p| p.stats.games);
+        let t = Instant::now();
+        let games = match rarest {
+            Some(p) => plan_games(&db, &pos, &hits, DEFAULT_PLAN_MOVES, p.key, 100)?.len(),
+            None => 0,
+        };
+        println!(
+            "plans {label:<22} {counted:.0} ms, the rarest one's top {games} games {:.0} ms",
+            t.elapsed().as_secs_f64() * 1e3
         );
     }
 

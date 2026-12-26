@@ -10,6 +10,7 @@
   import { board as boardPrefs } from "../stores/board.svelte";
   import { game } from "../stores/game.svelte";
   import { training } from "../stores/training.svelte";
+  import { plans } from "../stores/plans.svelte";
   import PromotionPicker from "./PromotionPicker.svelte";
 
   // The colour here only fills a label; the CSS gives the arrow its own.
@@ -124,11 +125,13 @@
 
   // While the next-move picker is open, its moves show as arrows (the
   // highlighted one on top), over the opponent's threat (ENG-07) while the
-  // engine shows it. Auto shapes aren't part of the game's drawings.
+  // engine shows it. The route of the plan chosen in the Plan explorer
+  // (OPEN-16) is under both. Auto shapes aren't part of the game's drawings.
   $effect(() => {
     const branch = game.branch;
     const selected = game.branchSelected;
     const threat = analysis.threat?.line?.moves[0];
+    const route = plans.arrows;
     if (!cg) return;
     const arrow = (m: { uci: string }, brush: string): DrawShape => ({
       orig: m.uci.slice(0, 2) as Key,
@@ -149,7 +152,8 @@
       return;
     }
     const others = (branch ?? []).filter((_, i) => i !== selected);
-    const arrows = threat ? [arrow(threat, "threat")] : [];
+    const arrows = route.map(([orig, dest]) => ({ orig: orig as Key, dest: dest as Key, brush: "blue" }) as DrawShape);
+    if (threat) arrows.push(arrow(threat, "threat"));
     arrows.push(...others.map((m: NotationMoveDto) => arrow(m, "paleGrey")));
     if (branch?.[selected]) arrows.push(arrow(branch[selected], "blue"));
     cg.setAutoShapes(arrows);

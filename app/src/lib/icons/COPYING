@@ -6,14 +6,15 @@ lucide.ts
     licence, not deprecated; checked 2026-09-30). Only the icons the app
     uses are copied: the children of each icon's <svg> in
     package/icons/<name>.svg, unchanged. The icons are badge-alert,
-    bookmark, brain, check, chess-knight, chevron-down, clipboard, clipboard-copy,
-    clipboard-paste, clock, cloud-download, cog, copy, copy-x, cpu, crosshair, database, database-plus,
-    database-search, file-down, file-plus, file-up, folder-open, glasses,
-    graduation-cap, grid-3x3, history, hourglass, image,
-    layout-dashboard, library, life-buoy, list, mail, minus,
-    network, panel-right, radar, redo-2, rotate-ccw, save, save-plus, settings, settings-2,
-    star, target, undo-2, x and zap. Of these, check, chevron-down, clipboard,
-    crosshair, database, life-buoy and x are derived from the Feather project, under the
+    book, book-plus, bookmark, brain, check, chess-knight, chevron-down,
+    clipboard, clipboard-copy, clipboard-paste, clock, cloud-download, cog,
+    copy, copy-x, cpu, crosshair, database, database-plus, database-search,
+    file-down, file-plus, file-up, folder-open, glasses, graduation-cap,
+    grid-3x3, history, hourglass, image, layout-dashboard, library, life-buoy,
+    list, mail, minus, network, panel-right, radar, redo-2, rotate-ccw, save,
+    save-plus, settings, settings-2, shield-check, star, target, undo-2, x and
+    zap. Of these, check, chevron-down, clipboard, crosshair, database,
+    life-buoy and x are derived from the Feather project, under the
     MIT licence below. Both licences are compatible with the app's
     GPL-3.0-or-later.
 

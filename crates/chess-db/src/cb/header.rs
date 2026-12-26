@@ -114,6 +114,8 @@ pub struct GameRecord {
     pub white_elo: u16,
     pub black_elo: u16,
     pub eco: EcoOrChess960,
+    /// Medal bits, in the order of [`crate::Medal`] (GAME-11).
+    pub medals: u16,
     pub flags: u32,
     /// Full moves (not plies) in the main line, 0 for none. A longer game
     /// stores 255 or the count modulo 256, depending on the writer.
@@ -214,6 +216,7 @@ fn parse_record(b: &[u8; RECORD_SIZE as usize]) -> CbEntry {
             white_elo: be16(b, 0x1f),
             black_elo: be16(b, 0x21),
             eco: decode_eco(be16(b, 0x23)),
+            medals: be16(b, 0x25),
             flags: be32(b, 0x27),
             main_line_moves: b[0x2d],
         })

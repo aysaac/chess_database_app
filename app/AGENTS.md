@@ -92,9 +92,17 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   live buttons. Drivers look for ribbon buttons under `.ribbon > .groups`
   (by `aria-label`, which every ribbon button has); a plain
   `querySelectorAll("button")` also finds the copies, after the live ones.
-- **The Reference tab's lines job is quiet.** Its kind (`reference`) gets
-  no notice when done or cancelled (`jobs.svelte.ts`): the tab cancels it
-  whenever the board leaves the position, and shows its own progress.
+- **The Reference tab's lines job and the Plan explorer's are quiet.** Their
+  kinds (`reference`, `plans`) get no notice when done or cancelled
+  (`jobs.svelte.ts`), and each tab shows its own progress. Windows at the
+  same position share a job, so a tab whose board moves on calls
+  `jobs.leave(id)`, never `jobs.cancel`: Rust cancels it when the last one
+  leaves (`CountCache`). Every answer that names a job counts as one waiting,
+  also one that arrives too late to be used.
+- **An effect that reads `db.info?.handle` runs whenever `db.info` is
+  replaced** (a filter, a refresh), even with the same handle. Read it
+  through a `$derived`; `tree.referenceStamp` changes only with the games or
+  the index.
 
 ### Replay training (TRN-03)
 - **While `training.active`, the board and the arrow keys aren't the
@@ -116,6 +124,18 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   rather than showing other games. Each database's results in a sort order
   are made by `cross_sort`, as `sort_games` makes the list's; `cross_page`
   answers `notSorted` until then.
+
+### Dropping files (IO-09)
+- **Don't use HTML5 drag and drop, or turn `dragDropEnabled` off.** File
+  drops come as Tauri's drag-drop events (`fileDrop.svelte.ts`), which that
+  setting (on by default, in `tauri.conf.json` and for the editor windows)
+  sends; on Windows it also stops HTML5 drags in the page. Drags inside the
+  app are pointer events (QOL-04, UI-04), which it doesn't touch.
+- **Not every drag event is a file.** On Linux a link dragged within the
+  page arrives as a "path" (`https://…`), and on Windows text dragged after
+  a file drag arrives as a drop with no paths: `filePaths` drops both.
+- **The library window shows no notices** (`notices` only shows in the
+  editor's status bar), so what must be read there goes in a dialog.
 
 ### Svelte and CSS
 - **Svelte keeps whitespace between template nodes.** `NotationLine.svelte`

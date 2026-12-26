@@ -8,17 +8,19 @@
 //!   copied game has in the database it came from (see [`crate::uid`]).
 //! - `games.links`: games linked to Lichess study chapters (NET-13), by
 //!   permanent id; only once one was (see [`crate::links`]).
+//! - `games.medals`: games' medals (GAME-11), by permanent id; only once
+//!   one was given (see [`crate::medals`]).
 //! - `.lock`: held exclusively while the database is open (single writer).
 //! - Derived, rebuildable files: the position index and opening
 //!   classification (see [`crate::positions`]).
 //!
 //! Commit protocol (crash safety): blobs → fsync → names → fsync →
 //! permanent ids → fsync → origins of copies → fsync → links of games
-//! appended linked → fsync → their committed end → fsync → index records →
-//! fsync → committed count in the index header → fsync. On open, index
-//! records and ids beyond the committed count are truncated; unreferenced
-//! blob bytes, and origins and links of ids no game has, are harmless
-//! garbage.
+//! appended linked → fsync → their committed end → fsync → medals of games
+//! appended with some, likewise → index records → fsync → committed count
+//! in the index header → fsync. On open, index records and ids beyond the
+//! committed count are truncated; unreferenced blob bytes, and origins,
+//! links and medals of ids no game has, are harmless garbage.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -31,6 +33,7 @@ use crate::blob::{date_round_eco, decode_game, encode_game};
 use crate::bytes::u64_at;
 use crate::io::{read_exact_at, write_all_at};
 use crate::links::{LINKS_FILE, LinkedGame, Links, StudyLink, check_link};
+use crate::medals::{GameMedals, MEDALS_FILE, MEDALS_TAG, Medals};
 use crate::names::NameTable;
 use crate::positions::PositionIndex;
 use crate::record::{
@@ -47,24 +50,24 @@ pub const EXTENSION: &str = "chessdb";
 /// 3: every game has a permanent id in `games.ids` (an older version would
 /// add, compact or copy games without keeping them, so it must not open
 /// it either).
-const META_VERSION: u32 = 3;
+pub(crate) const META_VERSION: u32 = 3;
 /// Version in the headers of `games.idx` and `games.blob`.
-const FORMAT_VERSION: u32 = 1;
+pub(crate) const FORMAT_VERSION: u32 = 1;
 
-const IDX_MAGIC: &[u8; 8] = b"CHDBIDX1";
-const IDX_HEADER: u64 = 64;
-const IDX_COUNT_OFFSET: u64 = 16;
+pub(crate) const IDX_MAGIC: &[u8; 8] = b"CHDBIDX1";
+pub(crate) const IDX_HEADER: u64 = 64;
+pub(crate) const IDX_COUNT_OFFSET: u64 = 16;
 
-const BLOB_MAGIC: &[u8; 8] = b"CHDBBLOB";
-const BLOB_HEADER: u64 = 16;
+pub(crate) const BLOB_MAGIC: &[u8; 8] = b"CHDBBLOB";
+pub(crate) const BLOB_HEADER: u64 = 16;
 
-const META_FILE: &str = "db.meta";
-const IDX_FILE: &str = "games.idx";
-const BLOB_FILE: &str = "games.blob";
+pub(crate) const META_FILE: &str = "db.meta";
+pub(crate) const IDX_FILE: &str = "games.idx";
+pub(crate) const BLOB_FILE: &str = "games.blob";
 const LOCK_FILE: &str = ".lock";
 /// Present while a compaction swaps in its new files (see [`Database::compact`]).
-const COMPACT_MARKER: &str = "compact.commit";
-const NEW_SUFFIX: &str = ".new";
+pub(crate) const COMPACT_MARKER: &str = "compact.commit";
+pub(crate) const NEW_SUFFIX: &str = ".new";
 
 /// Which name table a field uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -75,7 +78,7 @@ pub enum NameKind {
     Annotator = 3,
 }
 
-const NAME_FILES: [&str; 4] = ["players.names", "events.names", "sites.names", "annotators.names"];
+pub(crate) const NAME_FILES: [&str; 4] = ["players.names", "events.names", "sites.names", "annotators.names"];
 
 /// A game list row, resolved from the index record without reading the blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +103,7 @@ pub struct GameRow {
     pub has_setup: bool,
     /// Opening from the classification (OPEN-11), when the index has it.
     pub opening: Option<&'static chess_core::openings::Opening>,
+    pub medals: Medals,
 }
 
 /// A game ready to be stored: encoded blob plus what the index record
@@ -115,35 +119,73 @@ pub struct PreparedGame {
     origin: Option<GameUid>,
     /// Its link to a study chapter (NET-13), committed with it.
     link: Option<Box<StudyLink>>,
+    /// Its medals (GAME-11), committed with it.
+    medals: Medals,
+}
+
+/// The record flags that say what a game holds.
+const CONTENT_FLAGS: u32 = FLAG_VARIATIONS | FLAG_COMMENTS | FLAG_ANNOTATIONS | FLAG_SETUP;
+
+fn content_flags(game: &Game) -> u32 {
+    let mut flags = 0;
+    if game.has_variations() {
+        flags |= FLAG_VARIATIONS;
+    }
+    if game.has_comments() {
+        flags |= FLAG_COMMENTS;
+    }
+    if game.setup.is_some() {
+        flags |= FLAG_SETUP;
+    }
+    if game.preorder().iter().any(|&id| {
+        let n = game.node(id);
+        !n.nags.is_empty() || !n.shapes.is_empty()
+    }) {
+        flags |= FLAG_ANNOTATIONS;
+    }
+    flags
+}
+
+fn plies_of(game: &Game) -> u16 {
+    game.mainline_len().min(u16::MAX as usize) as u16
+}
+
+/// `rec` with the fields its game's blob also tells (what the game holds,
+/// its length, date, round and ECO) as `game`, decoded from it, has them:
+/// what the record must be (DB-12).
+pub(crate) fn matching_record(rec: &IndexRecord, game: &Game) -> IndexRecord {
+    let (round, subround) = pack_round(&game.headers.round);
+    IndexRecord {
+        flags: rec.flags & !CONTENT_FLAGS | content_flags(game),
+        plies: plies_of(game),
+        date: pack_date(&game.headers.date),
+        round,
+        subround,
+        eco: pack_eco(&game.headers.eco),
+        ..*rec
+    }
 }
 
 impl PreparedGame {
+    /// A `Medals` tag that names medals (as exporting writes it, GAME-11)
+    /// becomes the game's medals rather than one of its tags.
     pub fn new(game: &Game) -> PreparedGame {
-        let mut flags = 0;
-        if game.has_variations() {
-            flags |= FLAG_VARIATIONS;
-        }
-        if game.has_comments() {
-            flags |= FLAG_COMMENTS;
-        }
-        if game.setup.is_some() {
-            flags |= FLAG_SETUP;
-        }
-        if game.preorder().iter().any(|&id| {
-            let n = game.node(id);
-            !n.nags.is_empty() || !n.shapes.is_empty()
-        }) {
-            flags |= FLAG_ANNOTATIONS;
+        let tagged = game.headers.get_extra(MEDALS_TAG).and_then(Medals::from_tag);
+        if let Some(medals) = tagged {
+            let mut game = game.clone();
+            game.headers.extra.retain(|(name, _)| name != MEDALS_TAG);
+            return PreparedGame::new(&game).with_medals(medals);
         }
         // Extra tags live in the blob only.
         let headers = Headers { extra: Vec::new(), ..game.headers.clone() };
         PreparedGame {
             headers,
-            flags,
-            plies: game.mainline_len().min(u16::MAX as usize) as u16,
+            flags: content_flags(game),
+            plies: plies_of(game),
             blob: encode_game(game),
             origin: None,
             link: None,
+            medals: Medals::NONE,
         }
     }
 
@@ -160,6 +202,11 @@ impl PreparedGame {
     /// ([`Database::read_prepared`]) has none.
     pub fn with_link(self, link: StudyLink) -> PreparedGame {
         PreparedGame { link: Some(Box::new(link)), ..self }
+    }
+
+    /// This game with these medals (GAME-11), instead of any it had.
+    pub fn with_medals(self, medals: Medals) -> PreparedGame {
+        PreparedGame { medals, ..self }
     }
 }
 
@@ -203,7 +250,8 @@ pub struct CompactSummary {
 /// files are incomplete and are deleted.
 fn recover_compaction(dir: &Path) -> Result<(), DbError> {
     let committed = dir.join(COMPACT_MARKER).exists();
-    let files = [IDX_FILE, BLOB_FILE, IDS_FILE, ORIGINS_FILE, LINKS_FILE].into_iter().chain(NAME_FILES);
+    let files =
+        [IDX_FILE, BLOB_FILE, IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE].into_iter().chain(NAME_FILES);
     for name in files {
         let new = dir.join(format!("{name}{NEW_SUFFIX}"));
         if new.exists() {
@@ -231,6 +279,8 @@ pub struct DbInfo {
     pub players: u32,
     pub events: u32,
     pub size_bytes: u64,
+    /// Games with medals (GAME-11).
+    pub medals: u32,
 }
 
 /// A database's game count and size on disk, read without opening it
@@ -256,6 +306,7 @@ pub struct Database {
     uid_index: Option<UidIndex>,
     /// Links to study chapters (NET-13), read on first use.
     links: Option<Links>,
+    medals: GameMedals,
     count: u32,
     blob_len: u64,
     sorts: HashMap<SortSpec, Arc<Vec<GameId>>>,
@@ -302,7 +353,7 @@ fn random_id() -> String {
 /// moment, so reopening it right after closing it could fail with `Locked`
 /// while an engine started (the `chess-app` tests did, 1 run in 2 at worst;
 /// `tests/lock_race.rs`). Unlocking releases it at once, copies or not.
-struct DirLock(File);
+pub(crate) struct DirLock(File);
 
 impl Drop for DirLock {
     fn drop(&mut self) {
@@ -311,7 +362,7 @@ impl Drop for DirLock {
     }
 }
 
-fn lock_dir(dir: &Path) -> Result<DirLock, DbError> {
+pub(crate) fn lock_dir(dir: &Path) -> Result<DirLock, DbError> {
     let lock =
         OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join(LOCK_FILE))?;
     match lock.try_lock() {
@@ -333,7 +384,7 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), DbError> {
     Ok(())
 }
 
-fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
+pub(crate) fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
     let mut h = Vec::with_capacity(size as usize);
     h.extend_from_slice(magic);
     h.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -346,7 +397,7 @@ fn header(magic: &[u8; 8], size: u64) -> Vec<u8> {
 
 /// The format version and id in `dir`'s `db.meta`, if it's a database this
 /// version can open.
-fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
+pub(crate) fn read_meta(dir: &Path) -> Result<(u32, String), DbError> {
     let meta =
         std::fs::read_to_string(dir.join(META_FILE)).map_err(|_| DbError::NotADatabase(dir.to_path_buf()))?;
     let mut lines = meta.lines();
@@ -369,7 +420,8 @@ fn committed_count(idx: &File) -> Result<(u32, u64), DbError> {
     let mut count_buf = [0u8; 8];
     read_exact_at(idx, &mut count_buf, IDX_COUNT_OFFSET)?;
     let count = u64_at(&count_buf, 0);
-    let expected_len = IDX_HEADER + count * RECORD_SIZE as u64;
+    // A damaged count can be anything.
+    let expected_len = count.saturating_mul(RECORD_SIZE as u64).saturating_add(IDX_HEADER);
     let idx_len = idx.metadata()?.len();
     if idx_len < expected_len {
         return Err(DbError::Corrupt(format!(
@@ -454,6 +506,7 @@ impl Database {
         let ids = IdsFile::create(&dir.join(IDS_FILE))?;
         let origins = Origins::create(&dir.join(ORIGINS_FILE))?;
         let positions = PositionIndex::open(&dir)?;
+        let medals = GameMedals::open(&dir.join(MEDALS_FILE));
         Ok(Database {
             dir,
             id,
@@ -465,6 +518,7 @@ impl Database {
             origins,
             uid_index: None,
             links: None,
+            medals,
             count: 0,
             blob_len: BLOB_HEADER,
             sorts: HashMap::new(),
@@ -501,7 +555,7 @@ impl Database {
             idx.set_len(expected_len)?;
         }
         let blob_len = blob.metadata()?.len();
-        for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE]) {
+        for name in NAME_FILES.into_iter().chain([IDS_FILE, ORIGINS_FILE, LINKS_FILE, MEDALS_FILE]) {
             // Left over from a rename interrupted before its swap.
             let _ = std::fs::remove_file(tmp_path(&dir.join(name)));
         }
@@ -521,11 +575,14 @@ impl Database {
             );
             IdsFile::write_fresh(&dir.join(IDS_FILE), count)?;
             Origins::write_empty(&dir.join(ORIGINS_FILE))?;
-            // Study links (NET-13) name the ids made before (a version 3
-            // database set back to 2 by hand): none of them is a game's now.
-            if dir.join(LINKS_FILE).exists() {
-                log::warn!("{}: its links to study chapters named the old ids: dropped", dir.display());
-                std::fs::remove_file(dir.join(LINKS_FILE))?;
+            // Study links (NET-13) and medals (GAME-11) name the ids made
+            // before (a version 3 database set back to 2 by hand): none of
+            // them is a game's now.
+            for (name, what) in [(LINKS_FILE, "links to study chapters"), (MEDALS_FILE, "medals")] {
+                if dir.join(name).exists() {
+                    log::warn!("{}: its {what} named the old ids: dropped", dir.display());
+                    std::fs::remove_file(dir.join(name))?;
+                }
             }
             write_atomic(&dir.join(META_FILE), format!("chessdb {META_VERSION}\nid {id}\n").as_bytes())?;
         }
@@ -538,6 +595,7 @@ impl Database {
             NameTable::open(&dir.join(NAME_FILES[3]))?,
         ];
         let positions = PositionIndex::open(&dir)?;
+        let medals = GameMedals::open(&dir.join(MEDALS_FILE));
         Ok(Database {
             dir,
             id,
@@ -549,6 +607,7 @@ impl Database {
             origins,
             uid_index: None,
             links: None,
+            medals,
             count,
             blob_len,
             sorts: HashMap::new(),
@@ -560,6 +619,13 @@ impl Database {
             name_counts: HashMap::new(),
             name_ranks: HashMap::new(),
         })
+    }
+
+    /// Whether the folder at `path` is a database, going by its `db.meta`
+    /// alone: also one of a version this app can't open, so opening it says
+    /// so. Safe for a database that's open.
+    pub fn is_database(path: &Path) -> bool {
+        !matches!(read_meta(path), Err(DbError::NotADatabase(_)))
     }
 
     /// The game count and size of the database at `path`, as
@@ -639,6 +705,7 @@ impl Database {
             players: self.names[NameKind::Player as usize].len() as u32 - 1,
             events: self.names[NameKind::Event as usize].len() as u32 - 1,
             size_bytes,
+            medals: self.medals.len() as u32,
         }
     }
 
@@ -707,6 +774,9 @@ impl Database {
         if !linked.is_empty() {
             self.check_chapters_free(linked.iter().map(|&(_, l)| (None, l)))?;
         }
+        if games.iter().any(|g| !g.medals.is_empty()) {
+            self.medals.check()?;
+        }
         let blobs: Vec<&[u8]> = games.iter().map(|g| g.blob.as_slice()).collect();
         let offsets = self.write_blobs(&blobs)?;
         let mut records = Vec::with_capacity(games.len() * RECORD_SIZE);
@@ -731,6 +801,13 @@ impl Database {
             let changes: Vec<_> = linked.iter().map(|&(i, l)| (uids[i], Some(l))).collect();
             self.commit_links(&changes)?;
         }
+        let medals: Vec<_> = games
+            .iter()
+            .zip(&uids)
+            .filter(|(g, _)| !g.medals.is_empty())
+            .map(|(g, u)| (*u, g.medals))
+            .collect();
+        self.medals.commit(&medals)?;
         write_all_at(&self.idx, &records, IDX_HEADER + u64::from(first) * RECORD_SIZE as u64)?;
         self.idx.sync_data()?;
         self.write_count(first + games.len() as u32)?;
@@ -751,7 +828,8 @@ impl Database {
     }
 
     /// Replaces a game: the new blob is appended and the record repointed.
-    /// The deleted flag is kept.
+    /// The deleted flag is kept, and so are its medals ([`medals`](Self::medals)):
+    /// a `Medals` tag in `game`, there since it was read from PGN, is dropped.
     pub fn replace(&mut self, id: GameId, game: &Game) -> Result<(), DbError> {
         let old = self.record(id)?;
         let prepared = PreparedGame::new(game);
@@ -770,6 +848,44 @@ impl Database {
         Ok(())
     }
 
+    /// Replaces games whose annotations changed (evaluations, symbols,
+    /// comments, variations, the annotator) but not their moves, in one
+    /// crash-safe commit: a batch analysis (ANL-03) stores many games one
+    /// after the other. Unlike [`replace`](Self::replace) it keeps the
+    /// position index's entries, and the sort orders unless a header they
+    /// sort by changed, so the list and the tree stay as fast while it runs.
+    /// Fails, writing nothing, if a game's main line is another one. Deleted
+    /// flags are kept.
+    pub fn replace_annotations(&mut self, games: &[(GameId, Game)]) -> Result<(), DbError> {
+        if games.is_empty() {
+            return Ok(());
+        }
+        let mut headers = false;
+        let mut writes = Vec::with_capacity(games.len());
+        for (id, game) in games {
+            let old = self.record(*id)?;
+            let prepared = PreparedGame::new(game);
+            if crate::blob::mainline(&self.blob_of(&old)?)? != crate::blob::mainline(&prepared.blob)? {
+                return Err(DbError::Invalid(format!("game {id}'s moves changed, not only its annotations")));
+            }
+            let mut rec = self.make_record(&prepared, 0);
+            rec.flags |= old.flags & FLAG_DELETED;
+            // No sort order depends on these.
+            headers |= old
+                != IndexRecord {
+                    blob_offset: old.blob_offset,
+                    blob_len: old.blob_len,
+                    flags: old.flags,
+                    annotator: old.annotator,
+                    ..rec
+                };
+            writes.push((*id, Some(prepared.blob), rec));
+        }
+        // An annotator's new name before the records that point at it.
+        self.flush_names()?;
+        self.write_records(&mut writes, headers)
+    }
+
     /// Rewrites games' index records, with a new blob for some, in one
     /// crash-safe commit: a kept duplicate taking the fields it lacks from
     /// its copies before they're deleted (DB-08). The new blobs are appended
@@ -782,6 +898,16 @@ impl Database {
     pub(crate) fn rewrite_records(
         &mut self,
         writes: &mut [(GameId, Option<Vec<u8>>, IndexRecord)],
+    ) -> Result<(), DbError> {
+        self.write_records(writes, true)
+    }
+
+    /// [`rewrite_records`](Self::rewrite_records); `headers`: whether a
+    /// header may change that a sort order depends on.
+    fn write_records(
+        &mut self,
+        writes: &mut [(GameId, Option<Vec<u8>>, IndexRecord)],
+        headers: bool,
     ) -> Result<(), DbError> {
         let mut dirty = Vec::new();
         for (id, _, rec) in writes.iter() {
@@ -804,7 +930,7 @@ impl Database {
         }
         // Before the records change (see `replace`).
         self.positions.mark_dirty_many(&dirty)?;
-        self.update_records(true, |db, tried| {
+        self.update_records(headers, |db, tried| {
             for (id, _, rec) in writes.iter() {
                 *tried += 1;
                 db.put_record(*id, rec)?;
@@ -1127,10 +1253,13 @@ impl Database {
         let new_ids = IdsFile::create(&new_path(IDS_FILE))?;
         let mut new_origins = None;
 
+        let mut new_medals = HashMap::new();
+
         let mut mapping = Vec::with_capacity(self.count as usize);
         let mut blob_len = BLOB_HEADER;
         let mut kept = 0u32;
         let mut start = 0;
+        let mut swap_medals = false;
         let result = (|| -> Result<(), DbError> {
             while start < self.count {
                 progress.check_cancelled()?;
@@ -1145,6 +1274,10 @@ impl Database {
                         continue;
                     }
                     out_uids.push(uid);
+                    let medals = self.medals.get(uid);
+                    if !medals.is_empty() {
+                        new_medals.insert(uid, medals);
+                    }
                     let mut blob = vec![0u8; r.blob_len as usize];
                     read_exact_at(&self.blob, &mut blob, r.blob_offset)?;
                     let mut n = *r;
@@ -1188,6 +1321,7 @@ impl Database {
             if links.is_some() {
                 self.links.as_ref().expect("read above").write_kept(&new_path(LINKS_FILE), kept)?;
             }
+            swap_medals = self.medals.write_kept(&new_path(MEDALS_FILE), &new_medals)?;
             Ok(())
         })();
         if let Err(e) = result {
@@ -1219,6 +1353,10 @@ impl Database {
             // Read again from the new file on next use.
             self.links = None;
             swapped.push(LINKS_FILE);
+        }
+        if swap_medals {
+            self.medals.replaced(new_medals);
+            swapped.push(MEDALS_FILE);
         }
         for name in swapped.into_iter().chain(NAME_FILES) {
             std::fs::rename(new_path(name), self.dir.join(name))?;
@@ -1467,6 +1605,59 @@ impl Database {
         Ok(out)
     }
 
+    // ---- medals (GAME-11) --------------------------------------------------
+
+    /// The medals of game `id`. They stay with it through edits, deletion,
+    /// undeletion and compactions.
+    pub fn medals(&self, id: GameId) -> Result<Medals, DbError> {
+        Ok(self.medals_of(id, 1)?.first().copied().unwrap_or_default())
+    }
+
+    /// The medals of games `start..start+len`, all of them games here. It
+    /// reads their permanent ids, unless no game has a medal.
+    pub(crate) fn medals_of(&self, start: GameId, len: u32) -> Result<Vec<Medals>, DbError> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let last = start.saturating_add(len - 1);
+        if last >= self.count {
+            return Err(DbError::NotFound(last));
+        }
+        if self.medals.is_empty() {
+            return Ok(vec![Medals::NONE; len as usize]);
+        }
+        Ok(self.ids.range(start, len)?.into_iter().map(|uid| self.medals.get(uid)).collect())
+    }
+
+    /// An error if `games.medals` can't be read (damaged, or a newer
+    /// version's): the games have no medals then, and can't get any.
+    pub(crate) fn check_medals(&self) -> Result<(), DbError> {
+        self.medals.check()
+    }
+
+    /// Gives games the medals `add` and takes `remove` from them, in one
+    /// crash-safe commit. Returns how many games changed. Nothing is written
+    /// if an id doesn't exist. The [`generation`](Self::generation) stays:
+    /// the games and all that is made from them are as they were.
+    pub fn change_medals(&mut self, ids: &[GameId], add: Medals, remove: Medals) -> Result<u32, DbError> {
+        if let Some(&bad) = ids.iter().find(|&&id| id >= self.count) {
+            return Err(DbError::NotFound(bad));
+        }
+        self.medals.check()?;
+        let mut changes = HashMap::new();
+        for &id in ids {
+            let uid = self.ids.get(id)?;
+            let old = self.medals.get(uid);
+            let new = old.without(remove).with(add);
+            if new != old {
+                changes.insert(uid, new);
+            }
+        }
+        let changes: Vec<(GameUid, Medals)> = changes.into_iter().collect();
+        self.medals.commit(&changes)?;
+        Ok(changes.len() as u32)
+    }
+
     /// Notes that game `id` is now also the game `origin` of another
     /// database: one made here and sent there (NET-03).
     pub fn set_origin(&mut self, id: GameId, origin: GameUid) -> Result<(), DbError> {
@@ -1517,6 +1708,89 @@ impl Database {
         Ok(entries.into_iter().filter_map(|(id, origin)| Some((origin, *slots.get(&id)?))).collect())
     }
 
+    // ---- integrity check and repair (DB-12, `crate::check`) ---------------
+
+    /// Bytes in `games.blob`, its header included.
+    pub(crate) fn blob_file_len(&self) -> u64 {
+        self.blob_len
+    }
+
+    /// The slots whose permanent id an earlier slot has too.
+    pub(crate) fn repeated_uids(&self) -> Result<Vec<GameId>, DbError> {
+        self.ids.index(self.count)?.repeated(|slot| self.ids.get(slot))
+    }
+
+    /// Gives games new permanent ids, in place of damaged or repeated ones.
+    /// Each is written whole, then all are synced.
+    pub(crate) fn renew_uids(&mut self, games: &[GameId]) -> Result<(), DbError> {
+        if let Some(&bad) = games.iter().find(|&&id| id >= self.count) {
+            return Err(DbError::NotFound(bad));
+        }
+        let new = mint(games.len())?;
+        self.uid_index = None;
+        for (&id, uid) in games.iter().zip(new) {
+            self.ids.put(id, &[uid])?;
+        }
+        self.ids.sync()?;
+        self.generation += 1;
+        Ok(())
+    }
+
+    /// Whether the map of permanent ids is in memory.
+    pub(crate) fn has_uid_index(&self) -> bool {
+        self.uid_index.is_some()
+    }
+
+    /// Frees the map of permanent ids (built again when it's needed).
+    pub(crate) fn drop_uid_index(&mut self) {
+        self.uid_index = None;
+    }
+
+    pub(crate) fn origins(&self) -> &Origins {
+        &self.origins
+    }
+
+    /// Drops the origins of ids no game has (temp file + rename). Returns
+    /// how many entries went.
+    pub(crate) fn drop_dangling_origins(&mut self) -> Result<u32, DbError> {
+        self.ensure_uid_index()?;
+        let path = self.dir.join(ORIGINS_FILE);
+        let tmp = tmp_path(&path);
+        let _ = std::fs::remove_file(&tmp);
+        let index = self.uid_index.as_ref().expect("just built");
+        let before = self.origins.len();
+        let kept =
+            self.origins.write_kept(&tmp, |uid| Ok(index.find(uid, |slot| self.ids.get(slot))?.is_some()))?;
+        let dropped = before - kept.len();
+        // The old file is closed before the new one replaces it (Windows).
+        self.origins = kept;
+        if let Err(e) = std::fs::rename(&tmp, &path) {
+            // Back to the table that's in place.
+            self.origins = Origins::open(&path)?;
+            return Err(e.into());
+        }
+        Ok(dropped)
+    }
+
+    /// The games `games.links` has a link for, whether they're here or not,
+    /// by id.
+    pub(crate) fn link_uids(&mut self) -> Result<Vec<GameUid>, DbError> {
+        let mut uids: Vec<GameUid> = self.links_loaded()?.all().map(|(u, _)| u).collect();
+        uids.sort_unstable();
+        Ok(uids)
+    }
+
+    /// Writes the name tables with damaged names again. Returns how many
+    /// names that was.
+    pub(crate) fn rewrite_damaged_names(&mut self) -> Result<u32, DbError> {
+        let mut n = 0;
+        for table in self.names.iter_mut().filter(|t| !t.damaged().is_empty()) {
+            n += table.damaged().len() as u32;
+            table.rewrite()?;
+        }
+        Ok(n)
+    }
+
     /// Per-game stats for every game, loaded on first use.
     pub fn game_stats(&mut self) -> Result<&[GameStat], DbError> {
         if self.stats.is_none() {
@@ -1545,6 +1819,11 @@ impl Database {
 
     /// The encoded game of a record already read.
     pub(crate) fn blob_of(&self, rec: &IndexRecord) -> Result<Vec<u8>, DbError> {
+        // Checked first: a damaged length could ask for gigabytes.
+        let end = rec.blob_offset.checked_add(u64::from(rec.blob_len));
+        if rec.blob_offset < BLOB_HEADER || end.is_none_or(|end| end > self.blob_len) {
+            return Err(DbError::Corrupt("a game's moves are outside games.blob".into()));
+        }
         let mut blob = vec![0u8; rec.blob_len as usize];
         read_exact_at(&self.blob, &mut blob, rec.blob_offset)?;
         Ok(blob)
@@ -1563,6 +1842,17 @@ impl Database {
         h.white_elo = (rec.white_elo != 0).then_some(rec.white_elo);
         h.black_elo = (rec.black_elo != 0).then_some(rec.black_elo);
         h.result = result_from_u8(rec.result);
+        Ok(game)
+    }
+
+    /// [`read_game`](Self::read_game), its medals (GAME-11) with it as a
+    /// `Medals` tag: the game as a PGN export writes it.
+    pub fn read_game_to_export(&self, id: GameId) -> Result<Game, DbError> {
+        let mut game = self.read_game(id)?;
+        let medals = self.medals(id)?;
+        if !medals.is_empty() {
+            game.headers.set(MEDALS_TAG, &medals.to_tag());
+        }
         Ok(game)
     }
 
@@ -1593,18 +1883,21 @@ impl Database {
             annotator: name(NameKind::Annotator, rec.annotator),
             extra: Vec::new(),
         };
-        let content = FLAG_VARIATIONS | FLAG_COMMENTS | FLAG_ANNOTATIONS | FLAG_SETUP;
-        // Not its origin nor its link: a copy is another game, linked to nothing.
+        // Not its origin nor its link: a copy is another game, linked to
+        // nothing. Its medals aren't in the record: `copy_games` adds them.
         Ok(PreparedGame {
             headers,
-            flags: rec.flags & content,
+            flags: rec.flags & CONTENT_FLAGS,
             plies: rec.plies,
             blob,
             origin: None,
             link: None,
+            medals: Medals::NONE,
         })
     }
 
+    /// The row of a record already read, without its medals (they need its
+    /// permanent id: [`row`](Self::row) and [`rows`](Self::rows) have them).
     pub fn row_from_record(&self, id: GameId, rec: &IndexRecord) -> GameRow {
         let player = &self.names[NameKind::Player as usize];
         GameRow {
@@ -1627,11 +1920,12 @@ impl Database {
             has_annotations: rec.flags & FLAG_ANNOTATIONS != 0,
             has_setup: rec.flags & FLAG_SETUP != 0,
             opening: chess_core::openings::by_id(self.positions.opening_of(id)),
+            medals: Medals::NONE,
         }
     }
 
     pub fn row(&self, id: GameId) -> Result<GameRow, DbError> {
-        Ok(self.row_from_record(id, &self.record(id)?))
+        Ok(GameRow { medals: self.medals(id)?, ..self.row_from_record(id, &self.record(id)?) })
     }
 
     /// Rows for arbitrary ids (e.g. a page of a sorted list).
@@ -1643,7 +1937,11 @@ impl Database {
             && ids.windows(2).all(|w| w[1] == w[0] + 1)
         {
             let recs = self.records(first, ids.len() as u32)?;
-            return Ok(recs.iter().zip(first..).map(|(r, id)| self.row_from_record(id, r)).collect());
+            let medals = self.medals_of(first, recs.len() as u32)?;
+            return Ok((first..)
+                .zip(recs.iter().zip(medals))
+                .map(|(id, (r, medals))| GameRow { medals, ..self.row_from_record(id, r) })
+                .collect());
         }
         ids.iter().map(|&id| self.row(id)).collect()
     }
@@ -2196,7 +2494,9 @@ mod tests {
 
         // It fails where opening fails.
         assert!(matches!(Database::summary(dir.path()), Err(DbError::NotADatabase(_))));
+        assert!(Database::is_database(&path) && !Database::is_database(dir.path()));
         std::fs::write(path.join(META_FILE), "chessdb 99\n").unwrap();
+        assert!(Database::is_database(&path), "a newer version is still a database");
         assert!(matches!(Database::summary(&path), Err(DbError::UnsupportedVersion(99))));
     }
 
@@ -2245,6 +2545,58 @@ mod tests {
         assert_eq!(db.record(0).unwrap(), rec);
         assert_eq!(db.set_deleted_many(&[0, 1], true).unwrap(), 2);
         assert!(db.game_stats().unwrap().iter().all(|s| s.deleted));
+    }
+
+    /// ANL-03: annotations are replaced several games at once, keeping the
+    /// sort orders and the position index, and only annotations.
+    #[test]
+    fn replacing_annotations_keeps_sorts_and_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::create(&dir.path().join("Notes")).unwrap();
+        for g in sample_games() {
+            db.append(&g).unwrap();
+        }
+        db.set_deleted(1, true).unwrap();
+        let spec = SortSpec::new(crate::SortKey::White, true);
+        db.store_sort(spec, Arc::new(vec![0, 1]));
+        let (generation, epoch) = (db.generation(), db.sort_epoch());
+
+        let annotated = |db: &Database, id| {
+            let mut g = db.read_game(id).unwrap();
+            let first = g.root().children[0];
+            g.node_mut(first).commands.push(("eval".into(), "0.3".into()));
+            g.headers.annotator = "Fake UCI".into();
+            (id, g)
+        };
+        let games = [annotated(&db, 0), annotated(&db, 1)];
+        db.replace_annotations(&games).unwrap();
+        assert!(db.has_sort(spec) && db.sort_epoch() == epoch && db.generation() == generation + 1);
+        assert!(db.record(1).unwrap().is_deleted(), "the deleted flag is kept");
+
+        // Other moves: refused, with nothing written, not even the game
+        // before it in the batch.
+        let before = db.record(0).unwrap();
+        let mut shorter = annotated(&db, 1);
+        let first = shorter.1.root().children[0];
+        shorter.1.node_mut(first).children.clear();
+        assert!(matches!(db.replace_annotations(&[annotated(&db, 0), shorter]), Err(DbError::Invalid(_))));
+        assert_eq!(db.record(0).unwrap(), before);
+
+        // A header the list sorts by: the sort orders go.
+        let mut other = db.read_game(1).unwrap();
+        other.headers.white_elo = Some(1234);
+        db.replace_annotations(&[(1, other)]).unwrap();
+        assert!(!db.has_sort(spec) && db.sort_epoch() > epoch);
+
+        // Still there after reopening.
+        let path = db.path().to_path_buf();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        for (id, game) in &games {
+            let read = db.read_game(*id).unwrap();
+            assert_eq!(read.headers.annotator, "Fake UCI");
+            assert_eq!(read.node(read.root().children[0]), game.node(game.root().children[0]));
+        }
     }
 
     #[test]
