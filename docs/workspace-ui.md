@@ -106,9 +106,11 @@ Reference.
   stays active. This replaces `tree.visible`; the `treeVisible` pref maps to
   "Opening tree tab active", so session restore (QOL-01) keeps working.
 - **Remembered:** the active tab is saved as part of the layout pref (below).
-- **Keyboard:** follow the WAI-ARIA tabs pattern (`role="tablist"`, `tab`,
-  `tabpanel`; ←/→ move between tabs, plus Home/End). Arrow keys still step
-  through the game when focus isn't in the tab strip. No new global
+- **Keyboard:** `role="tablist"`, `tab` and `tabpanel`, but not the WAI-ARIA
+  arrow keys: ←/→ and Home/End step through the game even with the focus in
+  a tab strip (panels, open games, lists) or a ribbon menu, and never change
+  the tab or the menu item (the user's choice). Tab moves the focus and
+  Enter picks. No new global
   shortcut is needed. If you add one, note that Ctrl+Tab already switches
   game tabs.
 - **Naming:** these are *panel tabs*. The tabs above the board
