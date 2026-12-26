@@ -49,7 +49,11 @@ pub struct TbMoveDto {
     pub dtz: Option<i32>,
     /// Plies to mate, signed the same way.
     pub dtm: Option<i32>,
+    /// `dtz` is a rounded figure, not an exact one.
+    pub dtz_rounded: bool,
     pub zeroing: bool,
+    /// The move mates.
+    pub checkmate: bool,
 }
 
 impl From<&TbMove> for TbMoveDto {
@@ -60,7 +64,9 @@ impl From<&TbMove> for TbMoveDto {
             category: m.category.into(),
             dtz: m.dtz,
             dtm: m.dtm,
+            dtz_rounded: m.dtz_rounded,
             zeroing: m.zeroing,
+            checkmate: m.checkmate,
         }
     }
 }
@@ -73,6 +79,8 @@ pub struct TbPositionDto {
     pub category: TbCategoryDto,
     pub dtz: Option<i32>,
     pub dtm: Option<i32>,
+    /// `dtz` is a rounded figure, not an exact one.
+    pub dtz_rounded: bool,
     pub checkmate: bool,
     pub stalemate: bool,
     pub insufficient_material: bool,
@@ -86,6 +94,7 @@ impl From<&TbPosition> for TbPositionDto {
             category: p.category.into(),
             dtz: p.dtz,
             dtm: p.dtm,
+            dtz_rounded: p.dtz_rounded,
             checkmate: p.checkmate,
             stalemate: p.stalemate,
             insufficient_material: p.insufficient_material,

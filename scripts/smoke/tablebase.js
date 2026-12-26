@@ -1,6 +1,7 @@
 // Smoke-test driver for the online tablebase panel (NET-07), against the
 // stand-in server (crates/chess-net/examples/tablebase_standin.rs), which the
 // app is pointed at with CHESSDB_TABLEBASE_URL (see scripts/smoke/README.md):
+// (started with `--delay 800`, so answers are slow and stale ones are visible)
 // the Tablebase tab added from the ribbon, nothing asked while it's hidden, a
 // won position (result, DTZ/DTM, each move's result for the mover), a click
 // playing a move, a drawn position, a position with too many pieces (no
@@ -42,6 +43,11 @@
 
   const KRK = "8/8/8/8/8/k7/8/K1R5 w - - 0 1";
   const KPK = "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1";
+  const LOSS = "8/8/8/8/8/k7/8/K1R5 b - - 0 1";
+  const CURSED = "8/8/8/8/1p2P3/4P3/1k6/3K4 w - - 0 1";
+  const MATING = "k7/8/1K6/8/8/8/8/7R w - - 0 1";
+  const MATED = "k6R/8/1K6/8/8/8/8/8 b - - 0 1";
+  const ROUNDED = "6N1/5KR1/2n5/8/8/8/2n5/1k6 w - - 0 1";
   const panel = () => document.querySelector("#panel-tablebase");
   const text = () => panel().textContent.replace(/\s+/g, " ");
   const rows = () =>
@@ -68,7 +74,7 @@
     expect(button(), "a Tablebase button in the ribbon");
     button().click();
     await until(() => panels.isShowing("tablebase"), "the Tablebase tab showing");
-    await until(() => text().includes("Win for White"), "a win for White, got " + text());
+    await until(() => text().includes("Win for White"), "a win for White, got " + text() + " (lookups " + lookups + ", showing " + panels.isShowing("tablebase") + ", " + JSON.stringify(tablebase.current) + ")");
     expect(lookups === 1, "one lookup, got " + lookups);
     expect(text().includes("DTZ 15") && text().includes("DTM 15"), "DTZ and DTM, got " + text());
     expect(rows().startsWith("♖b1 Win 14 14 | "), "Rb1 first, a win for the mover, got " + rows());
@@ -79,17 +85,21 @@
     panel().querySelector("button.move").click();
     await until(() => game.view.cursorPath.length === 1, "a click plays Rb1");
     // Black to move: a loss for Black, as the stand-in doesn't know the
-    // position after Rb1 (a refusal, said in the panel with a way to retry).
+    // position after Rb1 (a refusal, said in the panel; a refused position isn't worth trying again).
     await until(() => panel().querySelector("[role='alert']"), "the refusal said, got " + text());
-    expect(panel().querySelector("[role='alert'] button")?.textContent === "Try again", "a Try again button");
+    expect(!panel().querySelector("[role='alert'] button"), "no Try again for a position the server refuses");
     await shot("t02-error");
 
-    // Back to the start: answered again, from the app's cache (no request).
-    const before = (await invoke("dev_log", { message: "cache check" }), lookups);
+    // A position seen before comes from the app's cache: no slow request.
     await game.newGame(KPK);
-    await until(() => text().includes("Draw for White"), "a draw, got " + text());
+    await until(() => text().includes("Draw for White"), "a draw, got " + text(), 8000);
     expect(rows().includes("e3 Draw"), "the draw's moves, got " + rows());
     await shot("t03-draw");
+    const t0 = performance.now();
+    await game.newGame(KRK);
+    await until(() => text().includes("Win for White"), "the win again, got " + text());
+    const took = performance.now() - t0;
+    expect(took < 700, "the cached win needs no server round trip (800 ms), took " + Math.round(took));
 
     // Too many pieces: the tab says so, and nothing is asked.
     const asked = lookups;
@@ -98,18 +108,39 @@
     expect(lookups === asked + 1, "the panel asks the app, which asks no one");
     await shot("t04-too-many");
 
-    // Stale answers: two quick moves, the panel shows the last one's position.
+    // Stale answers. The board shows A's answer, steps to B (its slow answer
+    // is on its way) and back to A: B's answer must not replace A's.
+    await game.newGame(LOSS);
+    await until(() => text().includes("Loss for Black"), "A's answer, got " + text(), 8000);
+    await game.newGame(CURSED);
+    await wait(500);
+    await game.newGame(LOSS);
+    await wait(3000);
+    expect(text().includes("Loss for Black"), "A's answer stays after B's arrived, got " + text());
+    expect(tablebase.current?.fen === game.view.fen, "the answer is for the board's position");
+    // Two quick moves: the panel shows the last one's position.
     await game.newGame(KRK);
     await game.newGame(KPK);
     await until(() => text().includes("Draw for White"), "the newest position's answer, got " + text());
     await wait(500);
-    expect(tablebase.current?.fen === game.view.fen, "the answer is for the board's position");
     expect(!text().includes("Win for"), "no answer for an old position");
+
+    // A cursed win, and the distances: a mate, a mated position, a rounded DTZ.
+    await game.newGame(CURSED);
+    await until(() => text().includes("Cursed win for White"), "a cursed win, got " + text(), 8000);
+    await game.newGame(MATING);
+    await until(() => text().includes("Win for White"), "the mating position, got " + text(), 8000);
+    expect(rows().includes("Mate"), "the mating move says Mate, got " + rows());
+    await game.newGame(MATED);
+    await until(() => text().includes("Checkmate"), "a mated position, got " + text(), 8000);
+    expect(!text().includes("DTZ") && !text().includes("DTM"), "no distances once mated, got " + text());
+    await game.newGame(ROUNDED);
+    await until(() => text().includes("DTZ ≈484"), "a rounded DTZ, got " + text(), 8000);
+    await shot("t06-rounded");
 
     // The tab survives light mode.
     document.documentElement.dataset.theme = "light";
     await shot("t05-light");
-    void before;
     void notices;
     void ROOT;
     void OUT;

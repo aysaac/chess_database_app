@@ -7,7 +7,7 @@ mod standin;
 use std::time::Duration;
 
 use chess_net::tablebase::{MAX_PIECES, Tablebase, TbCategory, TbError};
-use standin::{KPK_FEN, KRK_FEN};
+use standin::{BARE_FEN, CURSED_FEN, KPK_FEN, KRK_FEN, LOSS_FEN, MATED_FEN, MATING_FEN, ROUNDED_FEN};
 
 fn pair() -> (standin::Tablebase, Tablebase) {
     let server = standin::Tablebase::start(0);
@@ -132,4 +132,109 @@ fn an_unreachable_server_is_said_so() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let tb = Tablebase::with_base(&format!("http://127.0.0.1:{port}"));
     assert!(matches!(tb.lookup(KRK_FEN), Err(TbError::Unreachable(_))));
+}
+
+#[test]
+fn a_losing_side_to_move_sees_its_moves_as_losses_with_negative_distances() {
+    let (_server, tb) = pair();
+    let p = tb.lookup(LOSS_FEN).unwrap();
+    assert_eq!(p.category, TbCategory::Loss);
+    assert_eq!((p.dtz, p.dtm), (Some(-22), Some(-22)));
+    // The server rates each move for the side that replies (a win).
+    assert!(!p.moves.is_empty());
+    for m in &p.moves {
+        assert_eq!(m.category, TbCategory::Loss, "{}", m.san);
+        assert!(m.dtz.is_some_and(|d| d < 0) && m.dtm.is_some_and(|d| d < 0), "{}", m.san);
+    }
+    let kb3 = p.moves.iter().find(|m| m.san == "Kb3").unwrap();
+    assert_eq!((kb3.dtz, kb3.dtm), (Some(-21), Some(-21)));
+}
+
+#[test]
+fn cursed_wins_and_blessed_losses_flip_into_each_other() {
+    let (_server, tb) = pair();
+    let p = tb.lookup(CURSED_FEN).unwrap();
+    assert_eq!(p.category, TbCategory::CursedWin);
+    let e5 = p.moves.iter().find(|m| m.san == "e5").unwrap();
+    // The server calls the reply's position a blessed loss: for White it's a cursed win.
+    assert_eq!(e5.category, TbCategory::CursedWin);
+    assert_eq!((e5.dtz, e5.dtm), (Some(102), Some(252)));
+    assert!(p.moves.iter().any(|m| m.category == TbCategory::Draw));
+}
+
+#[test]
+fn a_mating_move_and_a_mated_position() {
+    let (_server, tb) = pair();
+    let p = tb.lookup(MATING_FEN).unwrap();
+    assert_eq!(p.category, TbCategory::Win);
+    let mate = p.moves.iter().find(|m| m.san == "Rh8#").unwrap();
+    assert!(mate.checkmate);
+    assert_eq!((mate.category, mate.dtz, mate.dtm), (TbCategory::Win, Some(1), None));
+    assert!(p.moves.iter().filter(|m| m.checkmate).count() == 1);
+
+    let p = tb.lookup(MATED_FEN).unwrap();
+    assert!(p.checkmate && p.moves.is_empty());
+    assert_eq!((p.category, p.dtm), (TbCategory::Loss, None));
+}
+
+#[test]
+fn a_rounded_dtz_is_marked_and_an_exact_one_isnt() {
+    let (_server, tb) = pair();
+    let p = tb.lookup(ROUNDED_FEN).unwrap();
+    assert_eq!((p.dtz, p.dtz_rounded), (Some(484), true));
+    let first = &p.moves[0];
+    assert_eq!((first.san.as_str(), first.dtz, first.dtz_rounded), ("Ke6", Some(483), true));
+    let draw = p.moves.iter().find(|m| m.category == TbCategory::Draw).unwrap();
+    assert!(!draw.dtz_rounded);
+    assert!(!tb.lookup(KRK_FEN).unwrap().dtz_rounded);
+}
+
+#[test]
+fn bare_kings_are_insufficient_material() {
+    let (_server, tb) = pair();
+    let p = tb.lookup(BARE_FEN).unwrap();
+    assert!(p.insufficient_material);
+    assert_eq!(p.category, TbCategory::Draw);
+}
+
+#[test]
+fn another_halfmove_clock_is_another_question() {
+    let (server, tb) = pair();
+    // The 50-move counter decides cursed wins, so it's part of the key.
+    tb.lookup(KRK_FEN).unwrap();
+    assert_eq!(server.requests().len(), 1);
+    // The stand-in only knows clock 0, so this one is refused, but it was asked.
+    assert!(tb.lookup("8/8/8/8/8/k7/8/K1R5 w - - 12 40").is_err());
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn a_huge_retry_after_is_capped_and_doesnt_panic() {
+    let (server, tb) = pair();
+    {
+        let mut st = server.state.lock().unwrap();
+        st.rate_limit = 1;
+        st.retry_after = Some(u64::MAX);
+    }
+    assert_eq!(tb.lookup(KRK_FEN), Err(TbError::RateLimited(3600)));
+    match tb.lookup(KPK_FEN) {
+        Err(TbError::RateLimited(s)) => assert!((3599..=3601).contains(&s), "{s}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn lookups_that_come_together_ask_once() {
+    let (server, tb) = pair();
+    server.state.lock().unwrap().delay = Duration::from_millis(200);
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let tb = tb.clone();
+            std::thread::spawn(move || tb.lookup(KRK_FEN).unwrap().category)
+        })
+        .collect();
+    for t in threads {
+        assert_eq!(t.join().unwrap(), TbCategory::Win);
+    }
+    assert_eq!(server.requests().len(), 1);
 }

@@ -1,7 +1,7 @@
 //! A server standing in for Lichess's tablebase (NET-07), for
 //! `tests/tablebase.rs` and, through `examples/tablebase_standin.rs`, for
 //! smoke runs of the app. It answers `GET /standard?fen=` like
-//! tablebase.lichess.ovh does (the two positions it knows were answered by
+//! tablebase.lichess.ovh does (the positions it knows were answered by
 //! the real server, kept as they came, 2026-12-25) and logs every request.
 //! `rate_limit` makes the next requests 429 (with a `Retry-After` of
 //! `retry_after` seconds if set), `fail` the next one a 500, and `delay`
@@ -14,12 +14,34 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// White to move: a rook up, `Rb1` to mate in 15 plies.
+/// White to move: a rook up, `Rb1` to mate in 14 plies.
 pub const KRK_FEN: &str = "8/8/8/8/8/k7/8/K1R5 w - - 0 1";
-const KRK: &str = include_str!("tablebase_krk.json");
 /// White to move: a drawn king and pawn endgame.
 pub const KPK_FEN: &str = "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1";
-const KPK: &str = include_str!("tablebase_kpk.json");
+/// The same as `KRK_FEN` with Black to move: a loss for the side to move.
+pub const LOSS_FEN: &str = "8/8/8/8/8/k7/8/K1R5 b - - 0 1";
+/// White to move: a win the 50-move rule frustrates (cursed), with a blessed loss for Black.
+pub const CURSED_FEN: &str = "8/8/8/8/1p2P3/4P3/1k6/3K4 w - - 0 1";
+/// White to move: `Rh8#` mates.
+pub const MATING_FEN: &str = "k7/8/1K6/8/8/8/8/7R w - - 0 1";
+/// Black is mated.
+pub const MATED_FEN: &str = "k6R/8/1K6/8/8/8/8/8 b - - 0 1";
+/// A won position whose DTZ the server only rounds (`precise_dtz` null).
+pub const ROUNDED_FEN: &str = "6N1/5KR1/2n5/8/8/8/2n5/1k6 w - - 0 1";
+/// Two bare kings.
+pub const BARE_FEN: &str = "8/8/8/8/8/k7/8/K7 w - - 0 1";
+
+/// The positions it knows, with the real answers.
+const KNOWN: [(&str, &str); 8] = [
+    (KRK_FEN, include_str!("tablebase_krk.json")),
+    (KPK_FEN, include_str!("tablebase_kpk.json")),
+    (LOSS_FEN, include_str!("tablebase_loss.json")),
+    (CURSED_FEN, include_str!("tablebase_cursed.json")),
+    (MATING_FEN, include_str!("tablebase_mating.json")),
+    (MATED_FEN, include_str!("tablebase_mated.json")),
+    (ROUNDED_FEN, include_str!("tablebase_rounded.json")),
+    (BARE_FEN, include_str!("tablebase_bare.json")),
+];
 
 #[derive(Default)]
 pub struct State {
@@ -58,7 +80,7 @@ fn decode(s: &str) -> String {
 }
 
 fn key(fen: &str) -> String {
-    fen.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+    fen.split_whitespace().take(5).collect::<Vec<_>>().join(" ")
 }
 
 impl Tablebase {
@@ -122,12 +144,11 @@ fn answer(mut out: TcpStream, state: &Mutex<State>) {
                 .split_once("?fen=")
                 .map(|(_, q)| decode(q.split('&').next().unwrap_or("")))
                 .unwrap_or_default();
-            if target.starts_with("/standard") && key(&fen) == key(KRK_FEN) {
-                ("200 OK", String::new(), KRK.to_owned())
-            } else if target.starts_with("/standard") && key(&fen) == key(KPK_FEN) {
-                ("200 OK", String::new(), KPK.to_owned())
-            } else {
-                ("400 Bad Request", String::new(), "illegal position".to_owned())
+            match KNOWN.iter().find(|(f, _)| key(f) == key(&fen)) {
+                Some((_, body)) if target.starts_with("/standard") => {
+                    ("200 OK", String::new(), (*body).to_owned())
+                }
+                _ => ("400 Bad Request", String::new(), "illegal position".to_owned()),
             }
         }
     };

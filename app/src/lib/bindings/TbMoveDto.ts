@@ -12,4 +12,12 @@ dtz: number | null,
 /**
  * Plies to mate, signed the same way.
  */
-dtm: number | null, zeroing: boolean, };
+dtm: number | null, 
+/**
+ * `dtz` is a rounded figure, not an exact one.
+ */
+dtzRounded: boolean, zeroing: boolean, 
+/**
+ * The move mates.
+ */
+checkmate: boolean, };

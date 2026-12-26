@@ -5,7 +5,11 @@ import type { TbMoveDto } from "./TbMoveDto";
 /**
  * The tablebase's answer for a position, for the side to move.
  */
-export type TbPositionDto = { category: TbCategoryDto, dtz: number | null, dtm: number | null, checkmate: boolean, stalemate: boolean, insufficientMaterial: boolean, 
+export type TbPositionDto = { category: TbCategoryDto, dtz: number | null, dtm: number | null, 
+/**
+ * `dtz` is a rounded figure, not an exact one.
+ */
+dtzRounded: boolean, checkmate: boolean, stalemate: boolean, insufficientMaterial: boolean, 
 /**
  * The best moves first.
  */

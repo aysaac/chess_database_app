@@ -34,6 +34,8 @@ const CACHE_SIZE: usize = 256;
 /// How long a client that got a 429 without a `Retry-After` stays quiet;
 /// Lichess asks for a minute.
 const DEFAULT_WAIT: Duration = Duration::from_secs(60);
+/// The longest a `Retry-After` is believed.
+const MAX_WAIT: Duration = Duration::from_secs(3600);
 /// The longest an answer can be (a position has at most 218 moves).
 const BODY_LIMIT: u64 = 2 << 20;
 
@@ -63,8 +65,9 @@ pub enum TbCategory {
     /// Lost, but the 50-move rule saves the side from it.
     BlessedLoss,
     Loss,
-    /// Won or drawn, depending on how the 50-move counter stands (the
-    /// server is sure of the result only without it).
+    /// A win the 50-move rule may frustrate: the server is sure of the win
+    /// only without the rule, or knows only the distance to conversion
+    /// (Lichess's `maybe-win` and `syzygy-win`).
     MaybeWin,
     MaybeLoss,
     Unknown,
@@ -85,17 +88,18 @@ impl TbCategory {
         }
     }
 
-    /// From the server's name for it (`syzygy-win` is a win known from the
-    /// Syzygy tables only; here it's a win).
+    /// From the server's name for it. `syzygy-win` and `syzygy-loss` are
+    /// ambiguous results too (lila-tablebase's `MaybeWin` and `MaybeLoss`:
+    /// the 50-move rule may frustrate them), not certain ones.
     pub fn from_lichess(name: &str) -> TbCategory {
         match name {
-            "win" | "syzygy-win" => TbCategory::Win,
+            "win" => TbCategory::Win,
             "cursed-win" => TbCategory::CursedWin,
             "draw" => TbCategory::Draw,
             "blessed-loss" => TbCategory::BlessedLoss,
-            "loss" | "syzygy-loss" => TbCategory::Loss,
-            "maybe-win" => TbCategory::MaybeWin,
-            "maybe-loss" => TbCategory::MaybeLoss,
+            "loss" => TbCategory::Loss,
+            "maybe-win" | "syzygy-win" => TbCategory::MaybeWin,
+            "maybe-loss" | "syzygy-loss" => TbCategory::MaybeLoss,
             _ => TbCategory::Unknown,
         }
     }
@@ -126,8 +130,12 @@ pub struct TbMove {
     pub dtz: Option<i32>,
     /// Plies to mate, signed the same way.
     pub dtm: Option<i32>,
+    /// `dtz` is a rounded figure (the server has no exact one).
+    pub dtz_rounded: bool,
     /// The move captures or moves a pawn (resets the 50-move counter).
     pub zeroing: bool,
+    /// The move mates (its distances are then none or 1).
+    pub checkmate: bool,
 }
 
 /// What a tablebase says of a position, from the side to move.
@@ -136,6 +144,8 @@ pub struct TbPosition {
     pub category: TbCategory,
     pub dtz: Option<i32>,
     pub dtm: Option<i32>,
+    /// `dtz` is a rounded figure (the server has no exact one).
+    pub dtz_rounded: bool,
     pub checkmate: bool,
     pub stalemate: bool,
     pub insufficient_material: bool,
@@ -160,6 +170,8 @@ struct Answer {
     #[serde(default)]
     dtz: Option<i32>,
     #[serde(default)]
+    precise_dtz: Option<i32>,
+    #[serde(default)]
     dtm: Option<i32>,
     #[serde(default)]
     checkmate: bool,
@@ -179,9 +191,13 @@ struct AnswerMove {
     #[serde(default)]
     dtz: Option<i32>,
     #[serde(default)]
+    precise_dtz: Option<i32>,
+    #[serde(default)]
     dtm: Option<i32>,
     #[serde(default)]
     zeroing: bool,
+    #[serde(default)]
+    checkmate: bool,
 }
 
 impl Answer {
@@ -192,6 +208,7 @@ impl Answer {
             category: TbCategory::from_lichess(&self.category),
             dtz: self.dtz,
             dtm: self.dtm,
+            dtz_rounded: self.dtz.is_some() && self.precise_dtz.is_none(),
             checkmate: self.checkmate,
             stalemate: self.stalemate,
             insufficient_material: self.insufficient_material,
@@ -204,7 +221,9 @@ impl Answer {
                     category: TbCategory::from_lichess(&m.category).flipped(),
                     dtz: m.dtz.map(|d| -d),
                     dtm: m.dtm.map(|d| -d),
+                    dtz_rounded: m.dtz.is_some() && m.precise_dtz.is_none(),
                     zeroing: m.zeroing,
+                    checkmate: m.checkmate,
                 })
                 .collect(),
         }
@@ -226,6 +245,9 @@ pub struct Tablebase {
     agent: Agent,
     base: String,
     memory: Arc<Mutex<Memory>>,
+    /// One request at a time: lookups that come together wait their turn
+    /// and then find the answer of the one before them in the cache.
+    gate: Arc<Mutex<()>>,
     default_wait: Duration,
 }
 
@@ -255,6 +277,7 @@ impl Tablebase {
             agent,
             base: base.trim_end_matches('/').to_owned(),
             memory: Arc::default(),
+            gate: Arc::default(),
             default_wait: DEFAULT_WAIT,
         }
     }
@@ -285,17 +308,13 @@ impl Tablebase {
             return Err(TbError::TooManyPieces(pieces));
         }
         let key = position_key(fen);
-        {
-            let memory = self.memory();
-            if let Some(hit) = memory.answers.get(&key) {
-                return Ok(hit.clone());
-            }
-            if let Some(until) = memory.quiet_until {
-                let left = until.saturating_duration_since(Instant::now());
-                if !left.is_zero() {
-                    return Err(TbError::RateLimited(left.as_secs() + 1));
-                }
-            }
+        if let Some(done) = self.cached_or_quiet(&key) {
+            return done;
+        }
+        let _turn = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        // Whoever had the turn before may have asked for this, or been told to wait.
+        if let Some(done) = self.cached_or_quiet(&key) {
+            return done;
         }
         let found = self.fetch(fen)?;
         let mut memory = self.memory();
@@ -308,6 +327,17 @@ impl Tablebase {
             }
         }
         Ok(found)
+    }
+
+    /// The answer kept for `key`, or the refusal to ask while a 429's wait
+    /// lasts; none when a request is due.
+    fn cached_or_quiet(&self, key: &str) -> Option<Result<TbPosition, TbError>> {
+        let memory = self.memory();
+        if let Some(hit) = memory.answers.get(key) {
+            return Some(Ok(hit.clone()));
+        }
+        let left = memory.quiet_until?.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| Err(TbError::RateLimited(left.as_secs() + 1)))
     }
 
     fn fetch(&self, fen: &str) -> Result<TbPosition, TbError> {
@@ -329,7 +359,11 @@ impl Tablebase {
                     .and_then(|v| v.trim().parse::<u64>().ok())
                     .map(Duration::from_secs)
                     .unwrap_or(self.default_wait);
-                self.memory().quiet_until = Some(Instant::now() + wait);
+                // A huge `Retry-After` is capped, and a later wait is never cut short.
+                let wait = wait.min(MAX_WAIT);
+                let until = Instant::now().checked_add(wait);
+                let mut memory = self.memory();
+                memory.quiet_until = memory.quiet_until.into_iter().chain(until).max();
                 return Err(TbError::RateLimited(wait.as_secs().max(1)));
             }
             400 => return Err(TbError::BadFen(fen.to_owned())),
@@ -373,6 +407,12 @@ mod tests {
             assert_eq!(TbCategory::from_lichess(c.name()), c);
         }
         assert_eq!(TbCategory::Win.flipped(), TbCategory::Loss);
+    }
+
+    #[test]
+    fn syzygy_results_are_ambiguous_ones() {
+        assert_eq!(TbCategory::from_lichess("syzygy-win"), TbCategory::MaybeWin);
+        assert_eq!(TbCategory::from_lichess("syzygy-loss"), TbCategory::MaybeLoss);
     }
 
     #[test]

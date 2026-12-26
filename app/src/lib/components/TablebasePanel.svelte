@@ -9,16 +9,22 @@
   import { tablebase } from "../stores/tablebase.svelte";
 
   // Only while the tab is showing (UI-19): look up when it's shown, then
-  // again when the position changes.
+  // again when the position changes. The wait lets a quick run through
+  // moves settle before anything is asked.
+  // The position as a string of its own: a new view of the same position
+  // (any update of the game) must not restart the wait.
+  const fen = $derived(game.view?.fen);
   $effect(() => {
     if (!panels.isShowing("tablebase")) return;
-    void game.view?.fen;
-    const t = setTimeout(() => tablebase.refresh(), 30);
+    void fen;
+    const t = setTimeout(() => tablebase.refresh(), 200);
     return () => clearTimeout(t);
   });
 
   const data = $derived(tablebase.current);
   const position = $derived(data?.position ?? null);
+  /** Whether the game goes on: distances mean nothing once it's mated, stalemated or can't be won. */
+  const over = $derived(!(position?.checkmate || position?.stalemate || position?.insufficientMaterial));
   const side = $derived(game.view?.fen.split(" ")[1] === "b" ? "Black" : "White");
 
   const LABELS: Record<TbCategoryDto, string> = {
@@ -46,14 +52,17 @@
 
   /** Plies as the panel shows them: "15", or "-15" when the mover loses; "–" when unknown. */
   const plies = (n: number | null) => (n === null ? "–" : String(n));
-  const dist = (n: number | null) => (n === null ? "" : n === 0 ? "" : `${Math.abs(n)}`);
+  const dist = (n: number | null, rounded = false) =>
+    n === null || n === 0 ? "" : `${rounded ? "≈" : ""}${Math.abs(n)}`;
 </script>
 
 <div class="tb">
-  {#if tablebase.error}
+  {#if tablebase.failure}
     <p class="note" role="alert">
-      {tablebase.error}
-      <button onclick={() => tablebase.retry()}>Try again</button>
+      {tablebase.failure.message}
+      {#if tablebase.canRetry}
+        <button onclick={() => tablebase.retry()}>Try again</button>
+      {/if}
     </p>
   {:else if data && !position}
     <p class="note">
@@ -72,10 +81,15 @@
           {LABELS[position.category]} for {side}
         {/if}
       </span>
-      {#if position.dtz !== null && position.category !== "draw"}
-        <span class="num" title="Plies to the next capture or pawn move (DTZ)">DTZ {Math.abs(position.dtz)}</span>
+      {#if over && position.dtz !== null && position.category !== "draw"}
+        <span
+          class="num"
+          title={position.dtzRounded
+            ? "About this many plies to the next capture or pawn move (DTZ); the server only has a rounded figure"
+            : "Plies to the next capture or pawn move (DTZ)"}>DTZ {position.dtzRounded ? "≈" : ""}{Math.abs(position.dtz)}</span
+        >
       {/if}
-      {#if position.dtm !== null && position.category !== "draw" && position.dtm !== 0}
+      {#if over && position.dtm !== null && position.category !== "draw" && position.dtm !== 0}
         <span class="num" title="Plies to mate with best play (DTM)">DTM {Math.abs(position.dtm)}</span>
       {/if}
     </header>
@@ -99,18 +113,22 @@
                   >
                 </td>
                 <td class="result {kind(m.category)}" title={HINTS[m.category]}>{LABELS[m.category]}</td>
-                <td class="num" title={plies(m.dtz)}>{dist(m.dtz)}</td>
-                <td class="num" title={plies(m.dtm)}>{dist(m.dtm)}</td>
+                {#if m.checkmate}
+                  <td class="num"></td>
+                  <td class="num mate" title="This move mates">Mate</td>
+                {:else}
+                  <td class="num" title={plies(m.dtz)}>{dist(m.dtz, m.dtzRounded)}</td>
+                  <td class="num" title={plies(m.dtm)}>{dist(m.dtm)}</td>
+                {/if}
               </tr>
             {/each}
           </tbody>
         </table>
       </div>
     {/if}
-  {:else if tablebase.loading}
-    <p class="note">Asking the tablebase…</p>
   {:else}
-    <p class="note">The tablebase answers for positions with 7 pieces or fewer.</p>
+    <!-- Nothing yet: a lookup is about to start (or is waiting for the server). -->
+    <p class="note">Asking the tablebase…</p>
   {/if}
 </div>
 
@@ -148,6 +166,10 @@
 
   .level {
     color: var(--ink-soft);
+  }
+
+  .mate {
+    font-weight: 600;
   }
 
   .num {
