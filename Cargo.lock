@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "chess-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "apple-native-keyring-store",
  "chess-core",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "chess-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "encoding_rs",
  "pgn-reader",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "chess-db"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chess-core",
  "chess-jobs",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "chess-diagram"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chess-core",
  "resvg",
@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "chess-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chess-core",
  "log",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "chess-jobs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "log",
  "thiserror 2.0.21",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "chess-net"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chess-core",
  "chess-db",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "chess-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "axum",
