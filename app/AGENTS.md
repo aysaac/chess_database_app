@@ -92,9 +92,17 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   live buttons. Drivers look for ribbon buttons under `.ribbon > .groups`
   (by `aria-label`, which every ribbon button has); a plain
   `querySelectorAll("button")` also finds the copies, after the live ones.
-- **The Reference tab's lines job is quiet.** Its kind (`reference`) gets
-  no notice when done or cancelled (`jobs.svelte.ts`): the tab cancels it
-  whenever the board leaves the position, and shows its own progress.
+- **The Reference tab's lines job and the Plan explorer's are quiet.** Their
+  kinds (`reference`, `plans`) get no notice when done or cancelled
+  (`jobs.svelte.ts`), and each tab shows its own progress. Windows at the
+  same position share a job, so a tab whose board moves on calls
+  `jobs.leave(id)`, never `jobs.cancel`: Rust cancels it when the last one
+  leaves (`CountCache`). Every answer that names a job counts as one waiting,
+  also one that arrives too late to be used.
+- **An effect that reads `db.info?.handle` runs whenever `db.info` is
+  replaced** (a filter, a refresh), even with the same handle. Read it
+  through a `$derived`; `tree.referenceStamp` changes only with the games or
+  the index.
 
 ### Searching several databases (SRCH-13)
 - **Its results are a list of their own**, `SearchResults.svelte` (the

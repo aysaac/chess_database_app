@@ -71,6 +71,7 @@ import type { OpenDbDto } from "./bindings/OpenDbDto";
 import type { PastedGameDto } from "./bindings/PastedGameDto";
 import type { PlayResultDto } from "./bindings/PlayResultDto";
 import type { RecentDbDto } from "./bindings/RecentDbDto";
+import type { PlanExplorerDto } from "./bindings/PlanExplorerDto";
 import type { ReferenceDbDto } from "./bindings/ReferenceDbDto";
 import type { ReferenceDto } from "./bindings/ReferenceDto";
 import type { ReferenceLinesDto } from "./bindings/ReferenceLinesDto";
@@ -82,6 +83,7 @@ import type { ShapeDto } from "./bindings/ShapeDto";
 import type { SortSpecDto } from "./bindings/SortSpecDto";
 import type { StepDto } from "./bindings/StepDto";
 import type { ThreatDto } from "./bindings/ThreatDto";
+import type { TopGameDto } from "./bindings/TopGameDto";
 import type { TreeDto } from "./bindings/TreeDto";
 import type { UiPrefChangeDto } from "./bindings/UiPrefChangeDto";
 import type { UiPrefsDto } from "./bindings/UiPrefsDto";
@@ -220,6 +222,12 @@ export const api = {
     invoke<ReferenceDto>("reference_view", { handle, session }),
   referenceLines: (handle: number, session: number) =>
     invoke<ReferenceLinesDto>("reference_lines", { handle, session }),
+  /** The plans from the position on screen (OPEN-16), looking `moves` moves of each side ahead. */
+  planExplorer: (handle: number, session: number, moves: number) =>
+    invoke<PlanExplorerDto>("plan_explorer", { handle, session, moves }),
+  /** The strongest games with a plan (a `PlanDto`'s key). */
+  planGames: (handle: number, session: number, moves: number, plan: number) =>
+    invoke<TopGameDto[]>("plan_games", { handle, session, moves, plan }),
   gameLine: (handle: number, game: number, session: number) =>
     invoke<GameLineDto>("game_line", { handle, game, session }),
 
@@ -272,6 +280,8 @@ export const api = {
     invoke<void>("save_board_image", { session, image, path }),
 
   cancelJob: (id: number) => invoke<boolean>("cancel_job", { id }),
+  /** Gives up waiting for a counting job; it's cancelled when no window waits for it. */
+  leaveJob: (id: number) => invoke<void>("leave_job", { id }),
   listJobs: () => invoke<JobDto[]>("list_jobs"),
 
   listEngines: () => invoke<EngineDto[]>("list_engines"),

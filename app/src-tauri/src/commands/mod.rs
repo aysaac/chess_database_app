@@ -19,6 +19,7 @@ pub mod medals;
 pub mod names;
 pub mod onboarding;
 pub mod online;
+pub mod plans;
 pub mod reference;
 pub mod settings;
 pub mod study_sync;

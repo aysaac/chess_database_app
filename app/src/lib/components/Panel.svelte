@@ -7,6 +7,7 @@
   import ListPane from "./ListPane.svelte";
   import NotationPanel from "./NotationPanel.svelte";
   import OpeningTree from "./OpeningTree.svelte";
+  import PlanExplorer from "./PlanExplorer.svelte";
   import ReferencePanel from "./ReferencePanel.svelte";
 
   // What a panel (UI-19) shows.
@@ -20,6 +21,9 @@
 {:else if id === "reference"}
   <!-- The Reference tab (OPEN-14). -->
   <ReferencePanel />
+{:else if id === "plans"}
+  <!-- The Plan Explorer (OPEN-16). -->
+  <PlanExplorer />
 {:else if id === "book"}
   <!-- An opening book's moves (IO-06). -->
   <BookPanel />

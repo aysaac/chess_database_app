@@ -180,6 +180,8 @@ pub fn run() {
             commands::tree::opening_tree,
             commands::tree::search_position,
             commands::tree::scan_position_games,
+            commands::plans::plan_explorer,
+            commands::plans::plan_games,
             // Polyglot opening books (IO-06).
             commands::book::open_book,
             commands::book::book_moves,
@@ -215,6 +217,7 @@ pub fn run() {
             commands::image::copy_board_image,
             commands::image::save_board_image,
             commands::jobs::cancel_job,
+            commands::jobs::leave_job,
             commands::jobs::list_jobs,
             commands::engine::list_engines,
             commands::engine::detect_engines,

@@ -25,9 +25,9 @@ class Jobs {
     }
     this.running = this.running.filter((j) => j.id !== job.id);
     this.#finished.set(job.id, job);
-    // The Reference tab's lines (OPEN-14) are counted, and cancelled, as
-    // the board moves; the tab shows how that went.
-    const silent = job.kind === "reference";
+    // The Reference tab's lines (OPEN-14) and the plans (OPEN-16) are
+    // counted, and cancelled, as the board moves; the tab shows how that went.
+    const silent = job.kind === "reference" || job.kind === "plans";
     if (job.state === "failed") notices.show(`${job.label} failed: ${job.error}`, "error");
     // A batch analysis (ANL-03) says what it kept.
     else if (job.state === "cancelled" && job.kind === "batch") notices.show(`${job.label} was cancelled: ${job.message || "no game was finished"}`);
@@ -51,6 +51,18 @@ class Jobs {
   onProgress(listener: Listener): () => void {
     this.#progressListeners.add(listener);
     return () => this.#progressListeners.delete(listener);
+  }
+
+  /**
+   * Gives up waiting for a job that counts for the board's position, which
+   * another window may still wait for: once per answer that named the job.
+   */
+  async leave(id: number) {
+    try {
+      await api.leaveJob(id);
+    } catch (e) {
+      notices.error(e);
+    }
   }
 
   async cancel(id: number) {
