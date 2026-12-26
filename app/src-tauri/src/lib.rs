@@ -7,6 +7,7 @@ mod commands;
 mod dto;
 mod engines;
 mod error;
+mod explorer;
 mod lichess;
 mod server_login;
 mod settings;
@@ -212,6 +213,11 @@ pub fn run() {
             commands::reference::reference_view,
             commands::reference::reference_lines,
             commands::reference::game_line,
+            // Online trees (OPEN-02).
+            commands::explorer::explorer_tree,
+            commands::explorer::explorer_stop,
+            commands::explorer::explorer_game_pgn,
+            commands::explorer::explorer_game_line,
             commands::game::open_game,
             commands::game::new_game,
             commands::game::close_session,

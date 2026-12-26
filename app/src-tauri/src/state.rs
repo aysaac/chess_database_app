@@ -328,6 +328,8 @@ pub struct AppState {
     pub download: Mutex<Option<String>>,
     /// The Lichess login (NET-11), and what the study commands keep.
     pub lichess: crate::lichess::Lichess,
+    /// Lichess's opening explorer in the Reference tab (OPEN-02).
+    pub online_trees: crate::explorer::OnlineTrees,
     /// The sign-in to the self-hosted server (NET-03).
     pub server: crate::server_login::Server,
     /// The login to ChessBase's cloud (NET-15).

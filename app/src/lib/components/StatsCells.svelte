@@ -5,7 +5,15 @@
   import type { TreeRowDto } from "../bindings/TreeRowDto";
   import { formatCount } from "../format";
 
-  let { row, perf = false }: { row: TreeRowDto; perf?: boolean } = $props();
+  let {
+    row,
+    perf = false,
+    year = true,
+  }: {
+    row: Omit<TreeRowDto, "performance" | "lastYear"> & Partial<TreeRowDto>;
+    perf?: boolean;
+    year?: boolean;
+  } = $props();
 
   const pct = (n: number, of: number) => (of ? Math.round((n / of) * 100) : 0);
   const title = $derived(
@@ -25,4 +33,4 @@
 </td>
 <td class="num">{row.avgElo ?? ""}</td>
 {#if perf}<td class="num">{row.performance ?? ""}</td>{/if}
-<td class="num year">{row.lastYear ?? ""}</td>
+{#if year}<td class="num year">{row.lastYear ?? ""}</td>{/if}
