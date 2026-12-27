@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Swatches to pick one from, in groups (UI-01): the board's colours and its
-  // background, in Settings and in "Board appearance".
+  // Swatches to pick one from, in groups (UI-01, UI-09): the board's colours and
+  // its background, and the app's colours.
   import { onMount, type Snippet } from "svelte";
   import type { SwatchGroup } from "../boardThemes";
 

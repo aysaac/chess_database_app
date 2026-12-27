@@ -217,9 +217,9 @@
   }
 
   .btn.primary {
-    border-color: var(--brass);
-    background: var(--brass);
-    color: #fff;
+    border-color: var(--action);
+    background: var(--action);
+    color: var(--action-ink);
     font-weight: 600;
   }
 </style>

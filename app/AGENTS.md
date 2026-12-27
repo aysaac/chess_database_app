@@ -54,6 +54,11 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   keep them `#rrggbb`. A new theme also goes in `lib/boardThemes.ts`
   (`boardThemes.test.ts` checks the two agree). The board's
   background works the same way, in `board-background.css`.
+- **The interface's colours** (`--paper`, `--ink`, `--felt`…) are in
+  `app-colors.css` (UI-09), a `-light` and a `-dark` one each, as `#rrggbb`;
+  a new set also goes in `lib/appColors.ts`, and `appColors.test.ts` checks
+  the two agree and the text is readable. Don't write a colour in a
+  component: it won't follow the set.
 - **An `auto` grid column can't measure a board sized by `height: %` +
   `aspect-ratio`.** The column only fit the nav bar, and the board spilled
   over the notation at full screen. `fitBoard()` in `App.svelte` sizes the

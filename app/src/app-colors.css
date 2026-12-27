@@ -1,0 +1,232 @@
+/* The interface's colours (UI-09), chosen in Settings and listed in
+   lib/appColors.ts. Each set has a light and a dark version of every colour;
+   the rules at the end pick one by the app's theme (light, dark or the
+   system's). The attribute sits on <html> for the app, and on each swatch in
+   the picker, which shows both versions.
+
+   What each is for: paper (the page), panel (bars and headers), ink and
+   ink-soft (text), rule (lines), felt (the accent) and felt-soft (selected
+   and hovered), brass and brass-soft (the second accent), danger.
+
+   All but the first set are after T3 Code's themes of the same names
+   (https://github.com/pingdotgg/t3code, packages/shared/src/themePalettes.ts;
+   MIT, Copyright (c) 2026 T3 Tools Inc.), with some colours adjusted to stay
+   readable here. Keep them #rrggbb: appColors.test.ts checks their contrast. */
+
+/* Ours, from the tournament hall: buff-and-green vinyl boards, felt tables,
+   brass clock fittings, scoresheet paper. */
+:root,
+[data-app-colors="tournament"] {
+  --paper-light: #f2f4f1;
+  --panel-light: #e8ece7;
+  --ink-light: #1d2a2c;
+  --ink-soft-light: #55635f;
+  --rule-light: #cfd7d1;
+  --felt-light: #2e5c4f;
+  --felt-soft-light: #d5e4dc;
+  --brass-light: #9a6f1c;
+  --brass-soft-light: #f1e3c2;
+  --danger-light: #a23a2c;
+  --paper-dark: #182022;
+  --panel-dark: #1f2a2c;
+  --ink-dark: #dfe6e1;
+  --ink-soft-dark: #95a39d;
+  --rule-dark: #33413f;
+  --felt-dark: #6fb59c;
+  --felt-soft-dark: #25443b;
+  --brass-dark: #d9ad55;
+  --brass-soft-dark: #3d3420;
+  --danger-dark: #e27b69;
+}
+
+[data-app-colors="t3-code"] {
+  --paper-light: #fcfcfc;
+  --panel-light: #f4f4f5;
+  --ink-light: #27272a;
+  --ink-soft-light: #63636b;
+  --rule-light: #dedee3;
+  --felt-light: #1b4ed8;
+  --felt-soft-light: #dce6fd;
+  --brass-light: #8a5a18;
+  --brass-soft-light: #fddfbe;
+  --danger-light: #c22826;
+  --paper-dark: #0a0a0a;
+  --panel-dark: #141414;
+  --ink-dark: #f5f5f5;
+  --ink-soft-dark: #a3a3a3;
+  --rule-dark: #2a2a2a;
+  --felt-dark: #6b95ff;
+  --felt-soft-dark: #1c2c54;
+  --brass-dark: #f3ae58;
+  --brass-soft-dark: #47341d;
+  --danger-dark: #f3827a;
+}
+
+[data-app-colors="t3-chat"] {
+  --paper-light: #fdf7fd;
+  --panel-light: #f2e1f4;
+  --ink-light: #501854;
+  --ink-soft-light: #8b376b;
+  --rule-light: #e6c8e4;
+  --felt-light: #bf1b66;
+  --felt-soft-light: #f3c6e8;
+  --brass-light: #8a5a18;
+  --brass-soft-light: #fddfbe;
+  --danger-light: #c22826;
+  --paper-dark: #1f1a24;
+  --panel-dark: #171018;
+  --ink-dark: #f9f8fb;
+  --ink-soft-dark: #cdb6c3;
+  --rule-dark: #443848;
+  --felt-dark: #f571a4;
+  --felt-soft-dark: #5d2843;
+  --brass-dark: #f3ae58;
+  --brass-soft-dark: #47341d;
+  --danger-dark: #f3827a;
+}
+
+[data-app-colors="grove"] {
+  --paper-light: #f3f7f4;
+  --panel-light: #e2ede7;
+  --ink-light: #241523;
+  --ink-soft-light: #645e66;
+  --rule-light: #cbd5d1;
+  --felt-light: #077347;
+  --felt-soft-light: #cae0d5;
+  --brass-light: #8a5a18;
+  --brass-soft-light: #fddfbe;
+  --danger-light: #c22826;
+  --paper-dark: #1b2821;
+  --panel-dark: #21362b;
+  --ink-dark: #fffaff;
+  --ink-soft-dark: #a7b0ad;
+  --rule-dark: #415f4f;
+  --felt-dark: #69d69a;
+  --felt-soft-dark: #2d513d;
+  --brass-dark: #f3ae58;
+  --brass-soft-dark: #47341d;
+  --danger-dark: #f3827a;
+}
+
+[data-app-colors="ocean"] {
+  --paper-light: #f5f7f8;
+  --panel-light: #e4ecf2;
+  --ink-light: #241523;
+  --ink-soft-light: #645e68;
+  --rule-light: #cdd4dc;
+  --felt-light: #1c6aa7;
+  --felt-soft-light: #cdddea;
+  --brass-light: #8a5a18;
+  --brass-soft-light: #fddfbe;
+  --danger-light: #c22826;
+  --paper-dark: #17212b;
+  --panel-dark: #1e2d3b;
+  --ink-dark: #fffaff;
+  --ink-soft-dark: #a5abb5;
+  --rule-dark: #405567;
+  --felt-dark: #70b9ee;
+  --felt-soft-dark: #2c455a;
+  --brass-dark: #f3ae58;
+  --brass-soft-dark: #47341d;
+  --danger-dark: #f3827a;
+}
+
+[data-app-colors="ember"] {
+  --paper-light: #f9f7f5;
+  --panel-light: #f3eae5;
+  --ink-light: #241523;
+  --ink-soft-light: #685c64;
+  --rule-light: #ddd2ce;
+  --felt-light: #a44c1f;
+  --felt-soft-light: #ead8cf;
+  --brass-light: #78650e;
+  --brass-soft-light: #f0e5bc;
+  --danger-light: #c22826;
+  --paper-dark: #291e1a;
+  --panel-dark: #39281f;
+  --ink-dark: #fffaff;
+  --ink-soft-dark: #b4a8a5;
+  --rule-dark: #664c3f;
+  --felt-dark: #f09a64;
+  --felt-soft-dark: #593b2b;
+  --brass-dark: #d8bd51;
+  --brass-soft-dark: #3f381b;
+  --danger-dark: #f3827a;
+}
+
+[data-app-colors="iris"] {
+  --paper-light: #f8f7f9;
+  --panel-light: #edeaf4;
+  --ink-light: #241523;
+  --ink-soft-light: #665c68;
+  --rule-light: #d6d1de;
+  --felt-light: #6d4fb4;
+  --felt-soft-light: #ded8ed;
+  --brass-light: #8a5a18;
+  --brass-soft-light: #fddfbe;
+  --danger-light: #c22826;
+  --paper-dark: #1d1929;
+  --panel-dark: #272139;
+  --ink-dark: #fffaff;
+  --ink-soft-dark: #aaa4b6;
+  --rule-dark: #4d4366;
+  --felt-dark: #aa90f9;
+  --felt-soft-dark: #3f345e;
+  --brass-dark: #f3ae58;
+  --brass-soft-dark: #47341d;
+  --danger-dark: #f3827a;
+}
+
+:root {
+  --paper: var(--paper-light);
+  --panel: var(--panel-light);
+  --ink: var(--ink-light);
+  --ink-soft: var(--ink-soft-light);
+  --rule: var(--rule-light);
+  --felt: var(--felt-light);
+  --felt-soft: var(--felt-soft-light);
+  --brass: var(--brass-light);
+  --brass-soft: var(--brass-soft-light);
+  --danger: var(--danger-light);
+
+  /* The library's main button: brass in our own colours, the accent in the rest. */
+  --action: var(--brass);
+  --action-ink: #fff;
+
+  /* Radio buttons, checkboxes and sliders. */
+  accent-color: var(--felt);
+}
+
+:root[data-app-colors]:not([data-app-colors="tournament"]) {
+  --action: var(--felt);
+  --action-ink: var(--paper);
+}
+
+/* Keep the two dark blocks in step. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: var(--paper-dark);
+    --panel: var(--panel-dark);
+    --ink: var(--ink-dark);
+    --ink-soft: var(--ink-soft-dark);
+    --rule: var(--rule-dark);
+    --felt: var(--felt-dark);
+    --felt-soft: var(--felt-soft-dark);
+    --brass: var(--brass-dark);
+    --brass-soft: var(--brass-soft-dark);
+    --danger: var(--danger-dark);
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: var(--paper-dark);
+  --panel: var(--panel-dark);
+  --ink: var(--ink-dark);
+  --ink-soft: var(--ink-soft-dark);
+  --rule: var(--rule-dark);
+  --felt: var(--felt-dark);
+  --felt-soft: var(--felt-soft-dark);
+  --brass: var(--brass-dark);
+  --brass-soft: var(--brass-soft-dark);
+  --danger: var(--danger-dark);
+}

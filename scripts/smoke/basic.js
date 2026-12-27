@@ -131,6 +131,21 @@
     }
     prefs.set("boardBackground", "plain");
     await until(() => !column().backgroundImage.includes("url("), "plain again");
+    // The app's colours (UI-09) on the editor, light and dark.
+    const ownTheme = prefs.get("appTheme", "system");
+    for (const id of ["t3-chat", "ocean"]) {
+      for (const theme of ["light", "dark"]) {
+        prefs.set("appColors", id);
+        prefs.set("appTheme", theme);
+        const root = document.documentElement;
+        await until(() => root.dataset.appColors === id && root.dataset.theme === theme, `${id} ${theme} applied`);
+        const paper = (name) => getComputedStyle(root).getPropertyValue(name).trim();
+        expect(paper("--paper") === paper("--paper-" + theme), `${id}'s ${theme} paper, got ` + paper("--paper"));
+        await shot(`04e-${id}-${theme}`);
+      }
+    }
+    prefs.set("appColors", "tournament");
+    prefs.set("appTheme", ownTheme);
 
     // A different move where one exists asks for a policy.
     // It's a popover under the current move that leaves the board visible.
