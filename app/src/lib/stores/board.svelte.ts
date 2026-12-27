@@ -1,14 +1,6 @@
 import type { BoardImageDto } from "../bindings/BoardImageDto";
+import { DEFAULT_BOARD_THEME, knownBoardTheme } from "../boardThemes";
 import { prefs } from "./prefs.svelte";
-
-/** Board colour themes (UI-01); the colours are in board-theme.css. */
-export const BOARD_THEMES = [
-  { id: "tournament", label: "Tournament green" },
-  { id: "walnut", label: "Walnut" },
-  { id: "slate", label: "Slate blue" },
-  { id: "stone", label: "Stone grey" },
-  { id: "coral", label: "Coral" },
-] as const;
 
 /** Sizes offered for board images (QOL-06), in pixels per side. */
 export const IMAGE_SIZES = [
@@ -22,8 +14,7 @@ const DEFAULT_IMAGE_SIZE = 480;
 /** How the boards look (UI-01), saved with the preferences. */
 class BoardPrefs {
   get theme(): string {
-    const id = prefs.get("boardTheme", "tournament");
-    return BOARD_THEMES.some((t) => t.id === id) ? id : "tournament";
+    return knownBoardTheme(prefs.get("boardTheme", DEFAULT_BOARD_THEME));
   }
 
   set theme(id: string) {

@@ -87,10 +87,10 @@
     expect(game.view.cursorPath.length === 15, "one move forward into the variation");
     await game.goto(at16);
 
-    // Board appearance (UI-01): five colour themes and display options.
+    // Board appearance (UI-01): colour themes and display options.
     document.querySelector("[aria-label='Board appearance']").click();
-    await until(() => document.querySelectorAll("[role='radiogroup'] input[type='radio']").length === 5,
-      "five board themes offered");
+    await until(() => document.querySelectorAll("[aria-label='Board colours'] input[type='radio']").length === 45,
+      "45 board themes offered");
     document.querySelector("[role='dialog'][aria-label='Board appearance'] .actions button").click();
     await until(() => !document.querySelector("[role='dialog'][aria-label='Board appearance']"), "Done closes it");
     prefs.set("boardTheme", "walnut");
