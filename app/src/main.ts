@@ -9,6 +9,7 @@ import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.cburnett.css";
 import "./app.css";
 import "./board-theme.css";
+import "./board-background.css";
 import App from "./App.svelte";
 import LibraryHome from "./lib/components/LibraryHome.svelte";
 import { applyAppearance } from "./lib/stores/appearance.svelte";

@@ -97,6 +97,11 @@
     border-color: var(--rule);
   }
 
+  /* On a coloured or patterned background (UI-01) the buttons need their own. */
+  :global(:root:not([data-board-background="plain"])) .nav button:not(:hover:not(:disabled)) {
+    background: var(--paper);
+  }
+
   .nav.compact button {
     min-width: 32px;
     padding-inline: 6px;

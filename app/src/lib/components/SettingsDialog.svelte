@@ -1,8 +1,9 @@
 <script lang="ts">
-  // App settings: appearance, board colours and the database manager; more
+  // App settings: appearance, the board's look and the database manager; more
   // sections join this dialog later.
   import { APP_THEMES, appearance } from "../stores/appearance.svelte";
   import { PREVIEW_LAYOUTS, library } from "../stores/library.svelte";
+  import BoardBackgroundPicker from "./BoardBackgroundPicker.svelte";
   import BoardThemePicker from "./BoardThemePicker.svelte";
   import Modal from "./Modal.svelte";
 
@@ -30,6 +31,10 @@
   <section>
     <h3>Board colours</h3>
     <BoardThemePicker />
+  </section>
+  <section>
+    <h3>Board background</h3>
+    <BoardBackgroundPicker />
   </section>
   <section>
     <h3>Database manager preview</h3>

@@ -230,7 +230,7 @@
       />
     {/if}
     <Dock {appHeight} {middleMin}>
-      <section class="board-column" aria-label="Board" bind:this={column}>
+      <section class="board-column board-background" aria-label="Board" bind:this={column}>
         <div class="board-row">
           <div class="eval-bar"><EvalBar /></div>
           <!-- Games dragged from the list open here (QOL-04). -->

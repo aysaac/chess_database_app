@@ -116,6 +116,21 @@
       await shot("04c-" + id);
     }
     prefs.set("boardTheme", "tournament");
+    // The board background (UI-01): a colour, then tiles that really load.
+    const column = () => getComputedStyle(document.querySelector(".board-column"));
+    prefs.set("boardBackground", "blue");
+    await until(() => column().backgroundColor === "rgb(61, 95, 128)", "a blue background");
+    for (const id of ["walnut", "steel"]) {
+      prefs.set("boardBackground", id);
+      await until(() => column().backgroundImage.includes(id), id + " tile behind the board");
+      const tile = new Image();
+      tile.src = column().backgroundImage.match(/url\("([^"]+)"\)/)[1];
+      await tile.decode();
+      expect(tile.naturalWidth === 512, id + " tile loaded");
+      await shot("04d-" + id);
+    }
+    prefs.set("boardBackground", "plain");
+    await until(() => !column().backgroundImage.includes("url("), "plain again");
 
     // A different move where one exists asks for a policy.
     // It's a popover under the current move that leaves the board visible.

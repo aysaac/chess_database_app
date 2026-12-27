@@ -1,5 +1,10 @@
 import type { BoardImageDto } from "../bindings/BoardImageDto";
-import { DEFAULT_BOARD_THEME, knownBoardTheme } from "../boardThemes";
+import {
+  DEFAULT_BOARD_BACKGROUND,
+  DEFAULT_BOARD_THEME,
+  knownBoardBackground,
+  knownBoardTheme,
+} from "../boardThemes";
 import { prefs } from "./prefs.svelte";
 
 /** Sizes offered for board images (QOL-06), in pixels per side. */
@@ -19,6 +24,15 @@ class BoardPrefs {
 
   set theme(id: string) {
     prefs.set("boardTheme", id);
+  }
+
+  /** What's around the board in an editor window. */
+  get background(): string {
+    return knownBoardBackground(prefs.get("boardBackground", DEFAULT_BOARD_BACKGROUND));
+  }
+
+  set background(id: string) {
+    prefs.set("boardBackground", id);
   }
 
   /** File and rank labels along the edges. */
