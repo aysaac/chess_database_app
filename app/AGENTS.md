@@ -48,10 +48,12 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   `.chessboard.cg-wrap.orientation-white …`; give a new board the
   `chessboard` class.
 - **Board colours come in pairs:** each theme in `board-theme.css` sets
-  `--board-light-base`/`--board-dark-base` (light mode) and `-dimmed`
-  (dark mode), and `--board-light`/`--board-dark` pick one. Board images
+  `--board-light-base`/`--board-dark-base` (light mode); the `-dimmed` ones
+  (dark mode) are mixed from them unless it sets its own, and `--board-light`/`--board-dark` pick one. Board images
   (QOL-06) read the `-base` ones in any mode and parse them in Rust, so
-  keep them `#rrggbb`.
+  keep them `#rrggbb`. A new theme also goes in `lib/boardThemes.ts`
+  (`boardThemes.test.ts` checks the two agree). The board's
+  background works the same way, in `board-background.css`.
 - **An `auto` grid column can't measure a board sized by `height: %` +
   `aspect-ratio`.** The column only fit the nav bar, and the board spilled
   over the notation at full screen. `fitBoard()` in `App.svelte` sizes the

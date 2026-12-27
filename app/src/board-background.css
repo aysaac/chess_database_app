@@ -1,0 +1,90 @@
+/* The area around the board (UI-01), chosen in Settings or "Board appearance"
+   and listed in lib/boardThemes.ts. Like the board colours, the attribute
+   sits on <html> for the board's column and on each swatch in the picker, and
+   whatever has the board-background class shows it. The wood and metal tiles
+   come from scripts/make-backgrounds.sh. */
+:root {
+  --board-background-shade: transparent;
+}
+
+/* Darkened in dark mode, the system's or Settings' (as in board-theme.css). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --board-background-shade: rgba(0, 0, 0, 0.35);
+  }
+}
+
+:root[data-theme="dark"] {
+  --board-background-shade: rgba(0, 0, 0, 0.35);
+}
+
+[data-board-background] {
+  --board-background-image: none;
+  --board-background-dim: var(--board-background-shade);
+}
+
+.board-background {
+  background-color: var(--board-background-color);
+  background-image:
+    linear-gradient(var(--board-background-dim), var(--board-background-dim)), var(--board-background-image);
+  background-size: auto, 512px 512px;
+}
+
+/* The app's own paper, which has its own dark value. */
+[data-board-background="plain"] {
+  --board-background-color: var(--paper);
+  --board-background-dim: transparent;
+}
+
+[data-board-background="green"] {
+  --board-background-color: #3f6b57;
+}
+
+[data-board-background="blue"] {
+  --board-background-color: #3d5f80;
+}
+
+[data-board-background="burgundy"] {
+  --board-background-color: #74383f;
+}
+
+[data-board-background="purple"] {
+  --board-background-color: #5d4a78;
+}
+
+[data-board-background="sand"] {
+  --board-background-color: #d8c7a3;
+}
+
+[data-board-background="grey"] {
+  --board-background-color: #8b9094;
+}
+
+[data-board-background="charcoal"] {
+  --board-background-color: #33383b;
+}
+
+[data-board-background="oak"] {
+  --board-background-color: #c2965f;
+  --board-background-image: url("./assets/backgrounds/oak.jpg");
+}
+
+[data-board-background="walnut"] {
+  --board-background-color: #6a4329;
+  --board-background-image: url("./assets/backgrounds/walnut.jpg");
+}
+
+[data-board-background="ebony"] {
+  --board-background-color: #2b211c;
+  --board-background-image: url("./assets/backgrounds/ebony.jpg");
+}
+
+[data-board-background="steel"] {
+  --board-background-color: #b2b7bb;
+  --board-background-image: url("./assets/backgrounds/steel.jpg");
+}
+
+[data-board-background="gunmetal"] {
+  --board-background-color: #444a50;
+  --board-background-image: url("./assets/backgrounds/gunmetal.jpg");
+}

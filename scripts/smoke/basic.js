@@ -32,6 +32,14 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the board is in an editor window,
+  // which runs this same script.
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     // The notation steps below need the Notation panel tab (UI-19), which
@@ -87,10 +95,10 @@
     expect(game.view.cursorPath.length === 15, "one move forward into the variation");
     await game.goto(at16);
 
-    // Board appearance (UI-01): five colour themes and display options.
+    // Board appearance (UI-01): colour themes and display options.
     document.querySelector("[aria-label='Board appearance']").click();
-    await until(() => document.querySelectorAll("[role='radiogroup'] input[type='radio']").length === 5,
-      "five board themes offered");
+    await until(() => document.querySelectorAll("[aria-label='Board colours'] input[type='radio']").length === 45,
+      "45 board themes offered");
     document.querySelector("[role='dialog'][aria-label='Board appearance'] .actions button").click();
     await until(() => !document.querySelector("[role='dialog'][aria-label='Board appearance']"), "Done closes it");
     prefs.set("boardTheme", "walnut");
@@ -100,9 +108,29 @@
     expect(["#eed7b4", "#d2bc98"].includes(light), "walnut colours, got " + light);
     await until(() => !document.querySelector(".board-square coords"), "coordinates hidden");
     await shot("04b-walnut-no-coordinates");
-    prefs.set("boardTheme", "tournament");
     prefs.set("boardCoordinates", true);
     await until(() => document.querySelector(".board-square coords"), "coordinates back");
+    for (const id of ["lichess-brown", "chesscom-green"]) {
+      prefs.set("boardTheme", id);
+      await until(() => document.documentElement.dataset.boardTheme === id, id + " applied");
+      await shot("04c-" + id);
+    }
+    prefs.set("boardTheme", "tournament");
+    // The board background (UI-01): a colour, then tiles that really load.
+    const column = () => getComputedStyle(document.querySelector(".board-column"));
+    prefs.set("boardBackground", "blue");
+    await until(() => column().backgroundColor === "rgb(61, 95, 128)", "a blue background");
+    for (const id of ["walnut", "steel"]) {
+      prefs.set("boardBackground", id);
+      await until(() => column().backgroundImage.includes(id), id + " tile behind the board");
+      const tile = new Image();
+      tile.src = column().backgroundImage.match(/url\("([^"]+)"\)/)[1];
+      await tile.decode();
+      expect(tile.naturalWidth === 512, id + " tile loaded");
+      await shot("04d-" + id);
+    }
+    prefs.set("boardBackground", "plain");
+    await until(() => !column().backgroundImage.includes("url("), "plain again");
 
     // A different move where one exists asks for a policy.
     // It's a popover under the current move that leaves the board visible.

@@ -318,7 +318,7 @@ the main board, for White, Black or both. The rules are in
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| UI-01 | 2D board: themes, piece sets, coordinates, flip, last-move/check highlight, legal-move hints | CB+FR | P1 | CORE-01 | |
+| UI-01 | 2D board: themes, piece sets, coordinates, flip, last-move/check highlight, legal-move hints | CB+FR | P1 | CORE-01 | Board colours in Settings and Board appearance: five of our own, Lichess's and chess.com's (flat; the patterned Lichess boards as their average colours). Board background: plain, seven colours, wood and metal |
 | UI-02 | Move input: drag, click-click, keyboard SAN typing, promotion picker | CB+FR | P1 | UI-01 | |
 | UI-03 | Notation pane: nested/indented variations, collapse, inline comments, click-to-jump | CB+FR | P1 | GAME-01 | The hardest UI component. Prototype early |
 | UI-04 | Dockable/resizable panels; saved layouts | CB+FR | P2 | — | First pass done (2026-10-01): every panel tab (Notation, Opening tree, Reference, Engine analysis, Game list) docks to the left, right, top or bottom side, as a group of its own or into another group, by dragging or from the tab's menu; dividers resize the sides and groups (keys too); View ▸ Reset layout; the whole layout is saved in the `layout` pref (version 2). Spec: [workspace-ui.md](workspace-ui.md). Free docking, floating panels and named layouts later (T-1) |

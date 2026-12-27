@@ -222,12 +222,38 @@
       await until(() => document.documentElement.dataset.theme === "light", "light theme applied to <html>");
       await until(() => headerBg() === LIGHT_PANEL_RGB, () => "the library header itself repainted light, got " + headerBg());
       await shot("04-settings-light");
+      // Board colours (UI-01) in Settings: undimmed in the app's light mode,
+      // though the system's is dark, and dimmed in its dark mode.
+      const swatches = settingsDialog().querySelectorAll("[aria-label='Board colours'] input[type='radio']");
+      expect(swatches.length === 45, "45 board themes in Settings, got " + swatches.length);
+      const boardBg = () => getComputedStyle(settingsDialog().querySelector("[aria-label='Board colours'] .option.on .swatch")).backgroundColor;
+      const pickBoard = async (id) => {
+        settingsDialog().querySelector(`[aria-label='Board colours'] input[value='${id}']`).click();
+        await until(() => document.documentElement.dataset.boardTheme === id, id + " applied to <html>");
+        await until(() => settingsDialog().querySelector("[aria-label='Board colours'] .option.on input")?.value === id, id + " marked as chosen");
+      };
+      await pickBoard("chesscom-green");
+      expect(boardBg() === "rgb(235, 236, 208)", "chess.com's green undimmed, got " + boardBg());
+      settingsDialog().querySelector("[aria-label='Board colours'] .option.on").scrollIntoView({ block: "center" });
+      await shot("04b-settings-chesscom");
+      await pickBoard("lichess-brown");
+      expect(boardBg() === "rgb(240, 217, 181)", "Lichess's brown undimmed, got " + boardBg());
+      settingsDialog().querySelector("[aria-label='Board colours'] .option.on").scrollIntoView({ block: "center" });
+      await shot("04c-settings-lichess");
+      const walnut = settingsDialog().querySelector("[aria-label='Board background'] input[value='walnut']");
+      walnut.click();
+      await until(() => document.documentElement.dataset.boardBackground === "walnut", "the walnut background applied to <html>");
+      walnut.scrollIntoView({ block: "center" });
+      await shot("04d-settings-background");
       pickSetting("Dark");
       await until(() => document.documentElement.dataset.theme === "dark", "dark theme applied to <html>");
       await until(() => headerBg() === DARK_PANEL_RGB, () => "the library header repainted dark, got " + headerBg());
+      expect(boardBg() !== "rgb(240, 217, 181)", "Lichess's brown dimmed in dark mode, got " + boardBg());
       await shot("04a-settings-dark");
       await closeSettings();
       await until(async () => (await saved()).appTheme === "dark", "appTheme saved");
+      await until(async () => (await saved()).boardTheme === "lichess-brown", "boardTheme saved");
+      await until(async () => (await saved()).boardBackground === "walnut", "boardBackground saved");
 
       // Open smoke-lib: this must spawn a separate OS window, not replace
       // the library's own content.

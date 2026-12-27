@@ -88,12 +88,20 @@
   color: var(--board-light);
 }
 
-/* Board colour themes (UI-01), chosen in "Board appearance". The attribute
-   sits on <html> for the boards, and on each swatch in the picker. Each
-   theme has its own colours (`-base`, shown in light mode) and dimmed ones
-   for dark mode. Board images (QOL-06) always use the base colours: they
-   mostly end up on white pages. Write them as #rrggbb, which is what the
-   image renderer reads. */
+/* Board colour themes (UI-01), chosen in Settings or "Board appearance"
+   and listed in lib/boardThemes.ts. The attribute sits on <html> for the
+   boards, and on each swatch in the picker. Each theme has its own colours
+   (`-base`, shown in light mode) and dimmed ones for dark mode, mixed from
+   the base ones unless it sets its own. Board images (QOL-06) always use the
+   base colours: they mostly end up on white pages. Write them as #rrggbb,
+   which is what the image renderer reads. */
+[data-board-theme] {
+  --board-light: var(--board-light-base);
+  --board-dark: var(--board-dark-base);
+  --board-light-dimmed: color-mix(in srgb, var(--board-light-base) 88%, black);
+  --board-dark-dimmed: color-mix(in srgb, var(--board-dark-base) 82%, black);
+}
+
 [data-board-theme="tournament"] {
   --board-light-base: #e6e2c8;
   --board-dark-base: #6f8f6a;
@@ -129,15 +137,221 @@
   --board-dark-dimmed: #9e6152;
 }
 
-[data-board-theme] {
-  --board-light: var(--board-light-base);
-  --board-dark: var(--board-dark-base);
+/* Lichess's boards. The patterned ones (wood, marble, metal…) are flat here:
+   the average colour of their squares. */
+[data-board-theme="lichess-brown"] {
+  --board-light-base: #f0d9b5;
+  --board-dark-base: #b58863;
 }
 
-/* Dimmed so the board doesn't glare on a dark screen. */
+[data-board-theme="lichess-blue"] {
+  --board-light-base: #dee3e6;
+  --board-dark-base: #8ca2ad;
+}
+
+[data-board-theme="lichess-green"] {
+  --board-light-base: #ffffdd;
+  --board-dark-base: #86a666;
+}
+
+[data-board-theme="lichess-purple"] {
+  --board-light-base: #9f90b0;
+  --board-dark-base: #7d4a8d;
+}
+
+[data-board-theme="lichess-purple-diag"] {
+  --board-light-base: #e3d8ed;
+  --board-dark-base: #977bb2;
+}
+
+[data-board-theme="lichess-pink"] {
+  --board-light-base: #edeebf;
+  --board-dark-base: #f27575;
+}
+
+[data-board-theme="lichess-ic"] {
+  --board-light-base: #ececec;
+  --board-dark-base: #c1c18e;
+}
+
+[data-board-theme="lichess-green-plastic"] {
+  --board-light-base: #f1f6b2;
+  --board-dark-base: #59935d;
+}
+
+[data-board-theme="lichess-blue2"] {
+  --board-light-base: #8399b0;
+  --board-dark-base: #627a90;
+}
+
+[data-board-theme="lichess-blue3"] {
+  --board-light-base: #c2ccd7;
+  --board-dark-base: #4b7dae;
+}
+
+[data-board-theme="lichess-canvas"] {
+  --board-light-base: #ccd0e1;
+  --board-dark-base: #73829d;
+}
+
+[data-board-theme="lichess-blue-marble"] {
+  --board-light-base: #e4e0d6;
+  --board-dark-base: #969fad;
+}
+
+[data-board-theme="lichess-wood"] {
+  --board-light-base: #d7a15b;
+  --board-dark-base: #9a5723;
+}
+
+[data-board-theme="lichess-wood2"] {
+  --board-light-base: #9c8153;
+  --board-dark-base: #7e6536;
+}
+
+[data-board-theme="lichess-wood3"] {
+  --board-light-base: #bbb0a2;
+  --board-dark-base: #897140;
+}
+
+[data-board-theme="lichess-wood4"] {
+  --board-light-base: #c3a26e;
+  --board-dark-base: #845935;
+}
+
+[data-board-theme="lichess-maple"] {
+  --board-light-base: #dfbe91;
+  --board-dark-base: #b8733f;
+}
+
+[data-board-theme="lichess-maple2"] {
+  --board-light-base: #dec299;
+  --board-dark-base: #af7d60;
+}
+
+[data-board-theme="lichess-horsey"] {
+  --board-light-base: #f7ebd6;
+  --board-dark-base: #906749;
+}
+
+[data-board-theme="lichess-leather"] {
+  --board-light-base: #cecec6;
+  --board-dark-base: #c18c12;
+}
+
+[data-board-theme="lichess-marble"] {
+  --board-light-base: #809882;
+  --board-dark-base: #647a63;
+}
+
+[data-board-theme="lichess-olive"] {
+  --board-light-base: #aea695;
+  --board-dark-base: #847c6a;
+}
+
+[data-board-theme="lichess-grey"] {
+  --board-light-base: #a9a9a9;
+  --board-dark-base: #888888;
+}
+
+[data-board-theme="lichess-metal"] {
+  --board-light-base: #b4b4b4;
+  --board-dark-base: #828282;
+}
+
+[data-board-theme="lichess-newspaper"] {
+  --board-light-base: #ffffff;
+  --board-dark-base: #8d8d8d;
+}
+
+/* chess.com's boards. */
+[data-board-theme="chesscom-green"] {
+  --board-light-base: #ebecd0;
+  --board-dark-base: #739552;
+}
+
+[data-board-theme="chesscom-brown"] {
+  --board-light-base: #edd6b0;
+  --board-dark-base: #b88762;
+}
+
+[data-board-theme="chesscom-blue"] {
+  --board-light-base: #f2f6fa;
+  --board-dark-base: #5596f2;
+}
+
+[data-board-theme="chesscom-dark-blue"] {
+  --board-light-base: #eae9d2;
+  --board-dark-base: #4b7399;
+}
+
+[data-board-theme="chesscom-purple"] {
+  --board-light-base: #f0f1f0;
+  --board-dark-base: #8476ba;
+}
+
+[data-board-theme="chesscom-pink"] {
+  --board-light-base: #f5f0f1;
+  --board-dark-base: #ec94a4;
+}
+
+[data-board-theme="chesscom-red"] {
+  --board-light-base: #f5dbc3;
+  --board-dark-base: #bb5746;
+}
+
+[data-board-theme="chesscom-orange"] {
+  --board-light-base: #fce4b2;
+  --board-dark-base: #d08b18;
+}
+
+[data-board-theme="chesscom-tan"] {
+  --board-light-base: #edc9a2;
+  --board-dark-base: #d3a36a;
+}
+
+[data-board-theme="chesscom-sky"] {
+  --board-light-base: #f0f1f0;
+  --board-dark-base: #c4d8e4;
+}
+
+[data-board-theme="chesscom-icy-sea"] {
+  --board-light-base: #c5d5dc;
+  --board-dark-base: #7a9db2;
+}
+
+[data-board-theme="chesscom-tournament"] {
+  --board-light-base: #eeeeeb;
+  --board-dark-base: #33684b;
+}
+
+[data-board-theme="chesscom-bubblegum"] {
+  --board-light-base: #fefffe;
+  --board-dark-base: #fbd9e1;
+}
+
+[data-board-theme="chesscom-checkers"] {
+  --board-light-base: #c74c51;
+  --board-dark-base: #303030;
+}
+
+[data-board-theme="chesscom-light"] {
+  --board-light-base: #d8d9d8;
+  --board-dark-base: #a8a9a8;
+}
+
+/* Dimmed so the board doesn't glare on a dark screen: the system's dark
+   mode unless Settings says light, or Settings' own (as in app.css). */
 @media (prefers-color-scheme: dark) {
-  [data-board-theme] {
+  :root:not([data-theme="light"])[data-board-theme],
+  :root:not([data-theme="light"]) [data-board-theme] {
     --board-light: var(--board-light-dimmed);
     --board-dark: var(--board-dark-dimmed);
   }
+}
+
+:root[data-theme="dark"][data-board-theme],
+:root[data-theme="dark"] [data-board-theme] {
+  --board-light: var(--board-light-dimmed);
+  --board-dark: var(--board-dark-dimmed);
 }

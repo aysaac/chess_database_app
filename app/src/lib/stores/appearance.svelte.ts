@@ -23,8 +23,8 @@ class Appearance {
 export const appearance = new Appearance();
 
 /**
- * Keeps <html> showing the app's theme and the board colours, where app.css
- * and board-theme.css read them, as the preferences change (here or in
+ * Keeps <html> showing the app's theme and the board's colours and
+ * background, where app.css, board-theme.css and board-background.css read them, as the preferences change (here or in
  * another window). main.ts starts it once in every window, whichever shell
  * that shows (the library or an editor), once the preferences are loaded.
  */
@@ -33,6 +33,9 @@ export function applyAppearance() {
     // The board colours (UI-01) apply to every board through <html>.
     $effect(() => {
       document.documentElement.dataset.boardTheme = board.theme;
+    });
+    $effect(() => {
+      document.documentElement.dataset.boardBackground = board.background;
     });
     // The app's colour theme (Settings): "system" leaves app.css to the OS.
     $effect(() => {

@@ -1,14 +1,16 @@
 <script lang="ts">
-  // App settings: appearance and the database manager, for now; more
+  // App settings: appearance, the board's look and the database manager; more
   // sections join this dialog later.
   import { APP_THEMES, appearance } from "../stores/appearance.svelte";
   import { PREVIEW_LAYOUTS, library } from "../stores/library.svelte";
+  import BoardBackgroundPicker from "./BoardBackgroundPicker.svelte";
+  import BoardThemePicker from "./BoardThemePicker.svelte";
   import Modal from "./Modal.svelte";
 
   let { onClose }: { onClose: () => void } = $props();
 </script>
 
-<Modal title="Settings" {onClose} width="400px">
+<Modal title="Settings" {onClose} width="520px">
   <section>
     <h3>Appearance</h3>
     <div class="themes" role="radiogroup" aria-label="Colour theme">
@@ -25,6 +27,14 @@
         </label>
       {/each}
     </div>
+  </section>
+  <section>
+    <h3>Board colours</h3>
+    <BoardThemePicker />
+  </section>
+  <section>
+    <h3>Board background</h3>
+    <BoardBackgroundPicker />
   </section>
   <section>
     <h3>Database manager preview</h3>
