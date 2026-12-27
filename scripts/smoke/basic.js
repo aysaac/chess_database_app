@@ -32,6 +32,14 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the board is in an editor window,
+  // which runs this same script.
+  if (document.querySelector(".home")) {
+    await log("library window: opening an editor window for the checks");
+    await api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     // The notation steps below need the Notation panel tab (UI-19), which
@@ -100,9 +108,14 @@
     expect(["#eed7b4", "#d2bc98"].includes(light), "walnut colours, got " + light);
     await until(() => !document.querySelector(".board-square coords"), "coordinates hidden");
     await shot("04b-walnut-no-coordinates");
-    prefs.set("boardTheme", "tournament");
     prefs.set("boardCoordinates", true);
     await until(() => document.querySelector(".board-square coords"), "coordinates back");
+    for (const id of ["lichess-brown", "chesscom-green"]) {
+      prefs.set("boardTheme", id);
+      await until(() => document.documentElement.dataset.boardTheme === id, id + " applied");
+      await shot("04c-" + id);
+    }
+    prefs.set("boardTheme", "tournament");
 
     // A different move where one exists asks for a policy.
     // It's a popover under the current move that leaves the board visible.
