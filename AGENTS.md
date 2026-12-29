@@ -23,7 +23,8 @@ about; read it when your task gets there:
 | Change `crates/chess-db`: the file format, import/export, `.cbh`, benchmarks | [`crates/chess-db/AGENTS.md`](crates/chess-db/AGENTS.md), then [`docs/file-format.md`](docs/file-format.md) or [`docs/io-03-cbh.md`](docs/io-03-cbh.md) |
 | Change anything under `server/` (the self-hosted server, its API, admin UI or container) | [`server/AGENTS.md`](server/AGENTS.md), then [`docs/server.md`](docs/server.md) |
 | Run or write a smoke test, or open any window | [`scripts/smoke/README.md`](scripts/smoke/README.md) |
-| Work on the ribbon, panel tabs, docking or the Reference tab | [`docs/workspace-ui.md`](docs/workspace-ui.md): the spec for UI-18/19, UI-04 and OPEN-14, with the build order |
+| Work on the ribbon, panel tabs, docking or the Reference tab | [`docs/workspace-ui.md`](docs/workspace-ui.md): the spec for UI-18/19/20, UI-04 and OPEN-14, with the build order |
+| Add a command to the ribbon, or build one that's planned | The approved [ribbon mockup](https://claude.ai/artifact/YM47Czy1Fixtv8BegWdzLP): which page and group each command goes on, planned ones included (underlined with dots). It's a claude.ai artifact: open it with the artifact tools (`read_artifact`; the commands are in its `data.js`), not a web fetch. Without those tools, ask the user |
 | Work on the Windows PC | [`docs/windows-testing.md`](docs/windows-testing.md): code fixes and checks, with how to verify each |
 | Pick or scope a feature | [`docs/feature-catalog.md`](docs/feature-catalog.md): every ChessBase/Fritz feature with IDs (`DB-01`, `ENG-02`…), tiers P0–P5 and dependencies. **Features are referred to by these IDs**. Their status is in the Feature Status doc (above) |
 | Add a dependency or make a stack decision | [`docs/stack.md`](docs/stack.md) |

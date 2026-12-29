@@ -533,6 +533,20 @@ class PanelStore {
     this.#commit(next);
   }
 
+  /** Shows `panel`'s tab, also when its group is minimized. */
+  reveal(panel: PanelId) {
+    this.show(panel);
+    const group = this.groupOf(panel);
+    if (group?.collapsed) this.restore(group.id);
+  }
+
+  /** The ribbon's checkbox for `panel` (UI-20): shows its tab, or minimizes the group showing it. */
+  toggle(panel: PanelId) {
+    const group = this.groupOf(panel);
+    if (group && this.isShowing(panel)) this.collapse(group.id);
+    else this.reveal(panel);
+  }
+
   /** Restores a minimized group to its side. */
   restore(id: string) {
     const next = clone(this.layout);

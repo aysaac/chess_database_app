@@ -60,10 +60,8 @@
   const running = () => jobs.running.find((j) => j.kind === "batch");
   const footer = () => document.querySelector("footer .jobs").textContent.replace(/\s+/g, " ").trim();
   const rows = () => [...document.querySelectorAll(".row[role='row']:not(.head)")];
-  const ribbon = () => document.querySelector('.ribbon > .groups button[aria-label="Analyse games…"]');
+  const ribbon = () => window.__chessdb.ribbonButton("Analyse games…");
   const openDialog = async () => {
-    // Narrow: the Database group may be a dropdown.
-    if (!ribbon()) document.querySelector('.ribbon > .groups [data-group="database"] button').click();
     await until(ribbon, "Analyse games… in the ribbon");
     ribbon().click();
     await until(dialog, "the dialog");

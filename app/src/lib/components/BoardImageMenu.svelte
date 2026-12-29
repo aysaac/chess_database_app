@@ -4,8 +4,7 @@
   import RibbonDropdown from "./RibbonDropdown.svelte";
 
   // Board images (QOL-06): the position on screen, with its highlights and
-  // drawings, copied or saved as PNG or SVG. In the ribbon's Clipboard group.
-  let { compact = false }: { compact?: boolean } = $props();
+  // drawings, copied or saved as PNG or SVG. On the ribbon's Board page.
 </script>
 
 <RibbonDropdown
@@ -14,7 +13,7 @@
   label="Board image"
   title="Copy or save the board as a picture"
   menuLabel="Board image"
-  {compact}
+  size="large"
   disabled={!game.view}
 >
   <button role="menuitem" onclick={() => game.copyBoardImage("png")}>Copy as PNG</button>

@@ -55,7 +55,7 @@
     return;
   }
 
-  const ribbon = (label) => document.querySelector(`.ribbon > .groups button[aria-label="${label}"]`);
+  const ribbon = (label) => window.__chessdb.ribbonButton(label);
   const dialogOf = (title) => () => document.querySelector(`.dialog[aria-label="${title}"]`);
   const importDialog = dialogOf("Import a Lichess study");
   const exportDialog = dialogOf("Send games to a Lichess study");
@@ -79,8 +79,9 @@
 
   try {
     await log("start");
-    // The ribbon's new column (Import study…, Send to study…) still fits on one row,
+    // The ribbon's Database page, with the studies, fits on one row,
     // full width and narrow (groups then drop labels or collapse).
+    ribbon("Import study…");
     for (const width of [null, "900px"]) {
       document.querySelector("#app").style.width = width ?? "";
       await wait(600);

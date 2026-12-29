@@ -4,7 +4,7 @@
   import RibbonDropdown from "./RibbonDropdown.svelte";
 
   // The reference database (DB-13), chosen from the recently opened ones
-  // (DB-07). In the ribbon's Reference group.
+  // (DB-07). On the ribbon's Home page.
   let { compact = false }: { compact?: boolean } = $props();
 
   type Entry = { path: string; name: string; exists: boolean };

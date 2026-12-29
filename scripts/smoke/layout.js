@@ -147,10 +147,10 @@
             `${tag}: the game list's columns inside it`);
           await log(`  game list ${Math.round(hr.width)} px: ${cells.length} columns`);
         }
-        // The ribbon (UI-18): one row, every group whole and inside it.
+        // The ribbon (UI-18, UI-20): one row under the page tabs, every group whole and inside it.
         const ribbon = rect(".ribbon");
         const groups = [...document.querySelectorAll(".ribbon > .groups > .group")];
-        expect(groups.length === 6, `${tag}: six ribbon groups, got ${groups.length}`);
+        expect(groups.length === 5, `${tag}: the Home page's five groups, got ${groups.length}`);
         for (const g of groups) {
           const r = g.getBoundingClientRect();
           expect(r.right <= ribbon.right + 0.5 && Math.abs(r.top - groups[0].getBoundingClientRect().top) < 1,
@@ -160,7 +160,7 @@
             expect(br.right <= r.right + 0.5 && br.bottom <= r.bottom + 0.5, `${tag}: ${b.getAttribute("aria-label")} inside its group`);
           }
         }
-        expect(ribbon.height < 110, `${tag}: the ribbon is one row high, got ${ribbon.height}`);
+        expect(ribbon.height < 135, `${tag}: the page tabs and one row of groups, got ${ribbon.height}`);
         if (name === "default") {
           await log(`  ribbon ${Math.round(ribbon.width)}x${Math.round(ribbon.height)}: ` +
             groups.map((g) => `${g.dataset.group} ${g.dataset.form}`).join(", "));

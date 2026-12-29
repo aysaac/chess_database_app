@@ -1,4 +1,4 @@
-import { mount } from "svelte";
+import { flushSync, mount } from "svelte";
 import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 import "@fontsource-variable/source-serif-4/opsz.css";
 import "@fontsource-variable/source-serif-4/opsz-italic.css";
@@ -111,6 +111,34 @@ async function exposeStores() {
   // A player's dossier (REF-01).
   const { dossier } = await import("./lib/stores/dossier.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { dossier });
+  // The ribbon (UI-20), and any of its buttons by its aria-label (or a test
+  // of it), on the page showing or else on the first page that has it, which
+  // then shows. Undefined when no page does.
+  const { ribbon, RIBBON_PAGES } = await import("./lib/stores/ribbon.svelte");
+  const ribbonButton = (label: string | ((label: string) => boolean)) => {
+    const is = typeof label === "string" ? (l: string) => l === label : label;
+    const find = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".ribbon > .groups button")].find((b) =>
+        is(b.getAttribute("aria-label") ?? ""),
+      );
+    if (!ribbon.open) flushSync(() => (ribbon.open = true));
+    const here = ribbon.page;
+    let button = find();
+    for (const { id } of RIBBON_PAGES) {
+      if (button) return button;
+      flushSync(() => (ribbon.page = id));
+      button = find();
+      // A narrow window: it may be in a collapsed group, whose menu then stays open.
+      for (const group of button ? [] : document.querySelectorAll<HTMLButtonElement>(".ribbon > .groups .group > .group-menu > button")) {
+        flushSync(() => group.click());
+        if ((button = find())) break;
+        flushSync(() => group.click());
+      }
+    }
+    if (!button) flushSync(() => (ribbon.page = here));
+    return button;
+  };
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { ribbon, ribbonButton });
   // Replay training (TRN-03).
   const { training } = await import("./lib/stores/training.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { training });

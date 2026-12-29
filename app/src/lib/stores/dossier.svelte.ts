@@ -2,6 +2,7 @@ import { api, errorMessage, isAppError } from "../api";
 import type { DossierDto } from "../bindings/DossierDto";
 import type { DossierTreeDto } from "../bindings/DossierTreeDto";
 import type { TopGameDto } from "../bindings/TopGameDto";
+import { hasDossier } from "../dossier";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
 import { notices } from "./notify.svelte";
@@ -67,6 +68,19 @@ class DossierStore implements MiniSource, GamesSource {
   #seq = 0;
   #treeSeq = 0;
   #miniSeq = 0;
+
+  /**
+   * Each tab's players as saved, noted by the game's header: a name typed in
+   * but not saved yet isn't in the database, or is someone else there, so it
+   * has no dossier.
+   */
+  savedPlayers = $state.raw<Record<number, string[]>>({});
+
+  /** Whether `name`, a player of the open game, has a dossier in the game's database. */
+  has(name: string): boolean {
+    const view = game.view;
+    return !!view?.source && hasDossier(name) && !!this.savedPlayers[view.session]?.includes(name);
+  }
 
   /** Opens the dossier of `name`, as database `handle` spells it. */
   show(handle: number, name: string) {

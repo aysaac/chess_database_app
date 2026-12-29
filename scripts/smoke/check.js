@@ -47,7 +47,7 @@
   const button = (label) =>
     [...(dialog()?.querySelectorAll(".actions button") ?? [])].find((b) => b.textContent.trim() === label);
   const finished = (what) => until(() => button("Check again") && text(".summary"), what);
-  const ribbonButton = (label) => document.querySelector(`.ribbon > .groups button[aria-label="${label}"]`);
+  const ribbonButton = (label) => window.__chessdb.ribbonButton(label);
   const damage = async (file) => {
     const job = await jobs.waitFor(await api.exportPgn(db.info.handle, file));
     expect(job.state === "done", "the export to " + file);

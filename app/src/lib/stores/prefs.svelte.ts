@@ -29,6 +29,8 @@ const PER_WINDOW: ReadonlySet<string> = new Set([
   "orientation",
   // Which database the opening tree reads.
   "treeSource",
+  // The ribbon's page (UI-20).
+  "ribbonPage",
 ]);
 
 /** This window's copy of the preferences; reactive, so whatever reads them follows changes. */

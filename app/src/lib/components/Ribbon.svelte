@@ -1,28 +1,40 @@
 <script lang="ts">
-  // The ribbon (UI-18): every command of the old toolbar in labelled groups,
-  // like ChessBase's Home ribbon. It never wraps: as the window narrows,
+  // The ribbon (UI-18): the app's commands in labelled groups, on pages like
+  // ChessBase's (UI-20), under a row of page tabs that also has Save, Undo
+  // and Redo. Ctrl+F1, the arrow or a double click on a tab folds it to that
+  // row. A page never wraps: as the window narrows,
   // groups from the right first drop their small buttons' labels (icons
   // stay, with the label as tooltip and accessible name), then collapse into
   // one button that opens the group as a dropdown. Widths come from a hidden
-  // copy of every group in each form, so choosing a form never moves the
+  // copy of the page's groups in each form, so choosing a form never moves the
   // live buttons around (no flicker, no ResizeObserver loop).
-  import { onMount, untrack, type Snippet } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import type { IconName } from "../icons/lucide";
+  import { MOVE_NAGS, nagSymbol, POSITION_NAGS } from "../format";
   import { pasteGame, pastePosition } from "../paste";
   import { analysis } from "../stores/analysis.svelte";
+  import { appearance } from "../stores/appearance.svelte";
   import { batch } from "../stores/batch.svelte";
+  import { board } from "../stores/board.svelte";
   import { clip } from "../stores/clip.svelte";
   import { db } from "../stores/db.svelte";
-  import { game } from "../stores/game.svelte";
+  import { dialogs } from "../stores/dialogs.svelte";
+  import { dossier } from "../stores/dossier.svelte";
+  import { commentBefore, findMove, game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
   import { online } from "../stores/online.svelte";
-  import { panels } from "../stores/panels.svelte";
+  import { onboarding } from "../stores/onboarding.svelte";
+  import { PANEL_TITLES, panels, type PanelId } from "../stores/panels.svelte";
+  import { ribbon, RIBBON_PAGES, type RibbonPageId } from "../stores/ribbon.svelte";
   import { studySync } from "../stores/studySync.svelte";
   import { buttonTitle } from "../studySync";
+  import { training } from "../stores/training.svelte";
   import { tree } from "../stores/tree.svelte";
   import BatchDialog from "./BatchDialog.svelte";
   import BlunderCheckDialog from "./BlunderCheckDialog.svelte";
+  import BoardBackgroundPicker from "./BoardBackgroundPicker.svelte";
   import BoardImageMenu from "./BoardImageMenu.svelte";
+  import BoardThemePicker from "./BoardThemePicker.svelte";
   import BuildBookDialog from "./BuildBookDialog.svelte";
   import CheckDialog from "./CheckDialog.svelte";
   import DownloadGamesDialog from "./DownloadGamesDialog.svelte";
@@ -31,11 +43,14 @@
   import DuplicatesDialog from "./DuplicatesDialog.svelte";
   import EngineDialog from "./EngineDialog.svelte";
   import FenDialog from "./FenDialog.svelte";
+  import Icon from "./Icon.svelte";
   import LibraryView from "./LibraryView.svelte";
   import RecentMenu from "./RecentMenu.svelte";
   import ReferenceMenu from "./ReferenceMenu.svelte";
   import RibbonButton from "./RibbonButton.svelte";
+  import RibbonCheck from "./RibbonCheck.svelte";
   import RibbonDropdown from "./RibbonDropdown.svelte";
+  import RibbonTip from "./RibbonTip.svelte";
   import SaveGameDialog from "./SaveGameDialog.svelte";
   import SetupEditor from "./SetupEditor.svelte";
   import StudyExportDialog from "./StudyExportDialog.svelte";
@@ -56,16 +71,56 @@
   type Form = "full" | "compact" | "collapsed";
   type Group = { id: string; label: string; icon: IconName; body: Snippet<[boolean]> };
 
-  const groups: Group[] = [
-    { id: "clipboard", label: "Clipboard", icon: "clipboard", body: clipboardGroup },
-    { id: "game", label: "Game", icon: "chess-knight", body: gameGroup },
-    { id: "reference", label: "Reference", icon: "library", body: referenceGroup },
-    { id: "analysis", label: "Analysis", icon: "cpu", body: analysisGroup },
-    { id: "database", label: "Database", icon: "database", body: databaseGroup },
-    { id: "clip", label: "Clip", icon: "clipboard-paste", body: clipGroup },
-    { id: "view", label: "View", icon: "panel-right", body: viewGroup },
-  ];
-  const N = groups.length;
+  const pages: Record<RibbonPageId, Group[]> = {
+    home: [
+      { id: "clipboard", label: "Clipboard", icon: "clipboard", body: clipboardGroup },
+      { id: "game", label: "Game", icon: "chess-knight", body: gameGroup },
+      { id: "find", label: "Find position", icon: "crosshair", body: findGroup },
+      { id: "engine", label: "Engine", icon: "cpu", body: engineGroup },
+      { id: "list", label: "Game list", icon: "list", body: listGroup },
+    ],
+    insert: [
+      { id: "comments", label: "Comments", icon: "message-square", body: commentsGroup },
+      { id: "symbols", label: "Symbols", icon: "badge-check", body: symbolsGroup },
+      { id: "variations", label: "Variations", icon: "git-branch", body: variationsGroup },
+      { id: "moves", label: "Moves", icon: "scissors", body: movesGroup },
+    ],
+    board: [
+      { id: "board", label: "Board", icon: "square", body: boardGroup },
+      { id: "appearance", label: "Appearance", icon: "palette", body: appearanceGroup },
+      { id: "share", label: "Share", icon: "image", body: shareGroup },
+    ],
+    report: [
+      { id: "openings", label: "Openings", icon: "book-open", body: openingsGroup },
+      { id: "players", label: "Players", icon: "users", body: playersGroup },
+      { id: "event", label: "Tournament", icon: "trophy", body: eventGroup },
+    ],
+    analysis: [
+      { id: "engine", label: "Engine", icon: "cpu", body: engineGroup },
+      { id: "this-game", label: "This game", icon: "badge-alert", body: thisGameGroup },
+      { id: "position", label: "This position", icon: "microscope", body: positionGroup },
+      { id: "batch", label: "In the background", icon: "layers", body: batchGroup },
+    ],
+    training: [
+      { id: "replay", label: "This game", icon: "graduation-cap", body: replayGroup },
+      { id: "hints", label: "Hints", icon: "lightbulb", body: hintsGroup },
+    ],
+    database: [
+      { id: "open", label: "Open", icon: "folder-open", body: openGroup },
+      { id: "games", label: "Games", icon: "file-down", body: gamesGroup },
+      { id: "sync", label: "Sync", icon: "refresh-cw", body: syncGroup },
+      { id: "studies", label: "Lichess studies", icon: "book-down", body: studiesGroup },
+      { id: "maintain", label: "Maintain", icon: "shield-check", body: maintainGroup },
+      { id: "clip", label: "Clip", icon: "paperclip", body: clipGroup },
+    ],
+    view: [
+      { id: "panels", label: "Panels", icon: "panel-right", body: panelsGroup },
+      { id: "layout", label: "Layout", icon: "layout-dashboard", body: layoutGroup },
+      { id: "app", label: "App", icon: "settings", body: appGroup },
+    ],
+  };
+  const groups = $derived(pages[ribbon.page]);
+  const N = $derived(groups.length);
 
   /**
    * How narrow the ribbon is: at level L the last min(L, N) groups are
@@ -79,11 +134,12 @@
     return fromRight < l ? "compact" : "full";
   }
 
-  let bar: HTMLElement;
+  let bar = $state<HTMLElement>();
   let measure: HTMLElement;
 
   /** The roomiest level whose groups fit the ribbon's width. */
   function fit() {
+    if (!bar) return;
     const width = (id: string, form: Form) =>
       measure.querySelector(`[data-group="${id}"][data-form="${form}"]`)?.getBoundingClientRect().width ?? 0;
     const widths = groups.map((g) => ({
@@ -107,10 +163,24 @@
     // The window's width, and the groups' own widths (fonts loading, a label
     // changing) both change the fit.
     const observer = new ResizeObserver(fit);
-    observer.observe(bar);
+    if (bar) observer.observe(bar);
     observer.observe(measure.firstElementChild as Element);
     return () => observer.disconnect();
   });
+
+  // Another page: fitted before it's painted.
+  $effect(() => {
+    void groups;
+    untrack(fit);
+  });
+
+  /** Whether the ribbon was open before the click that may start a double click. */
+  let wasOpen = true;
+  function choosePage(id: RibbonPageId, clicks: number) {
+    if (clicks < 2) wasOpen = ribbon.open;
+    ribbon.page = id;
+    ribbon.open = true;
+  }
 
   // The open database's study links (NET-13), for the Sync button.
   $effect(() => {
@@ -133,6 +203,81 @@
 
   /** Find games in the reference database, or the open one when none is set. */
   const findTarget = $derived(tree.referenceTarget);
+
+  // ---- The Insert page acts on the move the board is at. Not while the game
+  // is trained (TRN-03): the board and its moves aren't the game's then.
+  const editable = $derived(!!game.view && !training.active);
+  const onMove = $derived(editable && !!game.view?.cursorPath.length);
+  const inVariation = $derived(onMove && !!game.view?.inVariation);
+  const hasVariations = $derived(editable && !!game.notation?.moves.some((m) => m.variations.length));
+  const nags = $derived(
+    (onMove && game.view && findMove(game.notation?.moves ?? [], game.view.cursor)?.nags) || ([] as number[]),
+  );
+
+  /** Opens the comment's editor, which is in the notation. */
+  async function comment(where: "before" | "after") {
+    const { view, notation } = game;
+    if (!view || !notation) return;
+    // At the start, "after" is the text before the game (ROOT_NODE).
+    const at =
+      where === "after"
+        ? { node: view.cursor, slot: "after" as const }
+        : commentBefore(notation, view.cursor);
+    if (!at) return;
+    panels.reveal("notation");
+    await tick();
+    game.editComment(at.node, at.slot);
+  }
+
+  /** Opens the medals (GAME-11) or marks (DB-11) picker, under the game's header. */
+  async function tag(which: "medals" | "marks") {
+    panels.reveal("notation");
+    await tick();
+    dialogs.tagging = which;
+  }
+
+  /** The threat needs the engine (ENG-07), so turning it on starts it. */
+  async function toggleThreat() {
+    const on = !(analysis.showThreat && analysis.status.running);
+    await analysis.setShowThreat(on);
+    if (on && !analysis.status.running) await analysis.start();
+  }
+
+  const white = $derived(game.view?.headers.white ?? "");
+  const black = $derived(game.view?.headers.black ?? "");
+  const event = $derived(game.view?.headers.event ?? "");
+  const playerTitle = (side: string, name: string) =>
+    `${name || side}: results, openings, opponents and best games` +
+    (dossier.has(name) ? "" : ". For a game saved in a database");
+  function showDossier(name: string) {
+    const source = game.view?.source;
+    if (source) dossier.show(source.db, name);
+  }
+
+  function switchTheme() {
+    const dark =
+      appearance.theme === "dark" ||
+      (appearance.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+    appearance.theme = dark ? "light" : "dark";
+  }
+
+  const PANEL_COLUMNS: [PanelId, string][][] = [
+    [
+      ["notation", "The game's header, its moves and the evaluation graph"],
+      ["tree", "The moves played from this position"],
+      ["reference", "The moves, main variations and top games of the reference database"],
+    ],
+    [
+      ["plans", "Where each side's pieces go from this position"],
+      ["book", "An opening book's moves for this position"],
+      ["tablebase", "The online tablebase's result for this position and each move (7 pieces or fewer)"],
+    ],
+    [
+      ["training", "Guess the moves of the game on the board"],
+      ["analysis", "The engine's lines and evaluation"],
+      ["games", "The games of the open database, and its players, events and search results"],
+    ],
+  ];
 </script>
 
 {#snippet clipboardGroup(compact: boolean)}
@@ -168,7 +313,6 @@
       onclick={() => game.copyFen()}
     />
   </div>
-  <div class="col"><BoardImageMenu {compact} /></div>
 {/snippet}
 
 {#snippet gameGroup(compact: boolean)}
@@ -205,6 +349,14 @@
       disabled={!game.view}
       onclick={() => game.saveAsNew()}
     />
+    <RibbonButton
+      icon="square-pen"
+      label="Edit details…"
+      title="Edit the players, event, date, result and other tags"
+      {compact}
+      disabled={!game.view}
+      onclick={() => (dialogs.details = true)}
+    />
   </div>
   <div class="col">
     <RibbonButton
@@ -226,7 +378,7 @@
   </div>
 {/snippet}
 
-{#snippet referenceGroup(compact: boolean)}
+{#snippet findGroup(compact: boolean)}
   <div class="col">
     <ReferenceMenu {compact} />
     <div class="row" class:stack={!compact}>
@@ -239,8 +391,7 @@
         {compact}
         disabled={!findTarget || !game.view || db.searching}
         onclick={() => tree.findGames(false, findTarget)}
-      />
-      <RibbonButton
+      /><RibbonButton
         icon="crosshair"
         label="Go to position…"
         title="Paste a FEN or Lichess link to see its position and opening tree (Ctrl+V outside a text box)"
@@ -251,24 +402,25 @@
   </div>
 {/snippet}
 
-{#snippet analysisGroup(compact: boolean)}
+{#snippet engineGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="cpu"
+    label={analysis.starting ? "Starting…" : "Analyze"}
+    title="Start or stop the engine (Ctrl+Shift+A)"
+    aria-pressed={analysis.status.running}
+    disabled={!game.view || analysis.starting || training.active}
+    onclick={() => analysis.toggle()}
+  />
   <div class="col">
     <RibbonButton
-      icon="cpu"
-      label={analysis.starting ? "Starting…" : "Analyze"}
-      title="Start or stop the engine (Ctrl+Shift+A)"
+      icon="swords"
+      label="Show threat"
+      title="Show what the opponent threatens; starts the engine if it's off"
       {compact}
-      aria-pressed={analysis.status.running}
-      disabled={!game.view || analysis.starting}
-      onclick={() => analysis.toggle()}
-    />
-    <RibbonButton
-      icon="badge-alert"
-      label="Blunder check…"
-      title="Check every move of the game with the engine"
-      {compact}
-      disabled={!game.notation?.moves.length}
-      onclick={() => (blunderDialog = true)}
+      aria-pressed={analysis.showThreat && analysis.status.running}
+      disabled={!game.view || analysis.starting || training.active}
+      onclick={toggleThreat}
     />
     <RibbonButton
       icon="settings-2"
@@ -280,7 +432,381 @@
   </div>
 {/snippet}
 
-{#snippet databaseGroup(compact: boolean)}
+{#snippet listGroup(compact: boolean)}
+  <div class="col">
+    <RibbonButton
+      icon="chevron-up"
+      label="Previous game"
+      title="Open the previous game in the list (Ctrl+Up)"
+      {compact}
+      disabled={game.listIndex === null || game.listIndex === 0}
+      onclick={() => game.openAdjacent(-1)}
+    />
+    <RibbonButton
+      icon="chevron-down"
+      label="Next game"
+      title="Open the next game in the list (Ctrl+Down)"
+      {compact}
+      disabled={game.listIndex === null || game.listIndex >= db.listTotal - 1}
+      onclick={() => game.openAdjacent(1)}
+    />
+  </div>
+{/snippet}
+
+{#snippet commentsGroup()}
+  <RibbonButton
+    size="large"
+    icon="message-square-reply"
+    label="Text before move"
+    title="Write a comment before the current move"
+    disabled={!onMove}
+    onclick={() => comment("before")}
+  /><RibbonButton
+    size="large"
+    icon="message-square-text"
+    label="Text after move"
+    title="Write a comment after the current move, or before the game at its start"
+    disabled={!editable}
+    onclick={() => comment("after")}
+  />
+{/snippet}
+
+{#snippet symbolsGroup(compact: boolean)}
+  <div class="col">
+    <RibbonDropdown
+      icon="badge-check"
+      {compact}
+      label="Move"
+      title="Rate the current move"
+      menuLabel="Rate the current move"
+      disabled={!onMove}
+    >
+      {#snippet picture()}<span class="symbol" aria-hidden="true">!?</span>{/snippet}
+      {#each MOVE_NAGS as n (n.nag)}
+        <button
+          class="nag"
+          role="menuitemcheckbox"
+          aria-checked={nags.includes(n.nag)}
+          onclick={() => game.view && game.toggleNag(game.view.cursor, n.nag)}
+          ><span class="symbol" aria-hidden="true">{nagSymbol(n.nag)}</span>
+          {n.label}
+          <span class="tick"
+            >{#if nags.includes(n.nag)}<Icon name="check" size={14} />{/if}</span
+          ></button
+        >
+      {/each}
+    </RibbonDropdown>
+    <RibbonDropdown
+      icon="badge-check"
+      {compact}
+      label="Position"
+      title="Rate the position after the current move"
+      menuLabel="Rate the position after the current move"
+      disabled={!onMove}
+    >
+      {#snippet picture()}<span class="symbol" aria-hidden="true">±</span>{/snippet}
+      {#each POSITION_NAGS as n (n.nag)}
+        <button
+          class="nag"
+          role="menuitemcheckbox"
+          aria-checked={nags.includes(n.nag)}
+          onclick={() => game.view && game.toggleNag(game.view.cursor, n.nag)}
+          ><span class="symbol" aria-hidden="true">{nagSymbol(n.nag)}</span>
+          {n.label}
+          <span class="tick"
+            >{#if nags.includes(n.nag)}<Icon name="check" size={14} />{/if}</span
+          ></button
+        >
+      {/each}
+    </RibbonDropdown>
+  </div>
+  <div class="col">
+    <RibbonButton
+      icon="medal"
+      label="Medals…"
+      title="Give this game medals (best game, novelty, endgame…)"
+      {compact}
+      disabled={!game.view?.source}
+      onclick={() => tag("medals")}
+    />
+    <RibbonButton
+      icon="flag"
+      label="Marks…"
+      title="Mark this game with a colour or a flag of your own"
+      {compact}
+      disabled={!game.view?.source}
+      onclick={() => tag("marks")}
+    />
+  </div>
+{/snippet}
+
+{#snippet variationsGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="arrow-up"
+    label="Promote variation"
+    title="Move the current variation up a level"
+    disabled={!inVariation}
+    onclick={() => game.view && game.promoteVariation(game.view.cursor)}
+  /><RibbonButton
+    size="large"
+    icon="trash-2"
+    label="Delete variation"
+    title="Delete the current variation"
+    disabled={!inVariation}
+    onclick={() => game.view && game.deleteVariation(game.view.cursor)}
+  />
+  <div class="col">
+    <RibbonButton
+      icon="fold-vertical"
+      label="Collapse all"
+      title="Fold every variation in the notation"
+      {compact}
+      disabled={!hasVariations}
+      onclick={() => game.collapseAll()}
+    />
+    <RibbonButton
+      icon="unfold-vertical"
+      label="Expand all"
+      title="Unfold every variation in the notation"
+      {compact}
+      disabled={!game.active?.collapsed.length}
+      onclick={() => game.expandAll()}
+    />
+  </div>
+{/snippet}
+
+{#snippet movesGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="grid-3x3"
+    label="Set up position…"
+    title="Set up a position, or paste a FEN"
+    onclick={() => (setup = true)}
+  />
+  <div class="col">
+    <RibbonButton
+      icon="scissors"
+      label="Delete moves after"
+      title="Delete the moves after the current one"
+      {compact}
+      disabled={!onMove}
+      onclick={() => game.view && game.deleteRemaining(game.view.cursor)}
+    />
+  </div>
+{/snippet}
+
+{#snippet boardGroup()}
+  <RibbonButton
+    size="large"
+    icon="arrow-up-down"
+    label="Flip board"
+    title="Flip board (Ctrl+F)"
+    onclick={() => game.flip()}
+  />
+  <div class="col">
+    <RibbonCheck
+      label="Coordinates"
+      title="Show the coordinates around the board"
+      checked={board.coordinates}
+      onchange={(on) => (board.coordinates = on)}
+    />
+    <RibbonCheck
+      label="Legal moves"
+      title="Show where the picked-up piece can move"
+      checked={board.legalMoves}
+      onchange={(on) => (board.legalMoves = on)}
+    />
+    <RibbonCheck
+      label="Last move"
+      title="Highlight the last move"
+      checked={board.lastMove}
+      onchange={(on) => (board.lastMove = on)}
+    />
+  </div>
+{/snippet}
+
+{#snippet appearanceGroup()}
+  <RibbonDropdown
+    size="large"
+    kind="panel"
+    icon="grid-2x2"
+    label="Squares"
+    title="The colours of the board's squares"
+    menuLabel="Board colours"
+  >
+    {#snippet picture()}<span class="squares" data-board-theme={board.theme} aria-hidden="true"
+      ></span>{/snippet}
+    <div class="swatches"><BoardThemePicker /></div>
+  </RibbonDropdown>
+  <RibbonDropdown
+    size="large"
+    kind="panel"
+    icon="palette"
+    label="Background"
+    title="What's around the board"
+    menuLabel="Board background"
+  >
+    <div class="swatches"><BoardBackgroundPicker /></div>
+  </RibbonDropdown>
+{/snippet}
+
+{#snippet shareGroup()}
+  <BoardImageMenu />
+{/snippet}
+
+{#snippet openingsGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="library"
+    label="Reference"
+    title="Show the Reference tab: the moves, main variations and top games of the reference database"
+    aria-pressed={panels.isShowing("reference")}
+    onclick={() => panels.reveal("reference")}
+  /><RibbonButton
+    size="large"
+    icon="route"
+    label="Plan explorer"
+    title="Show the Plan explorer tab: where each side's pieces go from this position"
+    aria-pressed={panels.isShowing("plans")}
+    onclick={() => panels.reveal("plans")}
+  />
+  <div class="col">
+    <RibbonButton
+      icon="network"
+      label="Opening tree"
+      title="Show the Opening tree tab: the moves played from this position"
+      {compact}
+      aria-pressed={panels.isShowing("tree")}
+      onclick={() => panels.reveal("tree")}
+    />
+  </div>
+{/snippet}
+
+{#snippet playersGroup()}
+  <RibbonButton
+    size="large"
+    icon="user"
+    label="White’s dossier"
+    title={playerTitle("White", white)}
+    disabled={!dossier.has(white)}
+    onclick={() => showDossier(white)}
+  /><RibbonButton
+    size="large"
+    icon="user-round"
+    label="Black’s dossier"
+    title={playerTitle("Black", black)}
+    disabled={!dossier.has(black)}
+    onclick={() => showDossier(black)}
+  />
+{/snippet}
+
+{#snippet eventGroup()}
+  <RibbonButton
+    size="large"
+    icon="table"
+    label="Cross-table"
+    title={event ? `Standings and results of ${event}` : "Standings and results of the game's event"}
+    disabled={!game.view?.source || !event}
+    onclick={() => {
+      const source = game.view?.source;
+      if (source) dialogs.crossTable = { handle: source.db, game: source.game };
+    }}
+  />
+{/snippet}
+
+{#snippet thisGameGroup()}
+  <RibbonButton
+    size="large"
+    icon="badge-alert"
+    label="Blunder check…"
+    title="Check every move of the game with the engine"
+    disabled={!game.notation?.moves.length}
+    onclick={() => (blunderDialog = true)}
+  />
+{/snippet}
+
+{#snippet positionGroup(compact: boolean)}
+  <div class="col">
+    <RibbonButton
+      icon="database"
+      label="Tablebase"
+      title="Show the Tablebase tab: the online tablebase's result for this position and each move (7 pieces or fewer)"
+      {compact}
+      aria-pressed={panels.isShowing("tablebase")}
+      onclick={() => panels.reveal("tablebase")}
+    />
+    <RibbonButton
+      icon="book"
+      label="Opening book"
+      title="Show the Book tab: an opening book's moves for this position"
+      {compact}
+      aria-pressed={panels.isShowing("book")}
+      onclick={() => panels.reveal("book")}
+    />
+  </div>
+{/snippet}
+
+{#snippet batchGroup()}
+  <RibbonButton
+    size="large"
+    icon="cpu"
+    label="Analyse games…"
+    title="Evaluate the games of the list (filtered or all) with the engine, in the background, and store the evaluations in them"
+    disabled={!db.info || db.info.games === 0}
+    onclick={() => (batch.dialog = { rows: null })}
+  />
+{/snippet}
+
+{#snippet replayGroup()}
+  <RibbonButton
+    size="large"
+    icon="graduation-cap"
+    label="Replay training"
+    title="Show the Replay training tab: guess the moves of the game on the board"
+    aria-pressed={panels.isShowing("training")}
+    onclick={() => panels.reveal("training")}
+  />
+{/snippet}
+
+{#snippet hintsGroup(compact: boolean)}
+  <!-- Training's own: a threat would help too much (Board.svelte shows none then). -->
+  <div class="col">
+    <RibbonButton
+      icon="life-buoy"
+      label="Get a hint"
+      title="Get a hint, or a clearer one, for the move to guess (costs no points)"
+      {compact}
+      disabled={!training.state?.yourTurn || !training.state.moreHints || training.busy || training.hinting}
+      onclick={() => {
+        panels.reveal("training");
+        void training.hint();
+      }}
+    />
+    <RibbonCheck
+      label="Always give hints"
+      title="Give a hint for every move after the opening"
+      checked={training.options.hints}
+      disabled={!game.view}
+      onchange={(on) => training.setOptions({ hints: on })}
+    />
+  </div>
+{/snippet}
+
+{#snippet openGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="folder-open"
+    label="Open database"
+    title="Open a database (.chessdb folder)"
+    onclick={() => db.openDialog()}
+  /><RibbonButton
+    size="large"
+    icon="database"
+    label="Database manager"
+    title="Browse your databases: folders, favourites and a preview (DB-07)"
+    onclick={() => (libraryView = true)}
+  />
   <div class="col">
     <RibbonButton
       icon="database-plus"
@@ -289,56 +815,26 @@
       {compact}
       onclick={() => db.createDialog()}
     />
-    <RibbonButton
-      icon="folder-open"
-      label="Open database"
-      title="Open a database (.chessdb folder)"
-      {compact}
-      onclick={() => db.openDialog()}
-    />
     <RecentMenu {compact} />
   </div>
+{/snippet}
+
+{#snippet gamesGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="file-down"
+    label="Import games"
+    title="Add the games of a PGN file or a ChessBase database (.cbh) to the open database"
+    disabled={!db.info}
+    onclick={() => db.importDialog()}
+  /><RibbonButton
+    size="large"
+    icon="cloud-download"
+    label="Download games…"
+    title="Download a player's games from Lichess or Chess.com, into a new database or the open one"
+    onclick={() => (online.dialog = true)}
+  />
   <div class="col">
-    <RibbonButton
-      icon="database"
-      label="Database manager"
-      title="Browse your databases: folders, favourites and a preview (DB-07)"
-      {compact}
-      onclick={() => (libraryView = true)}
-    />
-    <RibbonButton
-      icon="copy-x"
-      label="Find duplicates…"
-      title="Find copies of the same game in the open database, keep the best of each and delete the others"
-      {compact}
-      disabled={!db.info || db.info.games === 0}
-      onclick={() => (duplicatesDialog = true)}
-    />
-    <RibbonButton
-      icon="cloud-download"
-      label="Keep up to date…"
-      title="Choose what this database is connected to (a player on Lichess or Chess.com, a Lichess study, your server, ChessBase's cloud) and whether it updates when opened"
-      {compact}
-      disabled={!db.info}
-      onclick={() => (syncDialog = true)}
-    />
-  </div>
-  <div class="col">
-    <RibbonButton
-      icon="file-down"
-      label="Import games"
-      title="Add the games of a PGN file or a ChessBase database (.cbh) to the open database"
-      {compact}
-      disabled={!db.info}
-      onclick={() => db.importDialog()}
-    />
-    <RibbonButton
-      icon="cloud-download"
-      label="Download games…"
-      title="Download a player's games from Lichess or Chess.com, into a new database or the open one"
-      {compact}
-      onclick={() => (online.dialog = true)}
-    />
     <RibbonButton
       icon="file-up"
       label="Export PGN"
@@ -346,17 +842,6 @@
       {compact}
       disabled={!db.info || db.info.games === 0}
       onclick={() => db.exportDialog()}
-    />
-  </div>
-  <!-- More buttons of the Database group, in a column of their own: the ones before hold three each. -->
-  <div class="col">
-    <RibbonButton
-      icon="book-plus"
-      label="Build book…"
-      title="Build a Polyglot opening book (.bin) from this database's games"
-      {compact}
-      disabled={!db.info || db.info.games === 0}
-      onclick={() => (bookDialog = true)}
     />
     <RibbonButton
       icon="cpu"
@@ -367,21 +852,32 @@
       onclick={() => (batch.dialog = { rows: null })}
     />
     <RibbonButton
-      icon="shield-check"
-      label="Check database…"
-      title="Look for damaged games and files in the open database, and repair what can be repaired safely"
+      icon="book-plus"
+      label="Build book…"
+      title="Build a Polyglot opening book (.bin) from this database's games"
       {compact}
-      disabled={!db.info}
-      onclick={() => (checking = db.info?.path ?? null)}
+      disabled={!db.info || db.info.games === 0}
+      onclick={() => (bookDialog = true)}
     />
   </div>
-  <!-- NET-16: the same three for every place a database is connected to.
-       Pull and Push keep their labels in the compact form: Push has the count. -->
-  <div class="sync">
+{/snippet}
+
+{#snippet syncGroup(compact: boolean)}
+  <!-- NET-16: the same three for every place a database is connected to. -->
+  <RibbonButton
+    size="large"
+    icon="refresh-cw"
+    label="Update"
+    title={syncBtn.title}
+    disabled={!db.info || db.syncing}
+    onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
+  />
+  <div class="col">
     <RibbonButton
       icon="arrow-down-left"
       label="Pull"
       title={syncBtn.pullTitle}
+      {compact}
       disabled={!db.info || !syncBtn.canPull || db.syncing}
       onclick={() => db.sync("pull")}
     />
@@ -389,19 +885,23 @@
       icon="arrow-up-right"
       label={syncBtn.push}
       title={syncBtn.pushTitle}
+      {compact}
       primary={syncBtn.waiting > 0}
       disabled={!db.info || !syncBtn.canPush || db.syncing}
       onclick={() => db.sync("push")}
     />
     <RibbonButton
-      size="large"
-      icon="refresh-cw"
-      label="Update"
-      title={syncBtn.title}
-      disabled={!db.info || db.syncing}
-      onclick={() => (syncBtn.canPull ? db.sync() : (syncDialog = true))}
+      icon="cloud-download"
+      label="Keep up to date…"
+      title="Choose what this database is connected to (a player on Lichess or Chess.com, a Lichess study, your server, ChessBase's cloud) and whether it updates when opened"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (syncDialog = true)}
     />
   </div>
+{/snippet}
+
+{#snippet studiesGroup(compact: boolean)}
   <!-- Lichess studies (IO-10, NET-12), with the login (NET-11) in their dialogs. -->
   <div class="col">
     <RibbonButton
@@ -422,7 +922,11 @@
     <!-- NET-13: the database kept in step with a study. -->
     <RibbonButton
       icon="arrow-left-right"
-      label={studySync.linked ? (studySync.pending > 0 ? `Sync (${studySync.pending})` : "Sync") : "Link to a study…"}
+      label={studySync.linked
+        ? studySync.pending > 0
+          ? `Sync (${studySync.pending})`
+          : "Sync"
+        : "Link to a study…"}
       title={buttonTitle(studySync.linked, studySync.pending)}
       {compact}
       primary={studySync.pending > 0}
@@ -432,16 +936,45 @@
   </div>
 {/snippet}
 
-{#snippet clipGroup(compact: boolean)}
+{#snippet maintainGroup(compact: boolean)}
   <div class="col">
     <RibbonButton
-      icon="clipboard-paste"
-      label="Add game to clip"
-      title="Add the game on the board to the clip database, the scratch database that is always there. To add several games, select them in the list and use the menu"
+      icon="copy-x"
+      label="Find duplicates…"
+      title="Find copies of the same game in the open database, keep the best of each and delete the others"
       {compact}
-      disabled={!game.view}
-      onclick={() => void clip.addGame()}
+      disabled={!db.info || db.info.games === 0}
+      onclick={() => (duplicatesDialog = true)}
     />
+    <RibbonButton
+      icon="shield-check"
+      label="Check database…"
+      title="Look for damaged games and files in the open database, and repair what can be repaired safely"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (checking = db.info?.path ?? null)}
+    />
+    <RibbonButton
+      icon="shrink"
+      label="Compact…"
+      title="Remove deleted games for good and reclaim space"
+      {compact}
+      disabled={!db.info}
+      onclick={() => (dialogs.compact = true)}
+    />
+  </div>
+{/snippet}
+
+{#snippet clipGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="paperclip"
+    label="Add game to clip"
+    title="Add the game on the board to the clip database, the scratch database that is always there. To add several games, select them in the list and use the menu"
+    disabled={!game.view}
+    onclick={() => void clip.addGame()}
+  />
+  <div class="col">
     <RibbonButton
       icon="folder-open"
       label="Open clip"
@@ -449,8 +982,6 @@
       {compact}
       onclick={() => void clip.open()}
     />
-  </div>
-  <div class="col">
     <RibbonButton
       icon="save-plus"
       label="Save clip as…"
@@ -468,72 +999,53 @@
   </div>
 {/snippet}
 
-{#snippet viewGroup(compact: boolean)}
+{#snippet panelsGroup()}
+  {#each PANEL_COLUMNS as column, i (i)}
+    <div class="col">
+      {#each column as [id, title] (id)}
+        <RibbonCheck
+          label={PANEL_TITLES[id]}
+          {title}
+          checked={panels.isShowing(id)}
+          onchange={() => panels.toggle(id)}
+        />
+      {/each}
+    </div>
+  {/each}
+{/snippet}
+
+{#snippet layoutGroup()}
+  <RibbonButton
+    size="large"
+    icon="layout-dashboard"
+    label="Reset layout"
+    title="Put the panels back where they start: Notation, Opening tree, Reference, Replay training, Plan explorer and Book on the right, the game list at the bottom"
+    onclick={() => panels.reset()}
+  />
+{/snippet}
+
+{#snippet appGroup(compact: boolean)}
+  <RibbonButton
+    size="large"
+    icon="settings"
+    label="Settings…"
+    title="The app's theme and colours, the board and the library"
+    onclick={() => (dialogs.settings = true)}
+  />
   <div class="col">
     <RibbonButton
-      icon="history"
-      label="Notation"
-      title="Show the Notation tab: the game header, its moves and the eval graph"
+      icon="sun-moon"
+      label="Light or dark"
+      title="Switch between the light and the dark theme"
       {compact}
-      aria-pressed={panels.isShowing("notation")}
-      onclick={() => panels.show("notation")}
+      onclick={switchTheme}
     />
     <RibbonButton
-      icon="network"
-      label="Opening tree"
-      title="Show the Opening tree tab: the moves played from this position"
+      icon="circle-help"
+      label="Getting started"
+      title="Getting started: sample games, importing, the engine and tips"
       {compact}
-      aria-pressed={panels.isShowing("tree")}
-      onclick={() => panels.show("tree")}
-    />
-    <RibbonButton
-      icon="library"
-      label="Reference"
-      title="Show the Reference tab: the moves, main variations and top games of the reference database"
-      {compact}
-      aria-pressed={panels.isShowing("reference")}
-      onclick={() => panels.show("reference")}
-    />
-  </div>
-  <div class="col">
-    <RibbonButton
-      icon="graduation-cap"
-      label="Replay training"
-      title="Show the Replay training tab: guess the moves of the game on the board"
-      {compact}
-      aria-pressed={panels.isShowing("training")}
-      onclick={() => panels.show("training")}
-    />
-    <RibbonButton
-      icon="route"
-      label="Plan explorer"
-      title="Show the Plan explorer tab: where each side's pieces go from this position"
-      {compact}
-      aria-pressed={panels.isShowing("plans")}
-      onclick={() => panels.show("plans")}
-    />
-    <RibbonButton
-      icon="book"
-      label="Book"
-      title="Show the Book tab: an opening book's moves for this position"
-      {compact}
-      aria-pressed={panels.isShowing("book")}
-      onclick={() => panels.show("book")}
-    />
-    <RibbonButton
-      icon="database"
-      label="Tablebase"
-      title="Show the Tablebase tab: the online tablebase's result for this position and each move (7 pieces or fewer)"
-      {compact}
-      aria-pressed={panels.isShowing("tablebase")}
-      onclick={() => panels.show("tablebase")}
-    />
-    <RibbonButton
-      icon="layout-dashboard"
-      label="Reset layout"
-      title="Put the panels back where they start: Notation, Opening tree, Reference, Replay training, Plan explorer and Book on the right, the game list at the bottom"
-      {compact}
-      onclick={() => panels.reset()}
+      onclick={() => onboarding.show()}
     />
   </div>
 {/snippet}
@@ -554,21 +1066,68 @@
 {/snippet}
 
 <section class="ribbon" aria-label="Ribbon" bind:this={bar}>
-  <div class="groups">
-    {#each groups as g, i (g.id)}
-      {@render group(g, formAt(level, i))}
-    {/each}
+  <div class="pages">
+    <!-- No arrow keys, as in the panel tabs (UI-19): they step through the game. -->
+    <div class="tablist" role="tablist" aria-label="Ribbon pages">
+      {#each RIBBON_PAGES as page (page.id)}
+        <button
+          role="tab"
+          id="ribbon-tab-{page.id}"
+          data-label={page.label}
+          aria-selected={ribbon.page === page.id}
+          aria-controls={ribbon.open ? "ribbon-page" : undefined}
+          onclick={(e) => choosePage(page.id, e.detail)}
+          ondblclick={() => (ribbon.open = !wasOpen)}>{page.label}</button
+        >
+      {/each}
+    </div>
+    <div class="quick" role="group" aria-label="Quick commands">
+      <button
+        aria-label="Save"
+        title="Save (Ctrl+S)"
+        class:dirty={game.view?.dirty}
+        disabled={!game.view}
+        onclick={() => game.save()}><Icon name="save" /></button
+      >
+      <button
+        aria-label="Undo"
+        title="Undo (Ctrl+Z)"
+        disabled={!game.view?.canUndo}
+        onclick={() => game.undo()}><Icon name="undo-2" /></button
+      >
+      <button
+        aria-label="Redo"
+        title="Redo (Ctrl+Shift+Z)"
+        disabled={!game.view?.canRedo}
+        onclick={() => game.redo()}><Icon name="redo-2" /></button
+      >
+      <button
+        aria-label="{ribbon.open ? 'Hide' : 'Show'} the ribbon"
+        title="{ribbon.open ? 'Hide' : 'Show'} the ribbon (Ctrl+F1)"
+        aria-expanded={ribbon.open}
+        onclick={() => (ribbon.open = !ribbon.open)}
+        ><Icon name={ribbon.open ? "chevron-up" : "chevron-down"} /></button
+      >
+    </div>
   </div>
-  <!-- Every group in every form, unseen, to measure. -->
+  {#if ribbon.open}
+    <div class="groups" id="ribbon-page" role="tabpanel" aria-labelledby="ribbon-tab-{ribbon.page}">
+      {#each groups as g, i (`${ribbon.page} ${g.id}`)}
+        {@render group(g, formAt(level, i))}
+      {/each}
+    </div>
+  {/if}
+  <!-- Every group of the page in every form, unseen, to measure. -->
   <div class="measure" aria-hidden="true" inert bind:this={measure}>
     <div class="groups">
-      {#each groups as g (g.id)}
+      {#each groups as g (`${ribbon.page} ${g.id}`)}
         {@render group(g, "full")}
         {@render group(g, "compact")}
         {@render group(g, "collapsed")}
       {/each}
     </div>
   </div>
+  {#if bar}<RibbonTip root={bar} />{/if}
 </section>
 
 {#if syncDialog}
@@ -714,28 +1273,128 @@
     width: max-content;
   }
 
-  /* Pull over Push over Update, in the height of three small buttons (76px):
-     the two a little lower than elsewhere, Update's icon a little smaller. */
-  .sync {
+  /* Words on the panel's colour, the page showing underlined, so they don't
+     look like a second row of game tabs. */
+  .pages {
     display: flex;
-    flex-direction: column;
-    height: 76px;
+    justify-content: space-between;
+    height: 28px;
+    container-type: inline-size;
   }
 
-  .sync > :global(.rb.small) {
-    height: 19px;
+  .tablist {
+    display: flex;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
-  .sync > :global(.rb.large) {
-    height: 38px;
+  .tablist button {
+    position: relative;
+    height: 28px;
+    padding: 0 11px;
+    border: 0;
+    color: var(--ink-soft);
+  }
+
+  /* As wide as when it's bold, so the tabs don't move as the page changes. */
+  .tablist button::before {
+    content: attr(data-label);
+    display: block;
+    height: 0;
+    overflow: hidden;
+    font-weight: 600;
+    visibility: hidden;
+  }
+
+  .tablist button:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .tablist [aria-selected="true"] {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .tablist [aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    right: 9px;
+    bottom: 1px;
+    left: 9px;
+    height: 2px;
+    background: var(--felt);
+  }
+
+  .quick button {
+    padding: 4px 7px;
+  }
+
+  /* Narrow: tighter, so every page's tab still shows. */
+  @container (max-width: 640px) {
+    .tablist button {
+      padding: 0 3px;
+      font-size: 12px;
+    }
+
+    .tablist [aria-selected="true"]::after {
+      right: 4px;
+      left: 4px;
+    }
+
+    .quick button {
+      padding: 4px;
+    }
+  }
+
+  .quick {
+    flex: none;
+    display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 1px;
-    padding: 0 5px;
   }
 
-  .sync > :global(.rb.large svg) {
-    width: 20px;
-    height: 20px;
+  .quick .dirty {
+    color: var(--felt);
+  }
+
+  .symbol {
+    flex: none;
+    width: 16px;
+    font: 600 14px/1 var(--font-figurine);
+    text-align: center;
+  }
+
+  .nag {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .nag .symbol {
+    width: 22px;
+  }
+
+  .tick {
+    width: 14px;
+    margin-left: auto;
+    color: var(--felt);
+  }
+
+  .squares {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    background: conic-gradient(
+        var(--board-dark) 25%,
+        var(--board-light) 0 50%,
+        var(--board-dark) 0 75%,
+        var(--board-light) 0
+      )
+      0 0 / 12px 12px;
+    box-shadow: 0 0 0 1px var(--rule);
+  }
+
+  .swatches {
+    width: min(470px, calc(100vw - 40px));
   }
 </style>

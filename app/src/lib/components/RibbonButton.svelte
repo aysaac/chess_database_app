@@ -16,6 +16,7 @@
     primary = false,
     title,
     element = $bindable(),
+    picture,
     after,
     ...rest
   }: HTMLButtonAttributes & {
@@ -26,6 +27,8 @@
     /** Highlighted, as Save is while the game has unsaved changes. */
     primary?: boolean;
     element?: HTMLButtonElement;
+    /** Drawn in place of the icon. */
+    picture?: Snippet;
     /** Shown after the label, such as a dropdown's chevron. */
     after?: Snippet;
   } = $props();
@@ -40,7 +43,7 @@
   title={title ?? label}
   {...rest}
 >
-  <Icon name={icon} size={size === "small" ? 16 : 24} />
+  {#if picture}{@render picture()}{:else}<Icon name={icon} size={size === "small" ? 16 : 24} />{/if}
   <span class="label">{label}</span>
   {@render after?.()}
 </button>
@@ -85,7 +88,7 @@
 
   .large .label,
   .group .label {
-    max-width: 60px;
+    max-width: 76px;
     text-align: center;
     white-space: normal;
   }

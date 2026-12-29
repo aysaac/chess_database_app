@@ -36,7 +36,7 @@
   {#if !book.path}
     <p class="note">
       Open a Polyglot opening book (.bin) to see the moves it plays here, or build one from the open database
-      with Build book… in the ribbon's Database group.
+      with Build book… on the ribbon's Database page.
     </p>
   {:else if book.error}
     <p class="note" role="alert">{book.error}. Open another book, or close this one.</p>

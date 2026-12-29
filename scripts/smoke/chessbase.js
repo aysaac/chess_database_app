@@ -97,7 +97,7 @@
     // Nothing more there: another update says so.
     await db.sync();
     expect(db.syncInfo.lastResult === "Repertoire: nothing new", db.syncInfo.lastResult);
-    const keep = document.querySelector(".ribbon > .groups [aria-label^='Keep up to date']");
+    const keep = window.__chessdb.ribbonButton("Keep up to date…");
     expect(keep, "the ribbon's Keep up to date…");
     keep.click();
     await until(() => text().includes("Logged in to ChessBase as Tester"), () => "the login there: " + text());
@@ -136,12 +136,7 @@
   };
 
   const upload = async () => {
-    // Three windows side by side: the ribbon's Database group is a menu.
-    const keep = () =>
-      [...document.querySelectorAll("button")].find(
-        (b) => b.checkVisibility() && (b.getAttribute("aria-label") ?? b.textContent).trim().startsWith("Keep up to date"),
-      );
-    if (!keep()) button("Database", document.querySelector(".ribbon > .groups")).click();
+    const keep = () => window.__chessdb.ribbonButton("Keep up to date…");
     await until(() => keep() && !keep().disabled, "the ribbon's Keep up to date…");
     keep().click();
     await until(() => text().includes("Add a source"), "the sources");

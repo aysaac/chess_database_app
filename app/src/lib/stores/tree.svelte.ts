@@ -58,7 +58,7 @@ class TreeStore {
 
   /**
    * The reference database when one is open, else the open database: what
-   * the ribbon's Reference group (DB-13) searches with Find games.
+   * the ribbon's Find position group (DB-13) searches with Find games.
    */
   get referenceTarget(): TreeTarget | null {
     const ref = db.reference?.info;

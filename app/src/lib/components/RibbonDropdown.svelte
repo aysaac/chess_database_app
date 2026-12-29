@@ -1,7 +1,7 @@
 <script lang="ts">
   // A ribbon button that opens a dropdown (UI-18): a menu (Board image,
   // Recent, New game, the reference database), or for a collapsed group a
-  // panel with the group's buttons. Menus follow the WAI-ARIA menu button
+  // panel with the group's buttons (or other controls, such as swatches). Menus follow the WAI-ARIA menu button
   // pattern: opening focuses the first item, ↑/↓ (and Home/End) move, Enter
   // or Space picks, Escape closes and puts the focus back on the button.
   // A click on an item closes the dropdown, except on items that open
@@ -25,6 +25,7 @@
     mainLabel,
     mainTitle,
     class: className = "",
+    picture,
     children,
   }: {
     icon: IconName;
@@ -45,6 +46,8 @@
     mainLabel?: string;
     mainTitle?: string;
     class?: string;
+    /** Drawn in place of the icon. */
+    picture?: Snippet;
     children: Snippet;
   } = $props();
 
@@ -57,8 +60,8 @@
 
   /** What gets the focus as the dropdown opens. */
   function firstItem(): HTMLElement | undefined {
-    const selector = kind === "menu" ? "[role^='menuitem']" : "button";
-    return [...(popup?.querySelectorAll<HTMLButtonElement>(selector) ?? [])].find((el) => !el.disabled);
+    const selector = kind === "menu" ? "[role^='menuitem']" : "button, input:checked";
+    return [...(popup?.querySelectorAll<HTMLButtonElement | HTMLInputElement>(selector) ?? [])].find((el) => !el.disabled);
   }
 
   async function show() {
@@ -161,7 +164,7 @@
       <Icon name="chevron-down" size={14} />
     </button>
   {:else}
-    <RibbonButton bind:element={trigger} {icon} {label} {title} {size} {compact} {...triggerProps}>
+    <RibbonButton bind:element={trigger} {icon} {label} {title} {size} {compact} {picture} {...triggerProps}>
       {#snippet after()}<span class="chevron"><Icon name="chevron-down" size={size === "small" ? 12 : 14} /></span>{/snippet}
     </RibbonButton>
   {/if}
@@ -199,6 +202,7 @@
     opacity: 0.75;
   }
 
+  .large .chevron,
   .group .chevron {
     margin-top: -3px;
   }

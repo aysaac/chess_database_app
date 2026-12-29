@@ -1,26 +1,19 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api } from "../api";
-  import type { HeadersDto } from "../bindings/HeadersDto";
   import type { MarkDto } from "../bindings/MarkDto";
   import type { MedalDto } from "../bindings/MedalDto";
-  import { hasDossier } from "../dossier";
   import { playerLabel, resultLabel } from "../format";
   import { MARKS, changeMarks } from "../marks";
   import { MEDALS } from "../medals";
   import { placeUnder } from "../popover";
   import { db } from "../stores/db.svelte";
+  import { dialogs } from "../stores/dialogs.svelte";
   import { dossier } from "../stores/dossier.svelte";
   import { game } from "../stores/game.svelte";
-  import CrossTableDialog from "./CrossTableDialog.svelte";
-  import HeaderEditor from "./HeaderEditor.svelte";
   import MarkBadges from "./MarkBadges.svelte";
   import MedalMarks from "./MedalMarks.svelte";
   import TagPicker from "./TagPicker.svelte";
-
-  let editing = $state(false);
-  /** The cross-table of the game's event (DB-16): its database and game, while open. */
-  let crossTable = $state<{ handle: number; game: number } | null>(null);
 
   const view = $derived(game.view);
   const h = $derived(view?.headers);
@@ -77,13 +70,22 @@
     return ok;
   }
 
-  // Each tab's players as saved: a name typed in but not saved yet isn't in
-  // the database, or is someone else there, so it has no dossier (REF-01).
-  let savedPlayers = $state.raw<Record<number, string[]>>({});
+  // The ribbon's Medals and Marks (UI-20) open the pickers here.
+  $effect(() => {
+    const which = dialogs.tagging;
+    if (!which) return;
+    dialogs.tagging = null;
+    if (!view?.source) return;
+    const at = { handle: view.source.db, session: view.session };
+    if (which === "medals") picking = at;
+    else marking = at;
+  });
+
+  // Whose dossier (REF-01) can be opened.
   $effect(() => {
     if (!view || view.dirty) return;
     const { session, headers } = view;
-    untrack(() => (savedPlayers = { ...savedPlayers, [session]: [headers.white, headers.black] }));
+    untrack(() => (dossier.savedPlayers = { ...dossier.savedPlayers, [session]: [headers.white, headers.black] }));
   });
 
   async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {
@@ -124,7 +126,7 @@
 </script>
 
 {#snippet player(name: string, elo: number | null)}
-  {#if view?.source && hasDossier(name) && savedPlayers[view.session]?.includes(name)}
+  {#if view?.source && dossier.has(name)}
     {@const handle = view.source.db}
     <button class="player" title="{name}: results, openings, opponents and best games" onclick={() => dossier.show(handle, name)}
       >{playerLabel(name, elo)}</button
@@ -151,7 +153,7 @@
         {#if view.source && h.event}
           <button
             title="Standings and results of {h.event}"
-            onclick={() => (crossTable = view.source ? { handle: view.source.db, game: view.source.game } : null)}
+            onclick={() => (dialogs.crossTable = view.source ? { handle: view.source.db, game: view.source.game } : null)}
             >Cross-table</button
           >
         {/if}
@@ -173,7 +175,7 @@
             >Marks</button
           >
         {/if}
-        <button onclick={() => (editing = true)}>Edit details</button>
+        <button onclick={() => (dialogs.details = true)}>Edit details</button>
       </div>
     </div>
     {#if view.opening}
@@ -187,11 +189,6 @@
     {#if marks.length}<p class="details"><MarkBadges {marks} names /></p>{/if}
     {#if status}<p class="status">{status}</p>{/if}
   </header>
-{/if}
-
-{#if crossTable}
-  {@const { handle, game: gameId } = crossTable}
-  <CrossTableDialog {handle} {gameId} onClose={() => (crossTable = null)} />
 {/if}
 
 {#if picking && medalButton}
@@ -219,17 +216,6 @@
     place={(box) => placeUnder(markButton!, box)}
     onChange={setMarks}
     onClose={() => (marking = null)}
-  />
-{/if}
-
-{#if editing && h}
-  <HeaderEditor
-    headers={h}
-    onSave={(next: HeadersDto) => {
-      editing = false;
-      game.setHeaders(next);
-    }}
-    onCancel={() => (editing = false)}
   />
 {/if}
 

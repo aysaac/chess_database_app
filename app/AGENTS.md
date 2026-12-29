@@ -93,12 +93,17 @@ running app, see [`scripts/smoke/README.md`](../scripts/smoke/README.md).
   outside it, like the move popovers in `MovePopovers.svelte`. Panels stay
   mounted while hidden; anything that queries must check
   `panels.isShowing(id)`, as the opening tree does.
-- **The ribbon has a hidden copy of itself.** `Ribbon.svelte` renders every
-  group in each form (full, compact, collapsed) in an inert, invisible
+- **The ribbon has pages, and a hidden copy of itself.** `Ribbon.svelte`
+  renders only the page showing (UI-20), and every group of it in each form (full, compact, collapsed) in an inert, invisible
   `.ribbon .measure` to measure them, so it never has to try forms on the
-  live buttons. Drivers look for ribbon buttons under `.ribbon > .groups`
-  (by `aria-label`, which every ribbon button has); a plain
-  `querySelectorAll("button")` also finds the copies, after the live ones.
+  live buttons. In drivers, find a ribbon button with
+  `window.__chessdb.ribbonButton("Import games")` (its `aria-label`, which
+  every ribbon button has): it changes the page when it must. A plain
+  `querySelectorAll("button")` finds only the page showing, and the copies
+  after the live ones.
+- **Ribbon commands that open something in another panel** set state in
+  `stores/dialogs.svelte.ts` and call `panels.reveal(id)` first: a dialog
+  or popover mounted in a hidden panel tab doesn't show.
 - **The Reference tab's lines job and the Plan explorer's are quiet.** Their
   kinds (`reference`, `plans`) get no notice when done or cancelled
   (`jobs.svelte.ts`), and each tab shows its own progress. Windows at the

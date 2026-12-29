@@ -35,10 +35,16 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the checks run in an editor window.
+  if (document.querySelector(".home")) {
+    await window.__chessdb.api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     await db.createAt(OUT + "/cbh.chessdb");
-    const importButton = () => $('.ribbon > .groups button[aria-label="Import games"]');
+    const importButton = () => window.__chessdb.ribbonButton("Import games");
     const labels = () => [...document.querySelectorAll(".ribbon > .groups button")].map((b) => b.getAttribute("aria-label"));
     await until(
       () => importButton() && !importButton().disabled,

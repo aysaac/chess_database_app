@@ -1,5 +1,5 @@
 // Smoke-test driver for board images (QOL-06): the "Board image" menu (in the
-// ribbon's Clipboard group, UI-18), copying the board as PNG and SVG (the
+// ribbon's Board page, UI-20), copying the board as PNG and SVG (the
 // harness saves the private display's clipboard on `clip:<name>` as
 // <out>/clips/), saving files (no native dialog: the path is given directly)
 // and a failed save.
@@ -35,7 +35,7 @@
   const noticeError = () => $(".notice")?.classList.contains("error") ?? false;
   const menu = () => $(".image-menu [role='menu']");
   const openMenu = async () => {
-    if (!menu()) button("Board image").click();
+    if (!menu()) window.__chessdb.ribbonButton("Board image").click();
     await until(() => menu(), "the board image menu opens");
   };
   const choose = async (text) => {
@@ -59,8 +59,17 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the checks run in an editor window.
+  if (document.querySelector(".home")) {
+    await window.__chessdb.api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
+    // The window's own first game, which would replace this one's first moves.
+    await until(() => game.view, "the window's first game");
+    await wait(500);
     prefs.set("boardImageSize", 480);
     prefs.set("boardTheme", "walnut");
     await game.newGame();

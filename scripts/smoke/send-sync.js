@@ -50,7 +50,7 @@
   }
 
   const ribbonButton = (label) =>
-    [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.getAttribute("aria-label") === label);
+    window.__chessdb.ribbonButton(label);
   const sendDialog = () => document.querySelector('.dialog[aria-label="Send games to a Lichess study"]');
   const syncDialog = () =>
     document.querySelector('.dialog[aria-label="Link to a Lichess study"], .dialog[aria-label="Sync with a Lichess study"]');

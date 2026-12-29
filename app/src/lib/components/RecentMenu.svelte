@@ -3,7 +3,7 @@
   import RibbonDropdown from "./RibbonDropdown.svelte";
 
   // Recently opened databases (DB-07), most recent first. In the ribbon's
-  // Database group.
+  // Database page.
   let { compact = false }: { compact?: boolean } = $props();
 </script>
 

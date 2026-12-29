@@ -33,7 +33,7 @@
   }
   const text = (el) => el?.textContent.replace(/\s+/g, " ").trim() ?? "";
   const ribbon = (start) =>
-    [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.getAttribute("aria-label")?.startsWith(start));
+    window.__chessdb.ribbonButton((label) => label.startsWith(start));
   /** The Push button's words: how many wait to go. */
   const label = () => ribbon("Push")?.getAttribute("aria-label");
   const idle = () => until(() => !db.syncing, "the sync's end", 30000);
