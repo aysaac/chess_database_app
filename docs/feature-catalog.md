@@ -117,6 +117,12 @@ Two sides of one program:
 | GAME-16 | Undo/redo for all edits | CB+FR | P1 | GAME-01 | |
 | GAME-17 | Games from set-up positions / fragments | CB | P1 | CORE-03 | |
 | GAME-18 | Correspondence chess metadata (ICCF headers, sent/received dates) | CB | P4 | GAME-02 | |
+| GAME-19 | Diagram marks: a position in the notation printed as a diagram | CB | P3 | GAME-01, PUB-01 | ChessBase's Insert Diagram |
+| GAME-20 | Clear a game's annotations: comments, symbols, arrows, variations, or everything but the moves | CB | P2 | GAME-05..07, GAME-16 | ChessBase's Delete All Commentary |
+| GAME-21 | Correct a game's moves: put a variation's moves in place of the game's (Exchange moves), or add missing moves and keep the rest (Insert into game) | CB | P3 | GAME-03 | The variation dialog's overwrite and insert act on one move; these take a whole line |
+| GAME-22 | Null moves in the notation | CB | P3 | GAME-01, IO-02 | To show a plan or a threat. IO-03 and NET-15 can't read ChessBase's yet either |
+| GAME-23 | Tidy variations: reorder them by how developed they are, merge the ones that transpose | CB | P4 | GAME-04, CORE-04 | ChessBase's Reorder Variations and Clean Up Variations |
+| GAME-24 | Start a variation (take back the move and play another) and end one (back to the line it leaves) with a command | CB | P2 | GAME-03 | ChessBase's Enter and End Variation; T starts one there, but here letters type moves (UI-02) |
 
 ### IO — File formats & import/export
 
@@ -178,6 +184,7 @@ Two sides of one program:
 | SRCH-12 | Combined search masks (AND across header/position/material/…); saved searches | CB | P2 | SRCH-01..06 | |
 | SRCH-13 | Search across multiple DBs at once | CB | P3 | SRCH-12 | Done (2026-11-11): `chess_db::cross` merges each database's results, already in one sort order and cached as its own list, into one list without copying them: a page at any offset found by a selection over all the lists (names compared as each database sorts them, then by database). In the app, the search dialog's Search in picks the open databases (any window's, and the reference database), optionally limited to the board's position; the results open in the list pane's Search results tab with a Database column, a game opening from its own database. On the server (NET-03), `GET /api/search?db=…` or `all=true`, with the game list's criteria; naming a database one may not read is 404 |
 | SRCH-14 | Results as filter; search within results; filter persists while browsing games | CB | P1 | SRCH-01 | |
+| SRCH-15 | Similar games by moves or tactics, most similar first | CB | P4 | SRCH-08 | Similar moves in a like structure; Similar tactics checks its finds with the engine and keeps them as training positions |
 
 ### OPEN — Openings: tree, books, repertoire
 
@@ -199,6 +206,7 @@ Two sides of one program:
 | OPEN-14 | Reference tab: moves with "hot" and best players, main variations, top games by rating, mini board | CB | P2 | OPEN-01, DB-13, UI-19 | Done (2026-10-01): the third panel tab, reading the reference database (or the open one, with a note). Moves with Hot (↑/↓) and Best players, the main line and up to 12 lines (a job from ~50,000 games, cached), the top 100 games by average Elo, a view-only mini board. Resizable sections, stacked when narrow. Spec: [workspace-ui.md](workspace-ui.md). Overlaps OPEN-09, which keeps plans and novelties |
 | OPEN-15 | Reference tab sub-tabs: Popularity, Endgames | CB | P3 | OPEN-14 | Ticket T-2 in [workspace-ui.md](workspace-ui.md); ask the user what each shows |
 | OPEN-16 | Plan explorer: where each side's pieces go in the games reaching the position, whenever they get there | CB | P2 | OPEN-14, SRCH-04 | Done (2026-12-25): the fourth panel tab, reading what the Reference tab reads. A tree of piece routes (up to 5 moves) with games and score beside the whole routes, a look-ahead of 1–40 moves of each side (10 by default), a threshold in percent of the most played plan (10 by default), either side's plans or the side to move's. Choosing a plan draws it on the board and lists its 100 strongest games beside a mini board. Counted from the games (a job from ~50,000, cached). How it compares with ChessBase's: [workspace-ui.md](workspace-ui.md) |
+| OPEN-17 | Ready-made repertoires to start from | CB | P4 | OPEN-05 | ChessBase's Standard Repertoires come from its server. Needs content we may share |
 
 ### ENG — Engines & tablebases
 
@@ -234,6 +242,8 @@ Two sides of one program:
 | ANL-07 | Error report (CB18 "Blunder report"): error types, game phase, "calculation Elo" | CB | P3 | ANL-03, GAME-09 | |
 | ANL-08 | Style report (CB18): style profile vs GM averages (risk, sacrifices, endgame skill…) with sample games | CB | P4 | ANL-03, AI-04 | |
 | ANL-09 | Compare engines on same position/game | CB+FR | P3 | ENG-04 | |
+| ANL-10 | Position analysis jobs: a queue of positions for one or more engines, with settings for each, results kept in a database | CB | P3 | ENG-04, INF-01 | ANL-03 does this for games |
+| ANL-11 | Instant analysis: a quick evaluation graph as soon as a game opens | CB | P2 | ANL-01, ANL-04 | Can be switched off |
 
 ### REF — Players, tournaments & preparation
 
@@ -244,6 +254,7 @@ Two sides of one program:
 | REF-03 | Rating-list import (FIDE) & Elo history graphs | CB | P3 | DB-04 | |
 | REF-04 | Player encyclopedia: photos, bios, titles, FIDE IDs | CB | P5 | REF-03 | Content/licensing problem, not code |
 | REF-05 | Online-account identification: match Lichess/Chess.com accounts to a real player by repertoire similarity | CB | P4 | REF-02, NET-01 | New in CB18 |
+| REF-06 | Same players: other games by a game's two players, the most like it first | CB | P3 | DB-04, SRCH-08 | |
 
 ### PLAY — Playing vs the computer (Fritz)
 
@@ -337,6 +348,10 @@ the main board, for White, Black or both. The rules are in
 | UI-17 | Touch-friendly mode | CB | P4 | UI-01 | |
 | UI-18 | Ribbon toolbar: labelled groups (Clipboard, Game, Reference, Analysis, Database, View) that collapse on narrow windows | CB | P2 | — | Done (2026-09-30): one row at any width; labels drop, then groups collapse into dropdowns from the right. View shows the Notation, Opening tree and Reference tabs (UI-19, OPEN-14) and has Reset layout (UI-04). Spec: [workspace-ui.md](workspace-ui.md) |
 | UI-19 | Panel tabs beside the board (Notation, Opening tree, Reference) | CB | P2 | UI-03 | Done: Notation and Opening tree (2026-09-30), Reference (2026-10-01, OPEN-14). A tab queries only while it shows; the active tab is saved in the `layout` pref. Since UI-04 every panel, Engine analysis and Game list included, is a tab that can be docked anywhere. Spec: [workspace-ui.md](workspace-ui.md) |
+| UI-20 | Ribbon pages: Home, Insert, Board, Report, Analysis, Training, Database, Online and View, instead of one page | CB | P2 | UI-18 | Proposed (2026-12-29); the user is choosing from a mockup. Would replace "one page, no page tabs" in [workspace-ui.md](workspace-ui.md) |
+| UI-21 | Full-screen window | CB | P2 | — | |
+| UI-22 | Always promote to a queen | CB | P2 | UI-02 | A board option; needs a key or menu for the other pieces |
+| UI-23 | Move slider: drag through a game | CB | P4 | UI-03 | |
 
 ### QOL — Quality of life
 
@@ -352,6 +367,8 @@ the main board, for White, Black or both. The rules are in
 | QOL-08 | Onboarding: sample DB, bundled engine, first-run import wizard | FR | P2 | ENG-09 | Done: welcome guide on first run, 12 classic sample games, engine check, PGN → new database wizard |
 | QOL-09 | Share game via link / QR code (CB18) | CB | P4 | NET-03 | |
 | QOL-10 | Global "go to position": paste FEN anywhere to jump & tree-search it | — | P2 | SRCH-03 | Done: Ctrl+V outside a text box or "Go to position…"; FEN, FEN tag or Lichess link |
+| QOL-11 | Game history: back and forward through the games looked at, and a list of them by day | CB | P2 | QOL-01 | ChessBase also keeps a copy of every game opened or entered |
+| QOL-12 | Input mode: enter many games quickly, the event's details kept from one to the next | CB | P3 | GAME-03 | |
 
 ### NET — Online & cloud
 
