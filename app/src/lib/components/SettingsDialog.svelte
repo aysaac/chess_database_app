@@ -3,6 +3,7 @@
   // sections join this dialog later.
   import { APP_THEMES, appearance } from "../stores/appearance.svelte";
   import { PREVIEW_LAYOUTS, library } from "../stores/library.svelte";
+  import AppColorsPicker from "./AppColorsPicker.svelte";
   import BoardBackgroundPicker from "./BoardBackgroundPicker.svelte";
   import BoardThemePicker from "./BoardThemePicker.svelte";
   import Modal from "./Modal.svelte";
@@ -27,6 +28,10 @@
         </label>
       {/each}
     </div>
+  </section>
+  <section>
+    <h3>App colours</h3>
+    <AppColorsPicker />
   </section>
   <section>
     <h3>Board colours</h3>

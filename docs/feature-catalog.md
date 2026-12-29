@@ -326,7 +326,7 @@ the main board, for White, Black or both. The rules are in
 | UI-06 | Game-list board preview on hover/selection | CB | P2 | DB-03 | |
 | UI-07 | Position setup editor (castling, e.p., side to move, clear/start, from FEN) | CB+FR | P1 | CORE-03 | |
 | UI-08 | 3D animated boards | CB+FR | P5 | UI-01 | |
-| UI-09 | Light/dark themes, font scaling, HiDPI | CB+FR | P1 | — | |
+| UI-09 | Light/dark themes, font scaling, HiDPI | CB+FR | P1 | — | App colours in Settings, each for light and dark: our own (Tournament) and six after T3 Code's themes |
 | UI-10 | Customizable shortcuts; command palette | CB | P2 | — | Palette not in CB. A modern upgrade |
 | UI-11 | Localization (UI + piece letters) | CB+FR | P3 | CORE-02 | |
 | UI-12 | Sounds, move animation speed | FR | P2 | UI-01 | |

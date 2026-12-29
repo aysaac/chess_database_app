@@ -62,7 +62,7 @@
   const inLibrary = () => !!document.querySelector(".home");
   const inEditor = () => !!document.querySelector(".ribbon");
 
-  // The library header's background: the panel colour of each theme (app.css).
+  // The library header's background: the panel colour of each theme (app-colors.css).
   const LIGHT_PANEL_RGB = "rgb(232, 236, 231)";
   const DARK_PANEL_RGB = "rgb(31, 42, 44)";
   const headerBg = () => getComputedStyle(document.querySelector(".home header")).backgroundColor;
@@ -250,8 +250,31 @@
       await until(() => headerBg() === DARK_PANEL_RGB, () => "the library header repainted dark, got " + headerBg());
       expect(boardBg() !== "rgb(240, 217, 181)", "Lichess's brown dimmed in dark mode, got " + boardBg());
       await shot("04a-settings-dark");
+      // App colours (UI-09): each set in both themes, on the library itself.
+      const appColors = () => [...settingsDialog().querySelectorAll("[aria-label='App colours'] input[type='radio']")];
+      expect(appColors().length === 7, "7 app colours in Settings, got " + appColors().length);
+      const rgb = (name) => {
+        const hex = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return "rgb(" + [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ") + ")";
+      };
+      const seen = new Set();
+      for (const theme of ["Light", "Dark"]) {
+        pickSetting(theme);
+        for (const { value: id } of appColors()) {
+          settingsDialog().querySelector(`[aria-label='App colours'] input[value='${id}']`).click();
+          await until(() => document.documentElement.dataset.appColors === id, id + " applied to <html>");
+          await until(() => headerBg() === rgb("--panel-" + theme.toLowerCase()), () => `${id} ${theme} on the header, got ` + headerBg());
+          seen.add(headerBg());
+          await shot(`04e-${id}-${theme.toLowerCase()}`);
+        }
+      }
+      expect(seen.size === 14, "14 different header colours, got " + seen.size);
+      settingsDialog().querySelector("[aria-label='App colours'] input[value='ocean']").click();
       await closeSettings();
       await until(async () => (await saved()).appTheme === "dark", "appTheme saved");
+      await until(async () => (await saved()).appColors === "ocean", "appColors saved");
+      // Our own again: the rest of the run knows the header by its colour.
+      prefs.set("appColors", "tournament");
       await until(async () => (await saved()).boardTheme === "lichess-brown", "boardTheme saved");
       await until(async () => (await saved()).boardBackground === "walnut", "boardBackground saved");
 

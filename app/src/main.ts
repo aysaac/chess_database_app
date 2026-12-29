@@ -8,6 +8,7 @@ import "@fontsource/ibm-plex-sans-condensed/600.css";
 import "@lichess-org/chessground/assets/chessground.base.css";
 import "@lichess-org/chessground/assets/chessground.cburnett.css";
 import "./app.css";
+import "./app-colors.css";
 import "./board-theme.css";
 import "./board-background.css";
 import App from "./App.svelte";

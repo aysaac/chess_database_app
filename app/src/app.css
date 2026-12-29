@@ -1,17 +1,6 @@
-/* Design tokens. Palette drawn from the tournament hall: buff-and-green
-   vinyl boards, felt tables, brass clock fittings, scoresheet paper. */
+/* Design tokens. The interface's own colours (--paper, --ink, --felt…) are
+   in app-colors.css. */
 :root {
-  --paper: #f2f4f1;
-  --panel: #e8ece7;
-  --ink: #1d2a2c;
-  --ink-soft: #55635f;
-  --rule: #cfd7d1;
-  --felt: #2e5c4f;
-  --felt-soft: #d5e4dc;
-  --brass: #9a6f1c;
-  --brass-soft: #f1e3c2;
-  --danger: #a23a2c;
-
   /* The colours games are marked with (DB-11): swatches, and a tint of the
      row in the game list. Green leans to yellow, or its tint would look like
      the selection's (--felt-soft). */
@@ -46,16 +35,6 @@
    sync. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #182022;
-    --panel: #1f2a2c;
-    --ink: #dfe6e1;
-    --ink-soft: #95a39d;
-    --rule: #33413f;
-    --felt: #6fb59c;
-    --felt-soft: #25443b;
-    --brass: #d9ad55;
-    --brass-soft: #3d3420;
-    --danger: #e27b69;
     --mark-red: #e06a5c;
     --mark-orange: #e2954a;
     --mark-yellow: #dcc04a;
@@ -73,16 +52,6 @@
 }
 
 :root[data-theme="dark"] {
-  --paper: #182022;
-  --panel: #1f2a2c;
-  --ink: #dfe6e1;
-  --ink-soft: #95a39d;
-  --rule: #33413f;
-  --felt: #6fb59c;
-  --felt-soft: #25443b;
-  --brass: #d9ad55;
-  --brass-soft: #3d3420;
-  --danger: #e27b69;
   --mark-red: #e06a5c;
   --mark-orange: #e2954a;
   --mark-yellow: #dcc04a;
