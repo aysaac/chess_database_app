@@ -1,8 +1,8 @@
 # Releasing
 
 Installers are built by GitHub Actions (`.github/workflows/release.yml`) and
-attached to a GitHub release, one per version tag. **Only Linux is built since
-v1.0.1**; the other platforms are commented out in the workflow's matrix:
+attached to a GitHub release, one per version tag. **Only Linux and Windows are
+built since v1.0.1**; macOS is commented out in the workflow's matrix:
 
 | Platform | Installers |
 |---|---|

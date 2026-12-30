@@ -12,9 +12,9 @@ the status of each feature is in the [Feature Status doc](https://claude.ai/arti
 
 ## Download
 
-Linux packages (AppImage, `.deb`, `.rpm`) are on the
+Installers for Windows and Linux (AppImage, `.deb`, `.rpm`) are on the
 [Releases page](https://github.com/aysaac/chess_database_app/releases/latest);
-the last installers for Windows and macOS are in
+the last ones for macOS are in
 [v1.0.0](https://github.com/aysaac/chess_database_app/releases/tag/v1.0.0).
 Stockfish is included. The installers aren't code-signed yet; the release notes say
 how to get past the warning on first launch.
