@@ -1,6 +1,9 @@
-# Installers for Linux, Windows and macOS, with Stockfish bundled (ENG-09).
+# Installers, with Stockfish bundled (ENG-09).
 #
-# - Pushing a tag `vX.Y.Z` builds every platform and attaches the installers
+# - Linux only since v1.0.1: take the comment marks off the other platforms
+#   in the matrix below to build them again, and bring back their lines in the
+#   release notes (as in v1.0.0's).
+# - Pushing a tag `vX.Y.Z` builds every platform in the matrix and attaches the installers
 #   to a *draft* GitHub release named after the tag. Check it, then publish it
 #   from the Releases page. The tag must match the version in
 #   app/src-tauri/tauri.conf.json (see docs/releasing.md).
@@ -38,12 +41,12 @@ jobs:
           # least as new as the one it was built against.
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
+          # - os: windows-latest
+          #   target: x86_64-pc-windows-msvc
+          # - os: macos-latest
+          #   target: aarch64-apple-darwin
+          # - os: macos-latest
+          #   target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -105,19 +108,14 @@ jobs:
 
             | System | File |
             |---|---|
-            | Windows | `…_x64-setup.exe` (or the `.msi`) |
-            | macOS, Apple silicon | `…_aarch64.dmg` |
-            | macOS, Intel | `…_x64.dmg` |
             | Linux | `….AppImage` (any distribution), `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) |
+
+            This release is for Linux only. The last installers for Windows and macOS are in [v1.0.0](https://github.com/aysaac/chess_database_app/releases/tag/v1.0.0).
 
             Stockfish 19 is included; the app finds it on its own.
 
             ## First launch
 
-            The installers aren't code-signed yet, so the system warns the first time:
-
-            - **Windows:** "Windows protected your PC" → **More info** → **Run anyway**.
-            - **macOS:** open the app once, then go to System Settings → Privacy & Security and click **Open Anyway**. If macOS says the app "is damaged", run `xattr -cr "/Applications/Chess Database.app"` in Terminal.
             - **Linux (AppImage):** make the file executable first (`chmod +x` on it, or Properties → Allow executing as program).
 
             ## Licences
