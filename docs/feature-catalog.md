@@ -258,6 +258,28 @@ Two sides of one program:
 
 ### PLAY — Playing vs the computer (Fritz)
 
+These go in a separate window, the **Play zone** (name not final), not in
+the database window. The user approved its [mockup](https://claude.ai/artifact/EskhVvdE5n46JPnQcyK8VS)
+on 2026-12-30; nothing is built yet. What it settles:
+
+- **Two styles** over the same game and commands, switched in View › Style:
+  Modern (like Chess.com and Lichess, the default) and Classic (Fritz's
+  ribbon and docked panes, with the clocks in their own pane or at the board).
+- **Opponents** (PLAY-05) are playing styles shown as emoji faces:
+  Allrounder, Attacker, Swindler, Positional, Hypermodern, Timid, Endgame
+  and plain Stockfish. No ChessBase characters or artwork.
+- **Move now** works for both sides: on the engine's turn it moves at once,
+  on yours it plays your move and you take the other side. Moving one of
+  the engine's pieces takes over its side. Both are off in rated games,
+  friend mode and training. The game records who had which side at each
+  move, so that taking back a move restores it.
+
+Not decided: the engine behind the styles. The candidate is
+[HumanFish](https://github.com/Shiva-Marshall/Chess_Fischer_Project)
+(a Stockfish fork, GPL-3.0; six styles, 1200–3000 Elo), not built or
+play-tested here yet. It has no Hypermodern style and nothing below 1200.
+The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
+
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
 | PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | |
