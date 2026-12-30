@@ -39,7 +39,7 @@
   const text = (el) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   const shown = (el) => !!el && el.getClientRects().length > 0;
   const key = (el, k) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-  const rb = (label) => $$(".ribbon > .groups button").find((b) => b.getAttribute("aria-label") === label);
+  const rb = (label) => window.__chessdb.ribbonButton(label);
   const P = "#panel-plans ";
   const tree = () => $(P + "[role='tree']");
   const rows = () => $$(P + "[role='treeitem']");

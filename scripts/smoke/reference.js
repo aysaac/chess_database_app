@@ -65,7 +65,7 @@
       }),
     );
   };
-  const rb = (label) => $$(".ribbon > .groups button").find((b) => b.getAttribute("aria-label") === label);
+  const rb = (label) => window.__chessdb.ribbonButton(label);
   const P = "#panel-reference ";
   const tab = (id) => $(`[role='tab'][data-panel='${id}']`);
   const cur = () => reference.current;

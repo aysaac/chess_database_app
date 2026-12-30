@@ -31,7 +31,7 @@ function moveAfter(line: NotationMoveDto[], id: number): NotationMoveDto | null 
 }
 
 /** The move with node id `id`, anywhere in `line` or its variations. */
-function findMove(line: NotationMoveDto[], id: number): NotationMoveDto | undefined {
+export function findMove(line: NotationMoveDto[], id: number): NotationMoveDto | undefined {
   for (const m of line) {
     if (m.id === id) return m;
     for (const variation of m.variations) {

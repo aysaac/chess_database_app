@@ -86,7 +86,7 @@
     el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
   const hint = () => $(".dock-ghost span")?.textContent.trim() ?? "";
   const rb = (label) =>
-    [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.getAttribute("aria-label") === label);
+    window.__chessdb.ribbonButton(label);
   const overlap = (a, b) =>
     Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
     Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;

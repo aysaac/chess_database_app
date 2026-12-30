@@ -193,7 +193,7 @@
       await wait(400);
       expect(queries === 0, "no tree query while hidden, got " + queries);
       // The ribbon's View ▸ "Opening tree" shows the tab.
-      [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.getAttribute("aria-label") === "Opening tree").click();
+      window.__chessdb.ribbonButton("Opening tree").click();
       await until(() => showing("tree"), "the ribbon button shows the Opening tree tab");
       await until(() => tree.current && tree.data.fen === game.view.fen && queries === 1,
         "one query for the position on the board, got " + queries);

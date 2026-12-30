@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatBytes, formatCount } from "../format";
   import { db } from "../stores/db.svelte";
+  import { dialogs } from "../stores/dialogs.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { notices } from "../stores/notify.svelte";
   import { onboarding } from "../stores/onboarding.svelte";
@@ -10,9 +11,7 @@
   import Modal from "./Modal.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
 
-  let confirmCompact = $state(false);
   let showWarnings = $state(false);
-  let showSettings = $state(false);
 
   function percent(done: number, total: number) {
     return total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -51,7 +50,7 @@
             : "warnings"}</button
         >
       {/if}
-      <button class="close" title="Remove deleted games for good and reclaim space" onclick={() => (confirmCompact = true)}
+      <button class="close" title="Remove deleted games for good and reclaim space" onclick={() => (dialogs.compact = true)}
         >Compact…</button
       >
       <button class="close" title="Close this database" onclick={() => db.close()}>Close</button>
@@ -83,7 +82,7 @@
     {notices.current?.text ?? ""}
   </span>
 
-  <button class="cog" aria-label="Settings" title="Settings" onclick={() => (showSettings = true)}>
+  <button class="cog" aria-label="Settings" title="Settings" onclick={() => (dialogs.settings = true)}>
     <Icon name="settings" size={14} />
   </button>
   <button
@@ -94,16 +93,16 @@
   >
 </footer>
 
-{#if showSettings}
-  <SettingsDialog onClose={() => (showSettings = false)} />
+{#if dialogs.settings}
+  <SettingsDialog onClose={() => (dialogs.settings = false)} />
 {/if}
 
 {#if showWarnings && db.importReport}
   <ImportWarnings report={db.importReport} onClose={() => (showWarnings = false)} />
 {/if}
 
-{#if confirmCompact && db.info}
-  <Modal title="Compact {db.info.name}" onClose={() => (confirmCompact = false)} width="480px">
+{#if dialogs.compact && db.info}
+  <Modal title="Compact {db.info.name}" onClose={() => (dialogs.compact = false)} width="480px">
     <p>
       {#if db.info.deleted}
         This removes the {formatCount(db.info.deleted)}
@@ -118,11 +117,11 @@
       the database is compacted.
     </p>
     {#snippet actions()}
-      <button onclick={() => (confirmCompact = false)}>Cancel</button>
+      <button onclick={() => (dialogs.compact = false)}>Cancel</button>
       <button
         class="primary"
         onclick={() => {
-          confirmCompact = false;
+          dialogs.compact = false;
           db.compact();
         }}>Compact database</button
       >

@@ -25,7 +25,7 @@
     expect(await cond(), what);
   };
   const $$ = (s) => [...document.querySelectorAll(s)];
-  const rb = (label) => $$(".ribbon > .groups button").find((b) => b.getAttribute("aria-label") === label);
+  const rb = (label) => window.__chessdb.ribbonButton(label);
   window.addEventListener("unhandledrejection", (e) =>
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );

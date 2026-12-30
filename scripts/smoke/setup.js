@@ -40,11 +40,17 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the checks run in an editor window.
+  if (document.querySelector(".home")) {
+    await window.__chessdb.api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     await game.newGame();
     // In the ribbon, Set up position… is in the New game menu (UI-18).
-    $(".ribbon > .groups button[aria-label='More ways to start a game']").click();
+    window.__chessdb.ribbonButton("More ways to start a game").click();
     await until(() => button("Set up position…"), "the New game menu");
     button("Set up position…").click();
     await until(() => pieces() === 32, "the editor shows the current position");

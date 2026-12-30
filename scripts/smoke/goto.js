@@ -46,6 +46,12 @@
     log("unhandled rejection: " + (e.reason?.message ?? JSON.stringify(e.reason))),
   );
 
+  // The main window is the library (DB-07): the checks run in an editor window.
+  if (document.querySelector(".home")) {
+    await window.__chessdb.api.openEditorWindow(null);
+    return;
+  }
+
   try {
     await log("start");
     await db.createAt(OUT + "/goto.chessdb");
@@ -130,7 +136,7 @@
     await until(() => document.activeElement === list, "the focus back on the list", 1500);
 
     // The dialog: errors in place, then a position.
-    button("Go to position…").click();
+    window.__chessdb.ribbonButton("Go to position…").click();
     await until(() => $("[role='dialog'] input"), "the dialog opened");
     const input = $("[role='dialog'] input");
     const submit = () => [...document.querySelectorAll("[role='dialog'] button")].find((b) => b.textContent.trim() === "Go to position");

@@ -57,7 +57,7 @@
   }
 
   // The live ribbon, not its hidden copy (app/AGENTS.md).
-  const ribbonButton = (label) => document.querySelector(`.ribbon > .groups button[aria-label="${label}"]`);
+  const ribbonButton = (label) => window.__chessdb.ribbonButton(label);
   const dialog = () => document.querySelector('[role="dialog"][aria-label="Find duplicate games"]');
   const button = (text) =>
     [...(dialog()?.querySelectorAll(".actions button") ?? [])].find((b) => b.textContent.trim().startsWith(text));

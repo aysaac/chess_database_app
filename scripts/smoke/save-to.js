@@ -58,7 +58,7 @@
       }),
     );
   };
-  const rb = (label) => $$(".ribbon > .groups button").find((b) => b.getAttribute("aria-label") === label);
+  const rb = (label) => window.__chessdb.ribbonButton(label);
   const dialog = () => $("[role='dialog']");
   const targets = () => $$("[role='dialog'] button.target").map((b) => text($(".name strong", b)));
   window.addEventListener("error", (e) => log("window error: " + e.message));

@@ -124,7 +124,7 @@
     // The ribbon's button, filled in again: new games only, none added twice.
     button("Close").click();
     await until(() => !dialog(), "the dialog closed");
-    document.querySelector('.ribbon > .groups button[aria-label="Download games…"]').click();
+    window.__chessdb.ribbonButton("Download games…").click();
     await until(() => dialog(), "the dialog from the ribbon");
     expect(online.username === "DrNykterstein" && online.site === "lichess", "the player remembered");
     expect(online.into === "open" && online.period === "newOnly", "new games only into the open database");

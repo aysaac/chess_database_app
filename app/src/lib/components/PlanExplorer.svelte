@@ -175,7 +175,7 @@
 
   {#if !target}
     <p class="note">
-      Open a database, or choose a reference database in the ribbon's Reference group, to see where the
+      Open a database, or choose a reference database on the ribbon's Home page, to see where the
       pieces go from this position.
     </p>
   {:else if plans.job}

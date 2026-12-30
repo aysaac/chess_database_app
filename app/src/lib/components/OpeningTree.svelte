@@ -61,7 +61,7 @@
 
   {#if !tree.target}
     <p class="note">
-      Open a database, or choose a reference database in the ribbon's Reference group, to see which moves
+      Open a database, or choose a reference database on the ribbon's Home page, to see which moves
       were played here.
     </p>
   {:else if data && !data.indexed}

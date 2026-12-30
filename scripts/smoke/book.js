@@ -48,7 +48,7 @@
       .map((r) => [...r.querySelectorAll("td:not(.bar-col)")].map((c) => c.textContent.trim()).join(" "))
       .join(" | ");
   const shows = (want) => until(() => rows() === want, `the book's moves ${want}, got ${rows()} (${text()})`);
-  const ribbon = (label) => document.querySelector(`.ribbon > .groups [aria-label='${label}']`);
+  const ribbon = (label) => window.__chessdb.ribbonButton(label);
   const FILE = OUT + "/my book.bin";
 
   let lookups = 0;
@@ -75,15 +75,7 @@
 
       // The dialog. Its file dialog can't open here: `build` stands in for it.
       panels.show("notation");
-      const open = [...document.querySelectorAll(".ribbon > .groups button")].find((b) =>
-        (b.getAttribute("aria-label") ?? b.textContent).includes("Build book"));
-      if (open) open.click();
-      else {
-        // The Database group is collapsed at this width.
-        ribbon("Database").click();
-        await wait(200);
-        [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.textContent.includes("Build book")).click();
-      }
+      ribbon("Build book…").click();
       await until(() => document.querySelector("[role='dialog'] input[name='minGames']"), "the dialog");
       const dialog = document.querySelector("[role='dialog']");
       const set = (name, value) => {

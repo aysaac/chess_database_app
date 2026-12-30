@@ -12,6 +12,7 @@
   import EvalBar from "./lib/components/EvalBar.svelte";
   import FileDrop from "./lib/components/FileDrop.svelte";
   import FenPaste from "./lib/components/FenPaste.svelte";
+  import GameDialogs from "./lib/components/GameDialogs.svelte";
   import GameTabs from "./lib/components/GameTabs.svelte";
   import MoveEntry from "./lib/components/MoveEntry.svelte";
   import MovePopovers from "./lib/components/MovePopovers.svelte";
@@ -28,6 +29,7 @@
   import { onboarding } from "./lib/stores/onboarding.svelte";
   import { panels } from "./lib/stores/panels.svelte";
   import { prefs } from "./lib/stores/prefs.svelte";
+  import { ribbon } from "./lib/stores/ribbon.svelte";
   import { beforeClose } from "./lib/windowClose";
 
   // The board is the largest square that fits the middle of the dock
@@ -137,6 +139,9 @@
     const t = e.target as HTMLElement | null;
     // A checkbox takes no text or arrow keys: they're still the game's.
     if (t instanceof HTMLInputElement && t.type === "checkbox") return false;
+    // Nor do the ribbon's colour swatches (UI-20), whose radio buttons would
+    // take the arrow keys until something else is clicked.
+    if (t instanceof HTMLInputElement && t.type === "radio" && t.closest(".ribbon")) return false;
     return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
   }
 
@@ -183,6 +188,8 @@
           w: () => game.activeSession !== null && game.closeTab(game.activeSession),
           arrowup: () => game.openAdjacent(-1),
           arrowdown: () => game.openAdjacent(1),
+          // Folds the ribbon to its page tabs (UI-20).
+          f1: () => (ribbon.open = !ribbon.open),
         }
       : {
           arrowleft: () => game.step("back"),
@@ -201,6 +208,7 @@
 <svelte:window onkeydown={onKey} />
 <FenPaste />
 <MovePopovers />
+<GameDialogs />
 <FileDrop />
 
 <!-- The panels dock to the four sides (UI-04, Dock.svelte), from the panel

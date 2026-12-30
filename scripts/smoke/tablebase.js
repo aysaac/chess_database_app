@@ -73,7 +73,7 @@
     expect(lookups === 0, "no lookup while the tab isn't there");
 
     // The ribbon's button adds the tab and shows it.
-    const button = () => document.querySelector(".ribbon > .groups [aria-label='Tablebase']");
+    const button = () => window.__chessdb.ribbonButton("Tablebase");
     expect(button(), "a Tablebase button in the ribbon");
     button().click();
     await until(() => panels.isShowing("tablebase"), "the Tablebase tab showing");

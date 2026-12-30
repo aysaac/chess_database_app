@@ -51,7 +51,7 @@
   }
 
   const ribbonButton = (label) =>
-    [...document.querySelectorAll(".ribbon > .groups button")].find((b) => b.getAttribute("aria-label") === label);
+    window.__chessdb.ribbonButton(label);
   const dialog = () =>
     document.querySelector('.dialog[aria-label="Link to a Lichess study"], .dialog[aria-label="Sync with a Lichess study"]');
   const text = (el) => el?.textContent.replace(/\s+/g, " ").trim() ?? "";

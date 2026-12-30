@@ -18,6 +18,7 @@ don't copy them into the repo: they're ChessBase's screens, not ours to ship.
 | 1 | UI-19 (new) | Panel tabs | Notation, tree, eval graph and engine lines are stacked in one column; the tree opens with a toolbar button | A tab group with Notation and Opening tree; the game header and eval graph live in the Notation tab |
 | 1 | ANL-04 | Eval graph | Built and Lichess-style, under the notation | Moves into the Notation tab; no restyle |
 | 2 | UI-18 (new) | Ribbon | One row of text buttons that wraps below about 1,400 px | Labelled groups: Clipboard, Game, Reference, Analysis, Database, View |
+| 2b | UI-20 | Ribbon pages | One page of six groups, full to the edge | Eight pages of groups under a row of page tabs (built 2026-12-29, see [2b](#2b-ui-20-ribbon-pages)) |
 | 2 | IO-08 | Clipboard | Copy PGN, copy FEN, paste a FEN (Ctrl+V, Go to position…) | Paste game (PGN) from a button and from Ctrl+V; copy buttons renamed |
 | 2 | DB-13, DB-07 | Reference dropdown | The reference is chosen in the opening tree's header | A dropdown in the ribbon listing recently opened databases |
 | 3 | OPEN-14 (new) | Reference tab | Only the tree's moves table exists | Moves with Hot and Best players, main variations, top games by rating, a mini board |
@@ -49,7 +50,8 @@ Work the user wants tracked for later is under [Tickets for later](#tickets-for-
 Taken here rather than by the user (ask if one looks wrong):
 
 - The ribbon replaces the whole toolbar: one bar, not a toolbar plus a
-  ribbon. It has one page, with no Home / Insert / Board page tabs.
+  ribbon. It had one page until the user chose pages, on 2026-12-29
+  ([2b](#2b-ui-20-ribbon-pages)).
 - The Reference tab reads the reference database. With none set, it reads
   the open database and says so.
 - The board stays in the middle and can't be docked.
@@ -152,6 +154,9 @@ One band under the game tabs, split into labelled groups like ChessBase's
 Home ribbon (the user's `Full UI.png`). Everything on today's toolbar goes
 into it: go through `Toolbar.svelte` and give each item a place. Keep the
 existing titles and shortcut hints.
+
+The groups as first built, on one page. Where everything is now:
+[2b](#2b-ui-20-ribbon-pages).
 
 | Group | Contents (**bold** = large button) |
 |---|---|
@@ -266,6 +271,41 @@ below about 1,400 px.
 - Screenshots of the ribbon at every `layout.js` size, in light and dark.
 - Update drivers that find toolbar buttons by label or selector: grep
   `scripts/smoke/` for `Toolbar`, `nav[aria-label` and the button texts.
+
+## 2b. UI-20 Ribbon pages
+
+The one page filled up, so on 2026-12-29 the user chose pages like
+ChessBase's from a [mockup](https://claude.ai/artifact/YM47Czy1Fixtv8BegWdzLP), with the online commands on the Database
+page rather than on one of their own. The mockup also shows where commands
+that aren't built yet would go ("With planned"); the app shows only what
+works.
+
+| Page | Groups |
+|---|---|
+| Home | Clipboard; Game; Find position (the reference dropdown, Find games, Go to position…); Engine; Game list (the previous and next game) |
+| Insert | Comments; Symbols (a move's and a position's, medals, marks); Variations; Moves (Set up position…, Delete moves after) |
+| Board | Board (flip, coordinates, legal moves, last move); Appearance (squares, background); Share (Board image) |
+| Report | Openings (Reference, Plan explorer, Opening tree); Players (each one's dossier); Tournament (cross-table) |
+| Analysis | Engine; This game (Blunder check…); This position (Tablebase, Opening book); In the background (Analyse games…) |
+| Training | This game (Replay training); Hints (Get a hint, Always give hints) |
+| Database | Open; Games; Sync; Lichess studies; Maintain; Clip |
+| View | Panels (a checkbox each); Layout; App (Settings…, the theme, Getting started) |
+
+- **The page tabs** are a row of their own above the groups, with Save, Undo
+  and Redo at its right end on every page. The ribbon is about 125 px tall.
+- **Folding:** Ctrl+F1, the arrow at the end of the row or a double click on
+  a page tab leaves only that row. A click on a tab unfolds it.
+- **Keyboard:** Tab reaches the page tabs and Enter picks one; the arrow
+  keys step through the game, as everywhere.
+- **Remembered:** the page for each window, folded or not for the app.
+- **Narrow windows:** as in step 2, each page on its own.
+- **View's checkboxes:** ticked means the panel's tab is showing. Unticking
+  minimizes its group.
+- **Tooltips** open under the whole ribbon (`RibbonTip.svelte`): the
+  system's own covered the buttons next to the one pointed at.
+- **A command can be on two pages** when it belongs to both (Analyse games…
+  on Analysis and Database). Commands that also have a button elsewhere keep
+  it.
 
 ## 3. OPEN-14 Reference tab
 
@@ -686,6 +726,8 @@ at a time, most played first, whether they come on the next move or later.
 |---|---|
 | `app/src/App.svelte` | Grid, `fitBoard()`, list divider (`listShare`); becomes the dock layout |
 | `app/src/lib/components/Toolbar.svelte` | Today's toolbar; `RecentMenu.svelte` and `BoardImageMenu.svelte` move into the ribbon |
+| `app/src/lib/components/Ribbon.svelte`, `app/src/lib/stores/ribbon.svelte.ts` | The ribbon: every page's groups; which page shows, and folding |
+| `app/src/lib/stores/dialogs.svelte.ts` | The dialogs the ribbon shares with the game's header and the status bar |
 | `app/src/lib/components/OpeningTree.svelte`, `lib/stores/tree.svelte.ts` | Tree table, source select, `#seq` stale-reply guard, `findGames`, `play` |
 | `app/src/lib/stores/db.svelte.ts` | `reference`, `recent`, `chooseReference`, `setReference`, `openAt` |
 | `EvalGraph.svelte`, `GameHeader.svelte`, `Notation.svelte`, `AnalysisPane.svelte`, `ListPane.svelte` | The panels' contents |
