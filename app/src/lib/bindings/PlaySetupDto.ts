@@ -15,6 +15,10 @@ white: boolean, pace: PlayPaceDto,
  */
 elo: number | null, 
 /**
+ * More time on the player's clock ("Human bonus").
+ */
+bonusMs: number, 
+/**
  * The coach warns before a mistake (PLAY-04).
  */
 coach: boolean, 

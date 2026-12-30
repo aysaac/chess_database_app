@@ -1,23 +1,30 @@
 //! The Play zone (PLAY-*): its window and its game (`crate::play`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chess_core::game::{Game, NodeId};
 use chess_core::notation::uci;
-use chess_core::pgn::{read_pgn_str, write_game};
+use chess_core::pgn::{decode_text, read_pgn_str, write_game};
 use chess_core::position;
 use chess_core::shakmaty::Position;
+use chess_db::{MEDALS_TAG, Medal, Medals};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::commands::game::{parse_promotion, parse_square};
+use crate::commands::image::write_file;
 use crate::commands::window::new_editor;
+use crate::dto::medal::{MedalDto, medal_set};
 use crate::dto::play::{
-    PlayAnswerDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayModeDto, PlaySetupDto, PlayStartDto,
+    EditorGameDto, EditorTaskDto, PlayAnswerDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayModeDto,
+    PlayNoteDto, PlaySetupDto, PlaySourceDto, PlayStartDto, PuzzleDto,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::play::{Hooks, Zone};
-use crate::state::{AppState, GameHome};
+use crate::play::{Hooks, PlayBook, Zone};
+use crate::puzzles;
+use crate::settings::EngineConfig;
+use crate::state::{AppState, EditorGame, GameHome};
+use crate::view::dests;
 
 /// The Play zone window's label.
 pub const PLAY_WINDOW: &str = "play";
@@ -36,8 +43,20 @@ fn played_path(state: &AppState) -> AppResult<PathBuf> {
     Ok(state.data_dir()?.join(PLAYED_DB))
 }
 
-/// Adds a game to the database of played games, made on first use.
-fn save(state: &AppState, game: &Game) -> AppResult<GameHome> {
+/// Saves a game: over the one at `home`, or, without one (or if it's gone),
+/// into the database of played games, made on first use.
+fn save(state: &AppState, game: &Game, home: Option<&GameHome>) -> AppResult<GameHome> {
+    if let Some(home) = home {
+        let (db, _) = state.db_at(&home.path, false)?;
+        let mut db = db.lock().expect("db lock");
+        if let Some(id) = db.game_by_uid(home.uid)? {
+            db.replace(id, game)?;
+            let medals = game.headers.get_extra(MEDALS_TAG).and_then(Medals::from_tag).unwrap_or_default();
+            let all = Medal::ALL.into_iter().collect();
+            db.change_medals(&[id], medals, all)?;
+            return Ok(home.clone());
+        }
+    }
     let path = played_path(state)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| {
@@ -69,8 +88,8 @@ fn zone(app: &AppHandle) -> Arc<Zone> {
                     log::warn!("failed to emit the engine's lines: {e}");
                 }
             }),
-            save: Box::new(move |game| {
-                let home = save(&saving.state::<AppState>(), game)?;
+            save: Box::new(move |game, home| {
+                let home = save(&saving.state::<AppState>(), game, home)?;
                 let path = home.path.to_string_lossy();
                 if let Err(e) = saving.emit(DATABASE_EVENT, &path) {
                     log::warn!("failed to tell that a game was saved: {e}");
@@ -105,6 +124,7 @@ fn start_at(game: &Game, at: NodeId) -> PlayStartDto {
         fen: game.setup.as_ref().map(position::to_fen),
         moves: game.path(at).iter().map(|&n| uci(game.node(n).mv.expect("a move"))).collect(),
         position: position::to_fen(&game.position_at(at)),
+        dests: dests(&game.position_at(at)),
         title: if named { chess_db::game_label(&game.headers) } else { String::new() },
     }
 }
@@ -155,7 +175,12 @@ pub async fn play_start_of(text: String) -> AppResult<Option<PlayStartDto>> {
     let pos =
         position::from_fen(&fen).map_err(|e| AppError::invalid(format!("can't play from there: {e}")))?;
     let fen = position::to_fen(&pos);
-    Ok(Some(PlayStartDto { position: fen.clone(), fen: Some(fen), ..PlayStartDto::default() }))
+    Ok(Some(PlayStartDto {
+        position: fen.clone(),
+        fen: Some(fen),
+        dests: dests(&pos),
+        ..PlayStartDto::default()
+    }))
 }
 
 /// The game as it stands, if one was started.
@@ -167,15 +192,79 @@ pub async fn play_state(app: AppHandle) -> AppResult<Option<PlayDto>> {
 /// Starts a new game against the default engine.
 #[tauri::command]
 pub async fn play_new(app: AppHandle, setup: PlaySetupDto) -> AppResult<PlayDto> {
-    let config = {
-        let state = app.state::<AppState>();
-        let settings = state.settings.lock().expect("settings lock");
-        settings.preferred_engine().cloned()
-    };
-    let config = config.ok_or_else(|| {
-        AppError::new(ErrorCode::Engine, "no engine is set up: add one with Engines… first")
-    })?;
+    let config = engine(&app)?;
     blocking(&app, move |z| z.start(config, &setup)).await
+}
+
+/// The default engine.
+fn engine(app: &AppHandle) -> AppResult<EngineConfig> {
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().expect("settings lock");
+    settings.preferred_engine().cloned().ok_or_else(|| {
+        AppError::new(ErrorCode::Engine, "no engine is set up: add one with Engine management first")
+    })
+}
+
+/// The first game of PGN text.
+fn first_game(text: &str) -> AppResult<Game> {
+    let game = read_pgn_str(text).into_iter().find(|g| g.mainline_len() > 0);
+    game.ok_or_else(|| AppError::invalid("there's no game in it"))
+}
+
+/// The played game after (or before) the one at `home`; without one, the last.
+fn neighbour(state: &AppState, home: Option<GameHome>, next: bool) -> AppResult<(Game, Medals, GameHome)> {
+    let none =
+        || AppError::invalid(if next { "that's the last game" } else { "there's no game before this one" });
+    let path = home.as_ref().map_or_else(|| played_path(state), |h| Ok(h.path.clone()))?;
+    if !path.exists() {
+        return Err(none());
+    }
+    let (db, _) = state.db_at(&path, false)?;
+    let mut db = db.lock().expect("db lock");
+    let at = match &home {
+        Some(h) => db.game_by_uid(h.uid)?,
+        None => None,
+    };
+    let count = db.count();
+    let mut ids: Box<dyn Iterator<Item = u32>> = match (at, next) {
+        (Some(at), true) => Box::new(at + 1..count),
+        (None, true) => Box::new(0..0),
+        (at, false) => Box::new((0..at.unwrap_or(count)).rev()),
+    };
+    let id = loop {
+        let id = ids.next().ok_or_else(none)?;
+        if !db.record(id)?.is_deleted() {
+            break id;
+        }
+    };
+    let home = GameHome { uid: db.uid(id)?, path };
+    Ok((db.read_game(id)?, db.medals(id)?, home))
+}
+
+/// Puts a game on the board to look at and play on from.
+#[tauri::command]
+pub async fn play_load(app: AppHandle, source: PlaySourceDto, setup: PlaySetupDto) -> AppResult<PlayDto> {
+    let config = engine(&app)?;
+    let handle = app.clone();
+    blocking(&app, move |z| {
+        let state = handle.state::<AppState>();
+        let next = matches!(source, PlaySourceDto::Next);
+        let (game, medals, home) = match source {
+            PlaySourceDto::Text { text } => (first_game(&text)?, Medals::default(), None),
+            PlaySourceDto::File { path } => {
+                let bytes = std::fs::read(&path)
+                    .map_err(|e| AppError::new(ErrorCode::Io, format!("couldn't read {path}: {e}")))?;
+                (first_game(&decode_text(&bytes))?, Medals::default(), None)
+            }
+            PlaySourceDto::Next | PlaySourceDto::Previous => {
+                let (game, medals, home) = neighbour(&state, z.saved(), next)?;
+                (game, medals, Some(home))
+            }
+        };
+        let tagged = game.headers.get_extra(MEDALS_TAG).and_then(Medals::from_tag);
+        z.load(config, &setup, game, tagged.unwrap_or(medals), home)
+    })
+    .await
 }
 
 /// Moves a piece on the board, for either side (PLAY-14).
@@ -275,14 +364,63 @@ pub async fn play_close(app: AppHandle) -> AppResult<()> {
     blocking(&app, Zone::close).await
 }
 
-/// Opens the finished game in an editor window, from the database it was
-/// saved in.
+/// Writes about the move at `ply`; 0: before the first.
 #[tauri::command]
-pub async fn play_open_game(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
-    let home = zone(&app).saved().ok_or_else(|| AppError::invalid("this game isn't saved yet"))?;
+pub async fn play_note(app: AppHandle, ply: usize, note: PlayNoteDto) -> AppResult<PlayDto> {
+    zone(&app).set_note(ply, note)
+}
+
+#[tauri::command]
+pub async fn play_medals(app: AppHandle, medals: Vec<MedalDto>) -> AppResult<PlayDto> {
+    zone(&app).set_medals(medal_set(&medals))
+}
+
+/// Saves the game as it stands; the database's name.
+#[tauri::command]
+pub async fn play_save(app: AppHandle) -> AppResult<String> {
+    let home = blocking(&app, Zone::save_now).await?;
+    Ok(home.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+/// Writes the game to a PGN file of its own.
+#[tauri::command]
+pub async fn play_export(app: AppHandle, path: String) -> AppResult<()> {
+    blocking(&app, move |z| {
+        write_file(Path::new(&path), write_game(&z.game()?).as_bytes())
+            .map_err(|e| AppError::new(ErrorCode::Io, format!("couldn't save {path}: {e}")))
+    })
+    .await
+}
+
+/// The opening book the engine plays from, up to move `until`; null: none.
+#[tauri::command]
+pub async fn play_book(app: AppHandle, path: Option<String>, until: u32) -> AppResult<()> {
+    zone(&app).set_book(path.map(|p| PlayBook { path: p.into(), until }));
+    Ok(())
+}
+
+/// Tactics puzzle `index`, counted round (TRN-01).
+#[tauri::command]
+pub async fn play_puzzle(index: u32) -> AppResult<PuzzleDto> {
+    puzzles::puzzle(index).ok_or_else(|| AppError::new(ErrorCode::Internal, "the puzzles can't be read"))
+}
+
+/// Opens the game in an editor window, from the database it's saved in (it's
+/// saved first if need be): after `ply` moves, to do `task`.
+#[tauri::command]
+pub async fn play_open_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ply: Option<u32>,
+    task: Option<EditorTaskDto>,
+) -> AppResult<()> {
+    let home = blocking(&app, Zone::save_now).await?;
     let label = state.new_editor_label();
-    state.editor_games.lock().expect("editor games lock").insert(label.clone(), home.uid);
-    new_editor(&app, &state, label, Some(home.path))
+    let game = EditorGame { uid: home.uid, ply, task };
+    state.editor_games.lock().expect("editor games lock").insert(label.clone(), game);
+    new_editor(&app, &state, label, Some(home.path))?;
+    zone(&app).hand_over();
+    Ok(())
 }
 
 /// The game an editor window should open from its database `handle`, once.
@@ -291,12 +429,12 @@ pub async fn take_editor_game(
     state: State<'_, AppState>,
     label: String,
     handle: u32,
-) -> AppResult<Option<u32>> {
-    let uid = state.editor_games.lock().expect("editor games lock").remove(&label);
-    let Some(uid) = uid else { return Ok(None) };
+) -> AppResult<Option<EditorGameDto>> {
+    let wanted = state.editor_games.lock().expect("editor games lock").remove(&label);
+    let Some(EditorGame { uid, ply, task }) = wanted else { return Ok(None) };
     let db = state.db(handle)?;
     let mut db = db.lock().expect("db lock");
-    Ok(db.game_by_uid(uid)?)
+    Ok(db.game_by_uid(uid)?.map(|game| EditorGameDto { game, ply, task }))
 }
 
 #[cfg(test)]
@@ -313,8 +451,8 @@ mod tests {
         let state = AppState::default();
         state.init_dirs(dir.path().join("config"), dir.path().join("data"));
         let game = |white: &str| Game::new(Headers { white: white.into(), ..Headers::default() }, None);
-        let first = save(&state, &game("A")).unwrap();
-        let second = save(&state, &game("B")).unwrap();
+        let first = save(&state, &game("A"), None).unwrap();
+        let second = save(&state, &game("B"), None).unwrap();
         assert_eq!(first.path, second.path);
         let (db, created) = state.db_at(&played_path(&state).unwrap(), false).unwrap();
         assert!(!created);
@@ -323,6 +461,29 @@ mod tests {
         assert_eq!(db.game_by_uid(second.uid).unwrap(), Some(1));
         let settings = state.settings.lock().unwrap();
         assert_eq!(settings.recent_databases, [first.path], "listed once");
+    }
+
+    #[test]
+    fn a_saved_game_is_replaced_and_the_games_are_gone_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::default();
+        state.init_dirs(dir.path().join("config"), dir.path().join("data"));
+        assert!(neighbour(&state, None, false).is_err(), "nothing played yet");
+        let game = |white: &str| Game::new(Headers { white: white.into(), ..Headers::default() }, None);
+        let first = save(&state, &game("A"), None).unwrap();
+        let second = save(&state, &game("B"), None).unwrap();
+        let mut better = game("A2");
+        better.headers.set(MEDALS_TAG, "Tactics");
+        assert_eq!(save(&state, &better, Some(&first)).unwrap().uid, first.uid);
+        let (last, _, at) = neighbour(&state, None, false).unwrap();
+        assert_eq!((last.headers.white.as_str(), at.uid), ("B", second.uid));
+        assert!(neighbour(&state, Some(at.clone()), true).is_err(), "the last one");
+        let (before, medals, at) = neighbour(&state, Some(at), false).unwrap();
+        assert_eq!(before.headers.white, "A2");
+        assert_eq!(medals.to_tag(), "Tactics");
+        assert_eq!(neighbour(&state, Some(at), true).unwrap().2.uid, second.uid);
+        save(&state, &game("A3"), Some(&first)).unwrap();
+        assert_eq!(neighbour(&state, Some(second), false).unwrap().1, Medals::default(), "taken away");
     }
 
     #[test]

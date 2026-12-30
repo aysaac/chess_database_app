@@ -10,6 +10,7 @@ mod error;
 mod explorer;
 mod lichess;
 mod play;
+mod puzzles;
 mod server_login;
 mod settings;
 mod state;
@@ -359,6 +360,13 @@ pub fn run() {
             commands::play::play_details,
             commands::play::play_pgn,
             commands::play::play_hint,
+            commands::play::play_load,
+            commands::play::play_note,
+            commands::play::play_medals,
+            commands::play::play_save,
+            commands::play::play_export,
+            commands::play::play_book,
+            commands::play::play_puzzle,
             commands::play::play_threat,
             commands::play::play_close,
             commands::play::play_open_game,

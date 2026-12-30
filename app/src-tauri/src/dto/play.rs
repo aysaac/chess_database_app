@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::dto::EvalDto;
+use crate::dto::medal::MedalDto;
 
 /// One part of a time control (PLAY-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -52,6 +53,9 @@ pub struct PlayStartDto {
     pub position: String,
     /// The game it's from ("Anand – Carlsen"), if it has a name.
     pub title: String,
+    /// The moves of that position, to start by making one (filled in too).
+    #[serde(default)]
+    pub dests: HashMap<String, Vec<String>>,
 }
 
 /// A new game.
@@ -65,6 +69,10 @@ pub struct PlaySetupDto {
     pub pace: PlayPaceDto,
     /// The engine's rating; null: as strong as it is.
     pub elo: Option<u16>,
+    /// More time on the player's clock ("Human bonus").
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub bonus_ms: u64,
     /// The coach warns before a mistake (PLAY-04).
     pub coach: bool,
     /// The player's name in the saved game.
@@ -85,6 +93,7 @@ pub struct PlayMoveDto {
     pub check: bool,
     /// What the opponent's engine thought of it, if it's its move.
     pub eval: Option<EvalDto>,
+    pub note: PlayNoteDto,
 }
 
 /// The clocks when this was sent; the page counts on from there.
@@ -132,6 +141,86 @@ pub struct PlayAskDto {
     /// A piece to watch: "knight on f6".
     pub reply_piece: Option<String>,
     pub better_san: String,
+}
+
+/// What's written about a move (GAME-05, -06).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayNoteDto {
+    /// The text after it.
+    pub text: String,
+    pub nags: Vec<u8>,
+}
+
+/// A game to look at in the Play zone.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum PlaySourceDto {
+    /// Pasted PGN.
+    Text {
+        text: String,
+    },
+    /// The first game of a PGN file.
+    File {
+        path: String,
+    },
+    /// In the database of played games, after the one on the board.
+    Next,
+    Previous,
+}
+
+/// What an editor window does with the game it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum EditorTaskDto {
+    BlunderCheck,
+    /// Look the position up in the reference database.
+    Reference,
+}
+
+/// The game an editor window opens, from the Play zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EditorGameDto {
+    pub game: u32,
+    /// After how many moves; null: at its start.
+    pub ply: Option<u32>,
+    pub task: Option<EditorTaskDto>,
+}
+
+/// A move of a puzzle, and the position it's made in.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PuzzleStepDto {
+    pub fen: String,
+    pub check: bool,
+    pub uci: String,
+    pub san: String,
+    pub dests: HashMap<String, Vec<String>>,
+    /// Other moves that mate at once.
+    pub mates: Vec<String>,
+}
+
+/// A tactics puzzle (TRN-01). Its first move is the opponent's.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PuzzleDto {
+    pub index: u32,
+    pub count: u32,
+    pub id: String,
+    pub rating: u32,
+    /// Who solves it: "white" or "black".
+    pub player: String,
+    pub steps: Vec<PuzzleStepDto>,
+    /// The position after them.
+    pub end: String,
+    pub end_check: bool,
 }
 
 /// What the engine does in the Play zone.
@@ -182,6 +271,15 @@ pub struct PlayDto {
     pub pace: PlayPaceDto,
     pub clocks: PlayClocksDto,
     pub mode: PlayModeDto,
+    /// The names in the game's headers: "Ana", "Stockfish 19".
+    pub white: String,
+    pub black: String,
+    /// It was opened to look at, not started here; its result if it has one.
+    pub loaded: bool,
+    pub result: Option<String>,
+    /// What's written before the first move.
+    pub intro: String,
+    pub medals: Vec<MedalDto>,
     pub details: PlayDetailsDto,
     pub engine: String,
     pub elo: Option<u16>,

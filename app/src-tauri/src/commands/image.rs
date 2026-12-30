@@ -91,7 +91,7 @@ pub async fn save_board_image(
 
 /// Writes a whole file through a temporary file and a rename, so a failed
 /// write never leaves half an image under the chosen name.
-fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".part");
     let tmp = PathBuf::from(tmp);

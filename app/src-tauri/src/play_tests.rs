@@ -24,9 +24,15 @@ fn rig() -> Rig {
     let zone = Zone::new(Hooks {
         changed: Box::new(move |dto| drop(tx.send(dto))),
         lines: Arc::new(move |dto| drop(tell.send(dto))),
-        save: Box::new(move |game| {
-            into.lock().unwrap().push(game.clone());
-            let uid = chess_db::GameUid::from_bytes([7; 16]);
+        save: Box::new(move |game, home| {
+            let mut games = into.lock().unwrap();
+            let at = home.map_or(games.len(), |h| usize::from(h.uid.to_bytes()[0]));
+            if at < games.len() {
+                games[at] = game.clone()
+            } else {
+                games.push(game.clone())
+            }
+            let uid = chess_db::GameUid::from_bytes([at as u8; 16]);
             Ok(GameHome { path: "Played games.chessdb".into(), uid })
         }),
     });
@@ -69,6 +75,7 @@ fn setup(white: bool) -> PlaySetupDto {
         white,
         pace: PlayPaceDto::MoveTime { ms: 100 },
         elo: None,
+        bonus_ms: 0,
         coach: false,
         name: "Ana".into(),
         date: "2026.12.30".into(),
@@ -277,7 +284,7 @@ fn failing() -> (Arc<Zone>, Arc<AtomicBool>, Arc<Mutex<Vec<Game>>>) {
     let zone = Zone::new(Hooks {
         changed: Box::new(|_| {}),
         lines: Arc::new(|_| {}),
-        save: Box::new(move |game| {
+        save: Box::new(move |game, _| {
             if failing.load(Ordering::SeqCst) {
                 return Err(AppError::invalid("disk full"));
             }
@@ -347,7 +354,7 @@ fn the_old_game_is_over_when_a_new_one_starts() {
     let zone = Zone::new(Hooks {
         changed: Box::new(|_| {}),
         lines: Arc::new(|_| {}),
-        save: Box::new(move |game| {
+        save: Box::new(move |game, _| {
             std::thread::sleep(Duration::from_millis(800));
             into.lock().unwrap().push(game.clone());
             Ok(GameHome { path: "Played games.chessdb".into(), uid: chess_db::GameUid::from_bytes([7; 16]) })
@@ -480,4 +487,113 @@ fn a_switched_off_engine_doesnt_answer() {
     assert_eq!(r.zone.game().unwrap().headers.event, "Club");
     r.zone.set_mode(PlayModeDto::Play).unwrap();
     r.wait("its answer", |d| d.moves.len() == 2);
+}
+
+fn note(text: &str, nags: &[u8]) -> PlayNoteDto {
+    PlayNoteDto { text: text.into(), nags: nags.to_vec() }
+}
+
+/// Waits for a save of the zone's own thread.
+fn eventually(what: &str, f: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while !f() {
+        assert!(Instant::now() < until, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_game_saved_by_hand_is_replaced_at_its_end_with_its_notes() {
+    let r = rig();
+    r.start(setup(true));
+    assert!(r.zone.save_now().is_err(), "nothing to save");
+    r.play("e2e4");
+    r.wait("its answer", |d| d.moves.len() == 2);
+    r.zone.save_now().unwrap();
+    r.zone.set_note(1, note("Best by test", &[1])).unwrap();
+    r.zone.set_medals(Medals::from_tag("Tactics").unwrap()).unwrap();
+    eventually("notes saved", || r.saved.lock().unwrap()[0].headers.get_extra(MEDALS_TAG).is_some());
+    r.zone.resign().unwrap();
+    r.wait("saved", |d| d.saved_in.is_some());
+    r.zone.set_note(0, note("A blitz game", &[])).unwrap();
+    eventually("the last note", || !r.saved.lock().unwrap()[0].root().comment_after.is_empty());
+    let saved = r.saved.lock().unwrap();
+    assert_eq!(saved.len(), 1, "one game");
+    let first = saved[0].node(saved[0].root().children[0]);
+    assert_eq!((first.comment_after.as_str(), first.nags.as_slice()), ("Best by test", &[Nag(1)][..]));
+    assert_eq!(saved[0].headers.result, GameResult::BlackWins);
+}
+
+#[test]
+fn notes_go_with_the_moves_they_are_about() {
+    let r = rig();
+    r.start(setup(true));
+    r.zone.set_mode(PlayModeDto::Off).unwrap();
+    r.play("e2e4");
+    r.zone.set_note(1, note("x", &[])).unwrap();
+    r.zone.take_back().unwrap();
+    assert_eq!(r.zone.replay().unwrap().moves[0].note.text, "x");
+    r.zone.take_back().unwrap();
+    let PlayAnswerDto::Played { state } = r.zone.play(Square::D2, Square::D4, None).unwrap() else {
+        panic!()
+    };
+    assert_eq!(state.moves[0].note.text, "", "another move");
+}
+
+const LOADED: &str = "[White \"Tal\"]\n[Black \"Smyslov\"]\n[Result \"1-0\"]\n\n1. e4 {King} (1. d4) c6 1-0";
+
+#[test]
+fn a_loaded_game_keeps_its_variations_until_its_played_on() {
+    let r = rig();
+    let game = chess_core::pgn::read_pgn_str(LOADED).remove(0);
+    let dto = r.zone.load(config(fake_uci(), &[]), &setup(true), game, Medals::default(), None).unwrap();
+    assert_eq!((dto.white.as_str(), dto.result.as_deref()), ("Tal", Some("1-0")));
+    assert!(dto.loaded && dto.mode == PlayModeDto::Off && dto.moves[0].note.text == "King");
+    r.zone.set_note(2, note("Caro-Kann", &[])).unwrap();
+    r.zone.save_now().unwrap();
+    assert_eq!(r.saved.lock().unwrap()[0].root().children.len(), 2, "the variation too");
+    let dto = r.zone.set_mode(PlayModeDto::Play).unwrap();
+    assert_eq!((dto.white.as_str(), dto.loaded), ("Ana", false), "the player's game now");
+    r.play("d2d4");
+    r.wait("its answer", |d| d.moves.len() == 4);
+    r.zone.save_now().unwrap();
+    assert_eq!(r.saved.lock().unwrap().len(), 2, "another game");
+}
+
+#[test]
+fn a_game_the_database_app_has_isnt_written_over() {
+    let r = rig();
+    r.start(setup(true));
+    r.zone.set_mode(PlayModeDto::Off).unwrap();
+    r.play("e2e4");
+    r.zone.save_now().unwrap();
+    r.zone.hand_over();
+    r.zone.set_mode(PlayModeDto::Play).unwrap();
+    r.zone.resign().unwrap();
+    r.wait("saved", |d| d.saved_in.is_some());
+    assert_eq!(r.saved.lock().unwrap().len(), 2);
+    r.zone.hand_over();
+    assert!(r.zone.set_note(1, note("x", &[])).is_err());
+}
+
+#[test]
+fn the_engine_plays_from_its_book_and_the_player_has_a_bonus() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.bin");
+    let mut pos = Chess::default();
+    pos.play_unchecked(parse_uci(&pos, "e2e4").unwrap());
+    let reply = chess_core::polyglot::encode_move(parse_uci(&pos, "a7a6").unwrap()).unwrap();
+    let mut file = File::create(&path).unwrap();
+    chess_core::polyglot::write_position(&mut file, chess_core::polyglot::key(&pos), &mut [(reply, 5)])
+        .unwrap();
+    let r = rig();
+    r.zone.set_book(Some(PlayBook { path, until: 10 }));
+    let stages = vec![PlayStageDto { moves: None, time_ms: 60_000, inc_ms: 0 }];
+    let pace = PlayPaceDto::Clock { stages };
+    let dto = r.start(PlaySetupDto { pace, bonus_ms: 30_000, ..setup(true) });
+    assert_eq!((dto.clocks.white_ms, dto.clocks.black_ms), (90_000, 60_000));
+    r.play("e2e4");
+    let dto = r.wait("the book's move", |d| d.moves.len() == 2);
+    assert_eq!(dto.moves[1].san, "a6");
+    assert_eq!(r.zone.take_back().unwrap().clocks.white_ms, 90_000);
 }

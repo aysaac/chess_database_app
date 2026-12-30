@@ -229,6 +229,15 @@ impl ActiveFilter {
     }
 }
 
+/// A game an editor window opens for the Play zone.
+#[derive(Debug, Clone, Copy)]
+pub struct EditorGame {
+    pub uid: GameUid,
+    /// After how many moves.
+    pub ply: Option<u32>,
+    pub task: Option<crate::dto::play::EditorTaskDto>,
+}
+
 /// A game's database and its permanent id there: unlike a handle and a game
 /// id, they still find it after the database was closed or compacted.
 #[derive(Debug, Clone)]
@@ -384,7 +393,7 @@ pub struct AppState {
     pub editor_imports: Mutex<HashMap<String, Vec<String>>>,
     /// The game an editor window opens from its database (a game played in
     /// the Play zone); by label, taken once.
-    pub editor_games: Mutex<HashMap<String, GameUid>>,
+    pub editor_games: Mutex<HashMap<String, EditorGame>>,
     /// The Play zone's game (PLAY-01), from its first use.
     pub play: OnceLock<Arc<crate::play::Zone>>,
     /// The position the Play zone is to offer a game from (PLAY-09), until

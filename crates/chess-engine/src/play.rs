@@ -163,6 +163,8 @@ pub struct PlayGame {
     undone: Vec<PlayedMove>,
     pub player: Color,
     pub pace: Pace,
+    /// The clocks before the first move.
+    first: Pair,
     /// The clocks when they last started or stopped.
     left: Pair,
     /// When the clock of the side to move started; None while they stand.
@@ -195,6 +197,7 @@ impl PlayGame {
             undone: Vec::new(),
             player,
             pace,
+            first: left,
             left,
             running: None,
             spent: 0,
@@ -244,6 +247,16 @@ impl PlayGame {
     }
 
     // ---- the clocks ---------------------------------------------------------
+
+    /// Gives the player more time than the engine, before the game starts.
+    pub fn give_bonus(&mut self, ms: u64) {
+        let side = index(self.player);
+        self.first[side] += ms;
+        self.left[side] += ms;
+        for m in &mut self.moves {
+            m.left[side] += ms;
+        }
+    }
 
     fn elapsed(&self, now: Instant) -> u64 {
         self.running.map_or(0, |since| now.saturating_duration_since(since).as_millis() as u64)
@@ -400,8 +413,7 @@ impl PlayGame {
         if any {
             // Back in the moves it started with, those are how it starts.
             self.given = self.given.min(self.moves.len());
-            let first = self.pace.stages().first().map_or(0, |s| s.time_ms);
-            self.left = self.moves.last().map_or([first, first], |m| m.left);
+            self.left = self.moves.last().map_or(self.first, |m| m.left);
             self.spent = 0;
             self.outcome = None;
         }
