@@ -88,7 +88,13 @@ impl Trainer {
     }
 
     /// Searches a position; None if the engine failed (now or before). With `yields` it stops early for another search.
-    fn search(&self, at: &SearchPosition, lines: u32, ms: u64, yields: bool) -> Option<SearchResult> {
+    pub(crate) fn search(
+        &self,
+        at: &SearchPosition,
+        lines: u32,
+        ms: u64,
+        yields: bool,
+    ) -> Option<SearchResult> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let mut slot = self.engine.lock().expect("trainer engine lock");
         self.waiting.fetch_sub(1, Ordering::SeqCst);

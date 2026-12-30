@@ -9,6 +9,7 @@ mod engines;
 mod error;
 mod explorer;
 mod lichess;
+mod play;
 mod server_login;
 mod settings;
 mod state;
@@ -103,6 +104,13 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<AppState>().drop_window_sessions(window.label());
                 window.state::<AppState>().forget_window(window.label());
+                // Its page saved the game and stopped the engines (`play_close`)
+                // unless it was killed.
+                if window.label() == commands::play::PLAY_WINDOW
+                    && let Some(zone) = window.state::<AppState>().play.get().cloned()
+                {
+                    std::thread::spawn(move || zone.close());
+                }
             }
         })
         .setup(|app| {
@@ -328,6 +336,26 @@ pub fn run() {
             commands::sync::set_db_sync,
             commands::sync::sync_database,
             commands::sync::sync_outgoing,
+            // The Play zone (PLAY-*).
+            commands::play::open_play_window,
+            commands::play::take_play_start,
+            commands::play::play_start_of,
+            commands::play::play_state,
+            commands::play::play_new,
+            commands::play::play_zone_move,
+            commands::play::play_answer,
+            commands::play::play_take_back,
+            commands::play::play_replay,
+            commands::play::play_move_now,
+            commands::play::play_resign,
+            commands::play::play_offer_draw,
+            commands::play::play_stop_clocks,
+            commands::play::play_coach,
+            commands::play::play_hint,
+            commands::play::play_threat,
+            commands::play::play_close,
+            commands::play::play_open_game,
+            commands::play::take_editor_game,
             dev_log,
         ])
         .run(tauri::generate_context!())

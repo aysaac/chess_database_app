@@ -1,13 +1,14 @@
 //! UCI engine host (ENG-01): runs engines as child processes, parses the
 //! protocol, drives interactive analysis (ENG-02) and batch annotation such
-//! as the blunder check (ANL-01), works out threats (ENG-07) and judges
-//! guessed moves (TRN-03).
+//! as the blunder check (ANL-01), works out threats (ENG-07), judges guessed
+//! moves (TRN-03) and keeps the rules of a game against the engine (PLAY-01).
 //!
 //! No UI dependencies: engines are plain processes, and results are plain
 //! data for the caller to present.
 
 mod analysis;
 mod engine;
+pub mod play;
 pub mod review;
 pub mod threat;
 pub mod training;
@@ -16,7 +17,7 @@ pub mod uci;
 use std::path::PathBuf;
 
 pub use analysis::{AnalysisRequest, AnalysisUpdate, Analyzer, AnalyzerEvent};
-pub use engine::{Engine, EngineId, Limits, SearchEvent, SearchPosition, SearchResult};
+pub use engine::{ClockLimits, Engine, EngineId, Limits, SearchEvent, SearchPosition, SearchResult};
 pub use uci::{Bound, Info, Score, UciOption};
 
 #[derive(Debug, thiserror::Error)]

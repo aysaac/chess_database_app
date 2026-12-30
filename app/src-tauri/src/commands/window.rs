@@ -41,7 +41,17 @@ pub async fn open_editor_window(
     if let Some(files) = imports {
         state.editor_imports.lock().expect("editor imports lock").insert(label.clone(), files);
     }
-    state.editor_targets.lock().expect("editor targets lock").insert(label.clone(), path.map(PathBuf::from));
+    new_editor(&app, &state, label, path.map(PathBuf::from))
+}
+
+/// Opens an editor window labelled `label` for the database at `path`.
+pub(crate) fn new_editor(
+    app: &AppHandle,
+    state: &AppState,
+    label: String,
+    path: Option<PathBuf>,
+) -> AppResult<()> {
+    state.editor_targets.lock().expect("editor targets lock").insert(label.clone(), path);
     // No min_inner_size: a tiling compositor (Hyprland) can shrink the
     // window's actual frame well below any minimum we'd ask for, but WebKitGTK
     // then clamps the *webview's* content area to that minimum regardless,
@@ -49,7 +59,7 @@ pub async fn open_editor_window(
     // (no CSS can see or fix that, since the viewport never reports the real
     // size). Leaving it unset keeps the two in sync; the UI's own responsive
     // layout (the ribbon, the dock, this library's grid) carries the rest.
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+    WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("Chess Database")
         .inner_size(1440.0, 900.0)
         .build()

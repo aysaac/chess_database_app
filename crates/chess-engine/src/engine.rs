@@ -36,6 +36,19 @@ pub struct Limits {
     pub nodes: Option<u64>,
     pub movetime_ms: Option<u64>,
     pub infinite: bool,
+    /// The game's clocks: the engine decides how long to think (PLAY-01).
+    pub clocks: Option<ClockLimits>,
+}
+
+/// What both clocks show, for `go wtime … btime …`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClockLimits {
+    pub white_ms: u64,
+    pub black_ms: u64,
+    pub white_inc_ms: u64,
+    pub black_inc_ms: u64,
+    /// Moves left until the side to move gets more time.
+    pub moves_to_go: Option<u32>,
 }
 
 impl Limits {
@@ -57,6 +70,15 @@ impl Limits {
         }
         if let Some(t) = self.movetime_ms {
             cmd.push_str(&format!(" movetime {t}"));
+        }
+        if let Some(c) = &self.clocks {
+            cmd.push_str(&format!(
+                " wtime {} btime {} winc {} binc {}",
+                c.white_ms, c.black_ms, c.white_inc_ms, c.black_inc_ms
+            ));
+            if let Some(n) = c.moves_to_go {
+                cmd.push_str(&format!(" movestogo {n}"));
+            }
         }
         if self.infinite || cmd == "go" {
             cmd.push_str(" infinite");
@@ -427,6 +449,11 @@ mod tests {
             Limits { depth: Some(12), nodes: Some(1000), ..Limits::default() }.command(),
             "go depth 12 nodes 1000"
         );
+        let clocks =
+            ClockLimits { white_ms: 60_000, black_ms: 59_000, white_inc_ms: 2000, ..Default::default() };
+        let limits = |c| Limits { clocks: Some(c), ..Limits::default() }.command();
+        assert_eq!(limits(clocks), "go wtime 60000 btime 59000 winc 2000 binc 0");
+        assert!(limits(ClockLimits { moves_to_go: Some(7), ..clocks }).ends_with(" movestogo 7"));
         assert_eq!(SearchPosition::default().command(), "position startpos");
         let pos =
             SearchPosition { fen: Some("8/8/8/8/8/8/8/K6k w - - 0 1".into()), moves: vec!["a1a2".into()] };
