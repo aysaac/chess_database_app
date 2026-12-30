@@ -1192,8 +1192,13 @@ impl Zone {
             let state = self.lock();
             let Some(c) = state.current.as_ref().filter(|_| state.change == change) else { return Ok(None) };
             let g = &c.game;
-            let limits =
-                if c.hurry { Limits::movetime(HURRIED.as_millis() as u64) } else { g.limits(started) };
+            let limits = if c.hurry {
+                Limits::movetime(HURRIED.as_millis() as u64)
+            } else if elo.is_some() {
+                g.limits_held_back(started)
+            } else {
+                g.limits(started)
+            };
             let short = g.has_clocks() && g.time_left(g.turn(), started) < SHORT_OF_TIME_MS;
             let after = if short { Duration::ZERO } else { ANSWER_AFTER };
             (g.position().clone(), g.search_position(), limits, after)
