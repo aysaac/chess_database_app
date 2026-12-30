@@ -472,7 +472,7 @@ impl Batch {
             ctx.check_cancelled()?;
             // Again now and then, for windows opened meanwhile.
             if first || told.elapsed() > Duration::from_secs(2) {
-                let message = "paused while the engine analyses the board";
+                let message = "paused while the engine is in use";
                 ctx.progress_msg(done as u64, total as u64, message);
                 told = Instant::now();
                 // The first may have come too soon after the last progress

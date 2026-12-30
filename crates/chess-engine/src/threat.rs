@@ -67,7 +67,7 @@ pub fn search_position(after_pass: &Chess) -> SearchPosition {
 /// lines, so it stops at a useful depth or after a few seconds, whichever
 /// comes first, and the engine then idles until the board moves.
 pub const THREAT_LIMITS: Limits =
-    Limits { depth: Some(20), nodes: None, movetime_ms: Some(4000), infinite: false };
+    Limits { depth: Some(20), nodes: None, movetime_ms: Some(4000), infinite: false, clocks: None };
 
 /// Options the threat engine sets itself, whatever the user chose for the
 /// main analysis.

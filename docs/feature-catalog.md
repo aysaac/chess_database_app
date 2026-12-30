@@ -228,6 +228,9 @@ Two sides of one program:
 | ENG-14 | Explain all moves (eval of every legal move) | FR | P2 | ENG-01 | Cheap with MultiPV=all |
 | ENG-15 | Monte-Carlo / shootout analysis (play position out many times) | FR | P4 | ENG-01 | |
 | ENG-16 | Hardware benchmark ("Fritzmark") | FR | P5 | ENG-01 | |
+| ENG-17 | Process a test set: an engine solves a database of positions, with the time for each | FR | P4 | ENG-01, IO-07 | |
+| ENG-18 | Mate search: mate in n, selfmate, helpmate | FR | P4 | ENG-01 | UCI's `go mate` covers mate in n; the other two need a problem solver |
+| ENG-19 | Optimise strength: hash, threads and book set for the strongest play in one step | FR | P4 | PLAY-01, OPEN-04 | |
 
 ### ANL — Automated analysis & reports
 
@@ -258,10 +261,32 @@ Two sides of one program:
 
 ### PLAY — Playing vs the computer (Fritz)
 
+These go in a separate window, the **Play zone** (name not final), not in
+the database window. The user approved its [mockup](https://claude.ai/artifact/EskhVvdE5n46JPnQcyK8VS)
+on 2026-12-30; nothing is built yet. What it settles:
+
+- **Two styles** over the same game and commands, switched in View › Style:
+  Modern (like Chess.com and Lichess, the default) and Classic (Fritz's
+  ribbon and docked panes, with the clocks in their own pane or at the board).
+- **Opponents** (PLAY-05) are playing styles shown as emoji faces:
+  Allrounder, Attacker, Swindler, Positional, Hypermodern, Timid, Endgame
+  and plain Stockfish. No ChessBase characters or artwork.
+- **Move now** works for both sides: on the engine's turn it moves at once,
+  on yours it plays your move and you take the other side. Moving one of
+  the engine's pieces takes over its side. Both are off in rated games,
+  friend mode and training. The game records who had which side at each
+  move, so that taking back a move restores it.
+
+Not decided: the engine behind the styles. The candidate is
+[HumanFish](https://github.com/Shiva-Marshall/Chess_Fischer_Project)
+(a Stockfish fork, GPL-3.0; six styles, 1200–3000 Elo), not built or
+play-tested here yet. It has no Hypermodern style and nothing below 1200.
+The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
+
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | |
-| PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | UCI_Elo + Maia-style nets |
+| PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | Increment, stages, fixed time and fixed depth are built; delay and hourglass aren't |
+| PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | The engine's own UCI_LimitStrength is built (Stockfish 19: 1320 to 3190); nothing plays weaker than that yet. Human-like play is undecided (Maia-style nets, HumanFish) |
 | PLAY-03 | Handicap modes: sparring (engine leaves tactics for you), friend mode (auto-adjusts), material odds | FR | P3 | PLAY-02 | |
 | PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | |
 | PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | |
@@ -270,8 +295,15 @@ Two sides of one program:
 | PLAY-08 | Bullet training mode (Fritz 20) | FR | P4 | PLAY-01 | |
 | PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 | |
 | PLAY-10 | Blindfold / hidden-pieces modes | FR | P4 | PLAY-01 | |
-| PLAY-11 | Auto-save played games to a "My games" DB | FR | P2 | PLAY-01, DB-06 | |
+| PLAY-11 | Auto-save played games to a "My games" DB | FR | P2 | PLAY-01, DB-06 | "Played games" in the app's data folder, so it isn't mixed up with the user's own; unfinished games are kept from four moves on |
 | PLAY-12 | Human-like engine time management | FR | P4 | PLAY-01 | |
+| PLAY-13 | The Play zone: a window of its own for playing and training, in a Modern (default) or a Classic style | FR | P2 | UI-01 | See the mockup above. Modern has the clocks at the board; Classic has them there or in their own pane |
+| PLAY-14 | Move now for either side, and taking over either side at any moment | FR | P2 | PLAY-01 | Rules above. Off in rated games, friend mode and training |
+| PLAY-15 | Clock faces: digital, double digital (with the time for this move), analog; the difference between the clocks | FR | P4 | PLAY-01 | |
+| PLAY-16 | Dynamic hints: arrows for what attacks and defends the square under the mouse | FR | P3 | UI-01 | Attacks and defences in different colours; needs no engine |
+| PLAY-17 | Chatter: the opponent comments on the game in writing | FR | P4 | PLAY-01 | Our own lines, not Fritz's |
+| PLAY-18 | Touch-move in rated games, with J'adoube to adjust a piece | FR | P4 | PLAY-06 | |
+| PLAY-19 | Giveaway chess | FR | P5 | PLAY-01 | Other rules, and an engine that plays them |
 
 ### TRN — Training
 
@@ -352,6 +384,8 @@ the main board, for White, Black or both. The rules are in
 | UI-21 | Full-screen window | CB | P2 | — | |
 | UI-22 | Always promote to a queen | CB | P2 | UI-02 | A board option; needs a key or menu for the other pieces |
 | UI-23 | Move slider: drag through a game | CB | P4 | UI-03 | |
+| UI-24 | Automatic replay: plays through a game by itself, at a chosen speed | FR | P4 | UI-03 | |
+| UI-25 | Extra panes: an analysis board, a second opening book, a 2D control board | FR | P4 | UI-04 | The control board is for playing on a 3D board (UI-08) |
 
 ### QOL — Quality of life
 
@@ -636,7 +670,7 @@ Lichess refuses; variants.
 | **1 — Database MVP** | Replace a PGN viewer + SCID for browsing | UI-01/02/03/05/07/09/16, DB-03..07, DB-13, SRCH-01/02/14, GAME-03..07/16/17, IO-08/11/12, QOL-02/03/05 |
 | **2 — Analysis** | Replace Lichess analysis board, offline | ENG-01/02/03/05/09, ANL-01/04, SRCH-03/04, OPEN-01/11 |
 | **3 — Preparation** | The "ChessBase" value | OPEN-02/03/05/08/10, REF-01/02, NET-01/07, SRCH-05/06/08/12, DB-08/09/11/16/17, ENG-04/06/07/08/14, ANL-02/03/06, GAME-08/11/12, IO-06/09/10, PUB-02, QOL-01/04/06/07/08/10, UI-04/06/10/12/15 |
-| **4 — Fritz side** | Play & train | PLAY-01/02/04/09/11, TRN-01/06, then PLAY-03/06/07, TRN-02/03/05/09, ENG-12 |
+| **4 — Fritz side** | Play & train | PLAY-01/02/04/09/11/13/14, TRN-01/06, then PLAY-03/06/07, TRN-02/03/05/09, ENG-12 |
 | **5 — Power** | Differentiators | IO-03 (CBH import), SRCH-07/09/10/13, OPEN-06/07/09/12/13, ANL-05/07/09, DB-10, AI-04, ENG-10/11/13, NET-02/06/08, PUB-01/03 |
 | **6 — Later** | Everything P4 | Style report, personalities, AI commentary, DGT, voice, cloud sync… |
 

@@ -382,6 +382,14 @@ pub struct AppState {
     /// Files dropped on another window (IO-09) that a new editor window
     /// imports into its database once it's open; by label, taken once.
     pub editor_imports: Mutex<HashMap<String, Vec<String>>>,
+    /// The game an editor window opens from its database (a game played in
+    /// the Play zone); by label, taken once.
+    pub editor_games: Mutex<HashMap<String, GameUid>>,
+    /// The Play zone's game (PLAY-01), from its first use.
+    pub play: OnceLock<Arc<crate::play::Zone>>,
+    /// The position the Play zone is to offer a game from (PLAY-09), until
+    /// its page takes it.
+    pub play_start: Mutex<Option<crate::dto::play::PlayStartDto>>,
 }
 
 impl AppState {
@@ -836,11 +844,12 @@ impl AppState {
     }
 
     /// Whether an engine works for the user right now: the interactive
-    /// analysis (ENG-02) or a blunder check (ANL-01). A batch analysis
-    /// (ANL-03) waits meanwhile.
+    /// analysis (ENG-02), a blunder check (ANL-01) or a game in the Play zone
+    /// (PLAY-01). A batch analysis (ANL-03) waits meanwhile.
     pub fn engine_in_use(&self) -> bool {
         self.analysis.lock().expect("analysis lock").as_ref().is_some_and(Analysis::is_alive)
             || self.jobs.list().iter().any(|j| j.kind == "review" && !j.state.is_finished())
+            || self.play.get().is_some_and(|zone| zone.is_playing())
     }
 
     /// After a compaction renumbered the games of `handle`: sessions and

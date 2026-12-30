@@ -120,6 +120,12 @@
       const target = await api.takeEditorTarget(getCurrentWindow().label).catch(() => null);
       if (target) await course.openTarget(target);
       else await db.loadRecent();
+      // A game played in the Play zone, to analyse (PLAY-11).
+      const handle = db.info?.handle;
+      if (target && handle !== undefined) {
+        const played = await api.takeEditorGame(getCurrentWindow().label, handle).catch(() => null);
+        if (played !== null) await game.open(handle, played);
+      }
       // Files dropped on another window for this one's new database (IO-09).
       const files = await api.takeEditorImports(getCurrentWindow().label).catch(() => []);
       if (files.length) void fileDrop.importAll(files);

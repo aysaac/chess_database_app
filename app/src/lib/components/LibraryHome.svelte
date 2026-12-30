@@ -58,6 +58,14 @@
     }
   }
 
+  async function openPlay() {
+    try {
+      await api.openPlayWindow();
+    } catch (e) {
+      notices.error(e);
+    }
+  }
+
   async function newDatabase() {
     const path = await save({
       title: "Create a database",
@@ -114,6 +122,9 @@
       <span>Database manager</span>
     </div>
     <div class="spacer"></div>
+    <button class="btn play" title="Play against the engine, in a window of its own" onclick={openPlay}
+      ><Icon name="swords" size={16} />Play zone</button
+    >
     <button
       class="btn"
       title="Open a board with no database; save the game into one afterwards"
@@ -214,6 +225,12 @@
     background: var(--paper);
     color: var(--ink);
     font-size: 13px;
+  }
+
+  .btn.play {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .btn.primary {

@@ -1,7 +1,7 @@
 import type { DbSyncDto } from "../bindings/DbSyncDto";
 import { documentDir, join } from "@tauri-apps/api/path";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
-import { api, isAppError } from "../api";
+import { api, isAppError, onDatabaseChanged } from "../api";
 import type { CopyModeDto } from "../bindings/CopyModeDto";
 import type { DbInfoDto } from "../bindings/DbInfoDto";
 import type { DbViewDto } from "../bindings/DbViewDto";
@@ -164,6 +164,9 @@ class DbStore {
     });
     jobs.onDone((job) => {
       if (job.kind === "compact") void this.#renumbered();
+    });
+    void onDatabaseChanged((path) => {
+      if (this.info?.path === path) this.#scheduleRefresh();
     });
   }
 
