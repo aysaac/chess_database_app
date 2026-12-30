@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import { api } from "../api";
   import type { MarkDto } from "../bindings/MarkDto";
   import type { MedalDto } from "../bindings/MedalDto";
@@ -79,13 +78,6 @@
     const at = { handle: view.source.db, session: view.session };
     if (which === "medals") picking = at;
     else marking = at;
-  });
-
-  // Whose dossier (REF-01) can be opened.
-  $effect(() => {
-    if (!view || view.dirty) return;
-    const { session, headers } = view;
-    untrack(() => (dossier.savedPlayers = { ...dossier.savedPlayers, [session]: [headers.white, headers.black] }));
   });
 
   async function changeMedals(change: MedalDto[], on: boolean): Promise<boolean> {

@@ -409,7 +409,7 @@
     label={analysis.starting ? "Starting…" : "Analyze"}
     title="Start or stop the engine (Ctrl+Shift+A)"
     aria-pressed={analysis.status.running}
-    disabled={!game.view || analysis.starting || training.active}
+    disabled={!game.view || analysis.starting}
     onclick={() => analysis.toggle()}
   />
   <div class="col">
@@ -526,7 +526,7 @@
       label="Medals…"
       title="Give this game medals (best game, novelty, endgame…)"
       {compact}
-      disabled={!game.view?.source}
+      disabled={!game.view?.source || training.active}
       onclick={() => tag("medals")}
     />
     <RibbonButton
@@ -534,7 +534,7 @@
       label="Marks…"
       title="Mark this game with a colour or a flag of your own"
       {compact}
-      disabled={!game.view?.source}
+      disabled={!game.view?.source || training.active}
       onclick={() => tag("marks")}
     />
   </div>

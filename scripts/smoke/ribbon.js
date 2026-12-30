@@ -207,6 +207,15 @@
     $(".ribbon").dispatchEvent(new PointerEvent("pointerleave"));
     await until(() => !$(".ribbon .tip") && copy.title === "Copy the game as PGN", "gone again");
 
+    // Folding with the keys takes the tooltip along.
+    rb("Copy game").dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    await until(() => $(".ribbon .tip"), "a tooltip again");
+    key(document.body, "F1", { ctrlKey: true });
+    await until(() => !$(".ribbon > .groups") && !$(".ribbon .tip"), "folded, and the tooltip gone");
+    key(document.body, "F1", { ctrlKey: true });
+    $(".ribbon").dispatchEvent(new PointerEvent("pointerleave"));
+    await until(() => $(".ribbon > .groups"), "open again");
+
     // ---- Insert: comments, symbols and variations.
     await game.newGame();
     expect(
@@ -272,6 +281,12 @@
       await until(() => !popupOf(b), label + " closes");
     }
     expect(rb("Cross-table").disabled && rb("White’s dossier").disabled, "no reports for an unsaved game");
+    // With the notation minimized, a game opened then still has its reports.
+    panels.show("notation");
+    panels.collapse(panels.groupOf("notation").id);
+    await game.open(db.info.handle, 1, 1);
+    await until(() => !rb("White’s dossier").disabled && !rb("Cross-table").disabled, "reports with the notation minimized");
+    panels.reveal("notation");
     await game.open(db.info.handle, 0, 0);
     panels.show("tree");
     await until(() => !rb("Cross-table").disabled, "the cross-table of a stored game");

@@ -70,7 +70,7 @@ class DossierStore implements MiniSource, GamesSource {
   #miniSeq = 0;
 
   /**
-   * Each tab's players as saved, noted by the game's header: a name typed in
+   * Each tab's players as saved, noted by GameDialogs.svelte: a name typed in
    * but not saved yet isn't in the database, or is someone else there, so it
    * has no dossier.
    */

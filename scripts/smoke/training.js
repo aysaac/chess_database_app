@@ -93,6 +93,11 @@
     expect(f.verdict === "game" && s().score.points === 10, "e4 is the game's move: " + JSON.stringify(f));
     await myTurn();
     expect(game.view.fen.startsWith("rnbqkbnr/pppp1ppp/8/4p3/4P3"), "Black's reply played");
+    // The ribbon while guessing: no threats, no pickers in the covered notation; the engine can still be stopped.
+    const rb = window.__chessdb.ribbonButton;
+    expect(!rb("Analyze").disabled && rb("Show threat").disabled, "Analyze on, Show threat off");
+    expect(rb("Medals…").disabled && rb("Marks…").disabled && rb("Text after move").disabled, "no annotating");
+    expect(!rb("Get a hint").disabled || !s().moreHints, "a hint to ask for");
     await shot("t02-opening");
 
     // ---- Another good move: its evaluation, then the game's move.

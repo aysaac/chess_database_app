@@ -23,6 +23,8 @@
     }
 
     async function show(element: HTMLElement, text: string) {
+      // Its page or group went meanwhile.
+      if (!element.isConnected) return;
       const at = element.getBoundingClientRect();
       tip = { text, left: at.left, top: Math.max(root.getBoundingClientRect().bottom, at.bottom) + 4 };
       await tick();
@@ -43,6 +45,7 @@
       timer = setTimeout(() => void show(element, title), DELAY_MS);
     }
 
+    // A key too: it may fold the ribbon or change what the button is.
     const press = () => {
       clearTimeout(timer);
       tip = null;
@@ -50,11 +53,13 @@
     root.addEventListener("pointerover", over);
     root.addEventListener("pointerleave", leave);
     root.addEventListener("pointerdown", press);
+    window.addEventListener("keydown", press);
     return () => {
       leave();
       root.removeEventListener("pointerover", over);
       root.removeEventListener("pointerleave", leave);
       root.removeEventListener("pointerdown", press);
+      window.removeEventListener("keydown", press);
     };
   });
 </script>
