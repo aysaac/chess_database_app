@@ -120,7 +120,7 @@
         "Engine,This game,This position,In the background",
         "Analyze,Show threat,Engines…,Blunder check…,Tablebase,Opening book,Analyse games…",
       ],
-      training: ["This game,Hints", "Replay training,Get a hint,Always give hints"],
+      training: ["Play,This game,Hints", "Play zone,Play from here,Replay training,Get a hint,Always give hints"],
       database: [
         "Open,Games,Sync,Lichess studies,Maintain,Clip",
         "Open database,Database manager,New database,Recent,Import games,Download games…,Export PGN,Analyse games…,Build book…,Update,Pull,Push,Keep up to date…,Import study…,Send to study…,Find duplicates…,Check database…,Compact…,Add game to clip,Open clip,Save clip as…,Empty clip",

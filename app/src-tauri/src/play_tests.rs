@@ -151,6 +151,18 @@ fn the_coach_asks_before_a_blunder() {
     assert_eq!(dto.moves[1].san, "exd5");
 }
 
+/// A blunder with the engine's piece, taken back, doesn't take its side.
+#[test]
+fn a_move_taken_back_with_the_coach_leaves_the_engine_its_side() {
+    let r = rig();
+    r.zone.start(config(fake_uci(), &[("Delay", "1000")]), &from(HANGS, false)).unwrap();
+    r.zone.set_coach(true).unwrap();
+    let dto = r.play("d1d5");
+    assert_eq!((dto.ask.is_some(), dto.player.as_str()), (true, "white"));
+    assert_eq!(r.zone.answer(false).unwrap().player, "black");
+    r.wait("the engine's own move", |d| d.moves.len() == 1);
+}
+
 #[test]
 fn hints_and_threats_are_for_the_players_turn() {
     let r = rig();

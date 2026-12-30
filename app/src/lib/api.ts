@@ -18,6 +18,11 @@ import type { SyncReportDto } from "./bindings/SyncReportDto";
 import type { SyncTargetDto } from "./bindings/SyncTargetDto";
 import type { SyncWayDto } from "./bindings/SyncWayDto";
 import type { OutgoingDto } from "./bindings/OutgoingDto";
+import type { PlayAnswerDto } from "./bindings/PlayAnswerDto";
+import type { PlayDto } from "./bindings/PlayDto";
+import type { PlayHintDto } from "./bindings/PlayHintDto";
+import type { PlaySetupDto } from "./bindings/PlaySetupDto";
+import type { PlayStartDto } from "./bindings/PlayStartDto";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AnalysisDto } from "./bindings/AnalysisDto";
@@ -520,7 +525,47 @@ export const api = {
   courseGame: (handle: number, uid: string) => invoke<number>("course_game", { handle, uid }),
   /** Opens a web page a course links to in the browser. */
   openCoursePage: (url: string) => invoke<void>("open_course_page", { url }),
+
+  // The Play zone (PLAY-*): one window, one game.
+  /** Opens the Play zone or brings it to the front; with a session, to play on from its board. */
+  openPlayWindow: (session: number | null = null) => invoke<void>("open_play_window", { session }),
+  /** The position it was opened with, once. */
+  takePlayStart: () => invoke<PlayStartDto | null>("take_play_start"),
+  /** The position in pasted text; null if there's no FEN in it. */
+  playStartOf: (text: string) => invoke<PlayStartDto | null>("play_start_of", { text }),
+  playState: () => invoke<PlayDto | null>("play_state"),
+  playNew: (setup: PlaySetupDto) => invoke<PlayDto>("play_new", { setup }),
+  playZoneMove: (orig: string, dest: string, promotion: string | null) =>
+    invoke<PlayAnswerDto>("play_zone_move", { orig, dest, promotion }),
+  /** Answers the coach: play the move all the same, or not. */
+  playAnswer: (keep: boolean) => invoke<PlayDto>("play_answer", { keep }),
+  playTakeBack: () => invoke<PlayDto>("play_take_back"),
+  playReplay: () => invoke<PlayDto>("play_replay"),
+  playMoveNow: () => invoke<PlayDto>("play_move_now"),
+  playResign: () => invoke<PlayDto>("play_resign"),
+  /** Whether the engine agreed, and the game after that. */
+  playOfferDraw: () => invoke<[boolean, PlayDto]>("play_offer_draw"),
+  playStopClocks: (stop: boolean) => invoke<PlayDto>("play_stop_clocks", { stop }),
+  playCoach: (on: boolean) => invoke<PlayDto>("play_coach", { on }),
+  playHint: () => invoke<PlayHintDto>("play_hint"),
+  playThreat: () => invoke<PlayHintDto | null>("play_threat"),
+  /** Saves an unfinished game and stops the engines, before the window closes. */
+  playClose: () => invoke<void>("play_close"),
+  /** Opens the finished game in an editor window. */
+  playOpenGame: () => invoke<void>("play_open_game"),
+  /** The game this editor window is to open from its database, once. */
+  takeEditorGame: (label: string, handle: number) => invoke<number | null>("take_editor_game", { label, handle }),
 };
+
+/** The game in the Play zone changed by itself: the engine moved, or a clock ran out. */
+export function onPlay(cb: (state: PlayDto) => void): Promise<UnlistenFn> {
+  return listen<PlayDto>("play", (e) => cb(e.payload));
+}
+
+/** There's a position to play from (`takePlayStart`). */
+export function onPlayStart(cb: () => void): Promise<UnlistenFn> {
+  return listen("play-start", () => cb());
+}
 
 export function onAnalysis(cb: (update: AnalysisDto) => void): Promise<UnlistenFn> {
   return listen<AnalysisDto>("analysis", (e) => cb(e.payload));

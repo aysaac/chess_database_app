@@ -9,6 +9,7 @@
   // copy of the page's groups in each form, so choosing a form never moves the
   // live buttons around (no flicker, no ResizeObserver loop).
   import { onMount, tick, untrack, type Snippet } from "svelte";
+  import { api } from "../api";
   import type { IconName } from "../icons/lucide";
   import { MOVE_NAGS, nagSymbol, POSITION_NAGS } from "../format";
   import { pasteGame, pastePosition } from "../paste";
@@ -23,6 +24,7 @@
   import { commentBefore, findMove, game } from "../stores/game.svelte";
   import { lichess } from "../stores/lichess.svelte";
   import { online } from "../stores/online.svelte";
+  import { notices } from "../stores/notify.svelte";
   import { onboarding } from "../stores/onboarding.svelte";
   import { PANEL_TITLES, panels, type PanelId } from "../stores/panels.svelte";
   import { ribbon, RIBBON_PAGES, type RibbonPageId } from "../stores/ribbon.svelte";
@@ -102,6 +104,7 @@
       { id: "batch", label: "In the background", icon: "layers", body: batchGroup },
     ],
     training: [
+      { id: "play", label: "Play", icon: "swords", body: playGroup },
       { id: "replay", label: "This game", icon: "graduation-cap", body: replayGroup },
       { id: "hints", label: "Hints", icon: "lightbulb", body: hintsGroup },
     ],
@@ -252,6 +255,15 @@
   function showDossier(name: string) {
     const source = game.view?.source;
     if (source) dossier.show(source.db, name);
+  }
+
+  /** The Play zone (PLAY-13), with a session to play on from its board (PLAY-09). */
+  async function openPlay(session: number | null) {
+    try {
+      await api.openPlayWindow(session);
+    } catch (e) {
+      notices.error(e);
+    }
   }
 
   function switchTheme() {
@@ -755,6 +767,24 @@
     title="Evaluate the games of the list (filtered or all) with the engine, in the background, and store the evaluations in them"
     disabled={!db.info || db.info.games === 0}
     onclick={() => (batch.dialog = { rows: null })}
+  />
+{/snippet}
+
+{#snippet playGroup()}
+  <RibbonButton
+    size="large"
+    icon="swords"
+    label="Play zone"
+    title="Play against the engine, in a window of its own"
+    onclick={() => openPlay(null)}
+  />
+  <RibbonButton
+    size="large"
+    icon="chess-knight"
+    label="Play from here"
+    title="Play on from the position on the board against the engine"
+    disabled={!game.view || training.active}
+    onclick={() => openPlay(game.activeSession)}
   />
 {/snippet}
 

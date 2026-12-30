@@ -13,6 +13,7 @@ import "./board-theme.css";
 import "./board-background.css";
 import App from "./App.svelte";
 import LibraryHome from "./lib/components/LibraryHome.svelte";
+import PlayZone from "./lib/components/play/PlayZone.svelte";
 import { applyAppearance } from "./lib/stores/appearance.svelte";
 import { prefs } from "./lib/stores/prefs.svelte";
 import { handleClose } from "./lib/windowClose";
@@ -20,8 +21,10 @@ import { handleClose } from "./lib/windowClose";
 // The library (DB-07) is the app's main window; opening a database or
 // starting a new game spawns a separate "editor-…" window for it
 // (commands::window::open_editor_window), so several can be open side by
-// side. Any window that isn't the main one is an editor.
-const isMain = getCurrentWindow().label === "main";
+// side. The Play zone (PLAY-13) has a window of its own, "play". Any other
+// window is an editor.
+const SHELLS: Record<string, typeof App> = { main: LibraryHome, play: PlayZone };
+const shell = SHELLS[getCurrentWindow().label] ?? App;
 
 // Every window starts the same way, whichever shell it shows: the saved
 // preferences first (kept in step with the other windows from then on), then
@@ -35,7 +38,7 @@ async function start() {
   void handleClose().catch((e) => console.error("couldn't watch for this window closing:", e));
   await prefs.init();
   applyAppearance();
-  mount(isMain ? LibraryHome : App, { target: document.getElementById("app")! });
+  mount(shell, { target: document.getElementById("app")! });
   if (import.meta.env.DEV) await exposeStores();
 }
 
@@ -139,6 +142,9 @@ async function exposeStores() {
     return button;
   };
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { ribbon, ribbonButton });
+  // The Play zone (PLAY-*).
+  const { play } = await import("./lib/stores/play.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { play });
   // Replay training (TRN-03).
   const { training } = await import("./lib/stores/training.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { training });

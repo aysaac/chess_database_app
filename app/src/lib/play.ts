@@ -1,0 +1,110 @@
+// The Play zone's texts and sums (PLAY-*), apart from its state (stores/play.svelte.ts).
+import type { PlayMoveDto } from "./bindings/PlayMoveDto";
+import type { PlayPaceDto } from "./bindings/PlayPaceDto";
+
+export type Side = "white" | "black";
+export const other = (side: Side): Side => (side === "white" ? "black" : "white");
+
+/** The times offered, as minutes and seconds per move. */
+export const TIMES: { min: number; inc: number; name: string }[] = [
+  { min: 1, inc: 0, name: "Bullet" },
+  { min: 2, inc: 1, name: "Bullet" },
+  { min: 3, inc: 0, name: "Blitz" },
+  { min: 3, inc: 2, name: "Blitz" },
+  { min: 5, inc: 0, name: "Blitz" },
+  { min: 5, inc: 3, name: "Blitz" },
+  { min: 10, inc: 0, name: "Rapid" },
+  { min: 10, inc: 5, name: "Rapid" },
+  { min: 15, inc: 10, name: "Rapid" },
+];
+
+/** One clock for the whole game. */
+export function clockPace(minutes: number, seconds: number): PlayPaceDto {
+  return { kind: "clock", stages: [{ moves: null, timeMs: Math.round(minutes * 60_000), incMs: Math.round(seconds * 1000) }] };
+}
+
+/** Without clocks the engine takes a second for a move. */
+export const NO_CLOCK: PlayPaceDto = { kind: "moveTime", ms: 1000 };
+
+const round = (n: number) => String(Math.round(n * 100) / 100);
+
+/** "5+3", "120 min/40 + 30 min", "No clock"… */
+export function paceLabel(pace: PlayPaceDto): string {
+  if (pace.kind === "depth") return `No clock, depth ${pace.depth}`;
+  if (pace.kind === "moveTime") return pace.ms === NO_CLOCK_MS ? "No clock" : `No clock, ${round(pace.ms / 1000)} s a move`;
+  const [first, ...more] = pace.stages;
+  if (!more.length && first) return `${round(first.timeMs / 60_000)}+${round(first.incMs / 1000)}`;
+  return pace.stages
+    .map((s) => `${round(s.timeMs / 60_000)} min${s.moves ? `/${s.moves}` : ""}${s.incMs ? ` (+${round(s.incMs / 1000)} s)` : ""}`)
+    .join(" + ");
+}
+const NO_CLOCK_MS = 1000;
+
+/** What a clock shows: "1:05:09", "4:59", and tenths under ten seconds. */
+export function clockText(ms: number): string {
+  if (ms <= 0) return "0:00";
+  if (ms < 10_000) {
+    // Rounded down, as it runs out at 0.
+    const tenths = Math.floor(ms / 100);
+    return `0:0${Math.floor(tenths / 10)}.${tenths % 10}`;
+  }
+  return spentText(ms);
+}
+
+/** The same without tenths: "0:07". */
+export function spentText(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+const ROLES = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen" } as const;
+type Letter = keyof typeof ROLES;
+export type Role = (typeof ROLES)[Letter];
+const VALUES: Record<Letter, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const LETTERS = Object.keys(ROLES) as Letter[];
+
+function count(fen: string, side: Side): Record<Letter, number> {
+  const n = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+  for (const c of fen.split(" ")[0] ?? "") {
+    const letter = c.toLowerCase() as Letter;
+    if (letter in n && (c === letter) === (side === "black")) n[letter]++;
+  }
+  return n;
+}
+
+/** The pieces `side` has taken since `start`, and how far ahead it is in pawns (0 if it isn't). */
+export function captured(start: string, now: string, side: Side): { pieces: Role[]; lead: number } {
+  const [had, has, own] = [count(start, other(side)), count(now, other(side)), count(now, side)];
+  // A pawn that promoted wasn't taken.
+  const promoted = LETTERS.filter((l) => l !== "p").reduce((n, l) => n + Math.max(0, has[l] - had[l]), 0);
+  const pieces = LETTERS.flatMap((l) =>
+    Array<Role>(Math.max(0, had[l] - has[l] - (l === "p" ? promoted : 0))).fill(ROLES[l]),
+  );
+  const lead = LETTERS.reduce((n, l) => n + VALUES[l] * (own[l] - has[l]), 0);
+  return { pieces, lead: Math.max(0, lead) };
+}
+
+export type MoveCell = { ply: number; san: string };
+export type MoveRow = { number: number; white: MoveCell | null; black: MoveCell | null };
+
+/** The moves as a score sheet; `ply` is 1 for the first one. */
+export function moveRows(moves: PlayMoveDto[], whiteFirst: boolean, firstNumber: number): MoveRow[] {
+  const rows: MoveRow[] = [];
+  moves.forEach((m, i) => {
+    const cell = { ply: i + 1, san: m.san };
+    const at = i + (whiteFirst ? 0 : 1);
+    if (at % 2 === 0) rows.push({ number: firstNumber + at / 2, white: cell, black: null });
+    else if (rows.length) rows[rows.length - 1].black = cell;
+    else rows.push({ number: firstNumber, white: null, black: cell });
+  });
+  return rows;
+}
+
+/** Today for a game's Date tag, by the user's calendar. */
+export function pgnDate(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}.${two(now.getMonth() + 1)}.${two(now.getDate())}`;
+}

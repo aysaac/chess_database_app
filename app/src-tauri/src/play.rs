@@ -53,17 +53,22 @@ const WORTH_SAVING: usize = 4;
 const DRAW_FROM_MOVE: u32 = 30;
 const NOT_BETTER_CP: i32 = 10;
 
+/// Saves a game and answers where.
+type SaveGame = dyn Fn(&Game) -> AppResult<GameHome> + Send + Sync;
+
 /// What the zone needs from the app.
 pub struct Hooks {
     /// The game changed by itself.
     pub changed: Box<dyn Fn(PlayDto) + Send + Sync>,
-    /// Saves a game; answers where.
-    pub save: Box<dyn Fn(&Game) -> AppResult<GameHome> + Send + Sync>,
+    pub save: Box<SaveGame>,
 }
 
 /// The coach's question, and the move it's about.
 struct Ask {
     mv: Move,
+    /// The player's side before it: a move of the engine's piece that's
+    /// taken back leaves the engine its side.
+    player: Color,
     dto: PlayAskDto,
 }
 
@@ -440,7 +445,7 @@ impl Zone {
     /// over its side (PLAY-14). With the coach on, a mistake isn't played
     /// but asked about (blocking: it takes the coach a moment).
     pub fn play(&self, from: Square, to: Square, promotion: Option<Role>) -> AppResult<PlayAnswerDto> {
-        let (mv, pos, search, change) = {
+        let (mv, player, pos, search, change) = {
             let mut state = self.lock();
             let c = state.current.as_mut().ok_or_else(no_game)?;
             c.check_open()?;
@@ -449,7 +454,7 @@ impl Zone {
                 return Ok(PlayAnswerDto::NeedsPromotion);
             }
             let Some(mv) = find_move(&pos, from, to, promotion) else { return Ok(PlayAnswerDto::Illegal) };
-            let now = Instant::now();
+            let (now, player) = (Instant::now(), c.game.player);
             // It may have run out while the move was on its way.
             if !c.game.check_flag(now) {
                 // A move lets stopped clocks go again.
@@ -470,7 +475,7 @@ impl Zone {
             if !checking {
                 return Ok(PlayAnswerDto::Played { state: Box::new(self.follow_up(state)) });
             }
-            (mv, pos, search, state.change)
+            (mv, player, pos, search, state.change)
         };
         let ask = self.look_at(&pos, mv, &search);
         let mut state = self.lock();
@@ -484,7 +489,7 @@ impl Zone {
         let c = state.current.as_mut().ok_or_else(no_game)?;
         c.checking = false;
         match ask {
-            Some(dto) => c.ask = Some(Ask { mv, dto }),
+            Some(dto) => c.ask = Some(Ask { mv, player, dto }),
             None => c.game.play(mv, Instant::now()),
         }
         state.change += 1;
@@ -498,6 +503,7 @@ impl Zone {
             if keep {
                 c.game.play(ask.mv, now);
             } else {
+                c.game.player = ask.player;
                 c.game.go_on(now);
             }
             Ok(())

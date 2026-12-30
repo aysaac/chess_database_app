@@ -285,8 +285,8 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | |
-| PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | UCI_Elo + Maia-style nets |
+| PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | Increment, stages, fixed time and fixed depth are built; delay and hourglass aren't |
+| PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | The engine's own UCI_LimitStrength is built (Stockfish 19: 1320 to 3190); nothing plays weaker than that yet. Human-like play is undecided (Maia-style nets, HumanFish) |
 | PLAY-03 | Handicap modes: sparring (engine leaves tactics for you), friend mode (auto-adjusts), material odds | FR | P3 | PLAY-02 | |
 | PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | |
 | PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | |
@@ -295,7 +295,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-08 | Bullet training mode (Fritz 20) | FR | P4 | PLAY-01 | |
 | PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 | |
 | PLAY-10 | Blindfold / hidden-pieces modes | FR | P4 | PLAY-01 | |
-| PLAY-11 | Auto-save played games to a "My games" DB | FR | P2 | PLAY-01, DB-06 | |
+| PLAY-11 | Auto-save played games to a "My games" DB | FR | P2 | PLAY-01, DB-06 | "Played games" in the app's data folder, so it isn't mixed up with the user's own; unfinished games are kept from four moves on |
 | PLAY-12 | Human-like engine time management | FR | P4 | PLAY-01 | |
 | PLAY-13 | The Play zone: a window of its own for playing and training, in a Modern (default) or a Classic style | FR | P2 | UI-01 | See the mockup above. Modern has the clocks at the board; Classic has them there or in their own pane |
 | PLAY-14 | Move now for either side, and taking over either side at any moment | FR | P2 | PLAY-01 | Rules above. Off in rated games, friend mode and training |
