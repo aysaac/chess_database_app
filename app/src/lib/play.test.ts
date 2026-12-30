@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { captured, clockPace, clockText, moveRows, NO_CLOCK, paceLabel, pgnDate, readPace, spentText } from "./play.ts";
+import { NO_CLOCK, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, readPace, spentText, toggleNag, tryPuzzle } from "./play.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -51,3 +51,27 @@ test("a score sheet can start with Black's move", () => {
 });
 
 test("the date is the user's", () => assert.equal(pgnDate(new Date(2026, 0, 5)), "2026.01.05"));
+
+test("the difference between the clocks", () => {
+  assert.equal(clockDifference(72_000, 60_000), "White is 0:12 ahead");
+  assert.equal(clockDifference(60_000, 60_400), "Level on time");
+});
+
+test("a line of moves", () => {
+  const m = (san: string, moveNumber: number, white: boolean) => ({ san, moveNumber, white });
+  assert.equal(lineText([m("Nf6", 12, false), m("Bg5", 13, true), m("h6", 13, false)]), "12…Nf6 13.Bg5 h6");
+});
+
+test("a puzzle takes the listed move or another mate", () => {
+  const step = { uci: "e7e8q", mates: ["d1d8"] };
+  assert.equal(tryPuzzle(step, "e7e8"), "promotion");
+  assert.equal(tryPuzzle(step, "e7e8q"), "right");
+  assert.equal(tryPuzzle(step, "d1d8"), "right");
+  assert.equal(tryPuzzle(step, "e7e8n"), "wrong");
+});
+
+test("one mark and one evaluation a move", () => {
+  assert.deepEqual(toggleNag([1, 14], 2), [2, 14]);
+  assert.deepEqual(toggleNag([2, 14], 14), [2]);
+  assert.deepEqual(toggleNag([], 18), [18]);
+});

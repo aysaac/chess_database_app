@@ -3,7 +3,7 @@
   // time controls, or the engine's thinking fixed by time or depth.
   import type { PlayPaceDto } from "../../bindings/PlayPaceDto";
   import type { PlayStageDto } from "../../bindings/PlayStageDto";
-  import { clockPace, TIMES } from "../../play";
+  import { BLITZ_DEFAULTS, clockPace } from "../../play";
   import { play } from "../../stores/play.svelte";
   import Modal from "../Modal.svelte";
 
@@ -15,6 +15,7 @@
   const one = pace.kind === "clock" && pace.stages.length === 1 ? pace.stages[0] : null;
   let minutes = $state<number | null>(one ? one.timeMs / 60_000 : 5);
   let gain = $state<number | null>(one ? one.incMs / 1000 : 0);
+  let bonus = $state<number | null>(0);
   let stages = $state<{ minutes: number | null; moves: number | null; gain: number | null }[]>([
     { minutes: 120, moves: 40, gain: 0 },
     { minutes: 60, moves: 20, gain: 0 },
@@ -47,7 +48,7 @@
     if (!chosen) return;
     play.pace = chosen;
     play.dialog = !start && play.style === "classic" ? "new" : null;
-    if (start) void play.begin();
+    if (start) void play.begin(undefined, kind === "blitz" ? Math.round(Math.min(1440, Math.max(0, bonus ?? 0)) * 60_000) : 0);
     else play.setup = true;
   }
 </script>
@@ -57,18 +58,22 @@
     <div class="fields">
       <label>Time (minutes) <input type="number" min="0.5" step="0.5" bind:value={minutes} /></label>
       <label>Gain per move (seconds) <input type="number" min="0" bind:value={gain} /></label>
+      <label>Human bonus (minutes) <input type="number" min="0" bind:value={bonus} /></label>
     </div>
-    <div class="presets">
-      {#each TIMES as t (t.min + "+" + t.inc)}
-        <button
-          aria-pressed={minutes === t.min && gain === t.inc}
-          onclick={() => {
-            minutes = t.min;
-            gain = t.inc;
-          }}>{t.min}+{t.inc}</button
-        >
-      {/each}
-    </div>
+    <fieldset class="defaults">
+      <legend>Defaults</legend>
+      <div class="presets">
+        {#each BLITZ_DEFAULTS as [min, sec] (min + "+" + sec)}
+          <button
+            aria-pressed={minutes === min && (gain ?? 0) === sec}
+            onclick={() => {
+              minutes = min;
+              gain = sec;
+            }}>{min} min{sec ? ` + ${sec} sec` : ""}</button
+          >
+        {/each}
+      </div>
+    </fieldset>
   {:else if kind === "long"}
     {#each stages as s, i (i)}
       <fieldset>
@@ -127,12 +132,16 @@
 
   .presets {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 6px;
+  }
+
+  .defaults {
     margin-top: 12px;
   }
 
   .presets button {
+    padding: 5px 2px;
     background: var(--panel);
   }
 

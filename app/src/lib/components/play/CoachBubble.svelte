@@ -7,7 +7,7 @@
   let why = $state.raw<object | null>(null);
 </script>
 
-{#if g.ask}
+{#if g.ask && play.style === "modern"}
   <div class="bubble" role="alert">
     <b>Coach</b>
     {#if why === g.ask}
@@ -23,7 +23,7 @@
       <button class="btn" disabled={why === g.ask} onclick={() => (why = g.ask)}>Why?</button>
     </div>
   </div>
-{:else if g.outcome}
+{:else if g.outcome && !g.loaded && play.mode === "play"}
   <div class="bubble end">
     <h2>{g.outcome.won === null ? "Draw" : g.outcome.won ? "You won" : "You lost"}</h2>
     <p>
@@ -31,9 +31,14 @@
       {#if g.savedIn}Saved to {g.savedIn}.{:else if g.saveError}Not saved: {g.saveError}{:else}Saving…{/if}
     </p>
     <div class="actions">
-      <button class="primary" disabled={!g.savedIn} onclick={() => play.analyse()}>Analyse in the database app</button>
-      <button class="btn" onclick={() => play.rematch()}>Rematch</button>
-      <button class="btn" onclick={() => play.prepare()}>New game</button>
+      <button class="primary" onclick={() => play.analyse()}>Analyse in the database app</button>
+      {#if play.theme}
+        <button class="btn" onclick={() => play.another()}>Start again</button>
+        <button class="btn" onclick={() => play.allPractice()}>All practice</button>
+      {:else}
+        <button class="btn" onclick={() => play.rematch()}>Rematch</button>
+        <button class="btn" onclick={() => play.another()}>New game</button>
+      {/if}
     </div>
   </div>
 {:else if g.error}

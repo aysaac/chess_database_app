@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import type { EditorGameDto } from "./lib/bindings/EditorGameDto";
   import { api } from "./lib/api";
   import Board from "./lib/components/Board.svelte";
   import BoardNav from "./lib/components/BoardNav.svelte";
@@ -122,9 +123,13 @@
       else await db.loadRecent();
       // A game played in the Play zone, to analyse (PLAY-11).
       const handle = db.info?.handle;
+      let played: EditorGameDto | null = null;
       if (target && handle !== undefined) {
-        const played = await api.takeEditorGame(getCurrentWindow().label, handle).catch(() => null);
-        if (played !== null) await game.open(handle, played);
+        played = await api.takeEditorGame(getCurrentWindow().label, handle).catch(() => null);
+        if (played) await game.open(handle, played.game);
+        const at = played?.ply ? game.notation?.moves[played.ply - 1] : undefined;
+        if (at) await game.goto(at.id);
+        if (played?.task === "reference") panels.reveal("reference");
       }
       // Files dropped on another window for this one's new database (IO-09).
       const files = await api.takeEditorImports(getCurrentWindow().label).catch(() => []);
@@ -133,6 +138,7 @@
       void onboarding.check();
       void db.loadReference();
       await analysis.loadEngines();
+      if (played?.task === "blunderCheck") void analysis.blunderCheck(prefs.get("blunderCheckMs", 1000));
     })();
     return () => {
       resize.disconnect();

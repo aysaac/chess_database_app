@@ -263,7 +263,22 @@ Two sides of one program:
 
 These go in a separate window, the **Play zone** (name not final), not in
 the database window. The user approved its [mockup](https://claude.ai/artifact/EskhVvdE5n46JPnQcyK8VS)
-on 2026-12-30; nothing is built yet. What it settles:
+on 2026-12-30. Its **First version** (what its scope switch shows without a
+catalog ID) is built, in both styles; `play/commands.ts` lists the ribbon's
+commands. Differences from the mockup, on purpose or for now:
+
+- **Not there:** Print and Share in the File menu and Import games… in the
+  Openings book menu. The database app doesn't have them either (a Polyglot
+  book is made in one go, from one database).
+- **Added:** Opponent and time… under Classic's New game (the mockup only
+  sets the opponent's rating in Modern), every board theme and background
+  in the galleries, Legal moves, Last move and Light or dark.
+- **A game that's opened** (pasted, from a PGN file, the next or previous
+  one played) has the engine off until Play on or Infinite analysis.
+- **A saved game that's open in the database app** isn't changed from the
+  Play zone any more; a game still going on is then saved as another.
+
+What the mockup settles:
 
 - **Two styles** over the same game and commands, switched in View › Style:
   Modern (like Chess.com and Lichess, the default) and Classic (Fritz's
@@ -288,7 +303,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | Increment, stages, fixed time and fixed depth are built; delay and hourglass aren't |
 | PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | The engine's own UCI_LimitStrength is built (Stockfish 19: 1320 to 3190); nothing plays weaker than that yet. Human-like play is undecided (Maia-style nets, HumanFish) |
 | PLAY-03 | Handicap modes: sparring (engine leaves tactics for you), friend mode (auto-adjusts), material odds | FR | P3 | PLAY-02 | |
-| PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | |
+| PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | In the panel in Modern, in windows of its own in Classic |
 | PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | |
 | PLAY-06 | Personal rating per time control, history | FR | P3 | PLAY-01 | |
 | PLAY-07 | Chess960 games | FR | P3 | CORE-05, PLAY-01 | |
@@ -299,7 +314,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-12 | Human-like engine time management | FR | P4 | PLAY-01 | |
 | PLAY-13 | The Play zone: a window of its own for playing and training, in a Modern (default) or a Classic style | FR | P2 | UI-01 | See the mockup above. Modern has the clocks at the board; Classic has them there or in their own pane |
 | PLAY-14 | Move now for either side, and taking over either side at any moment | FR | P2 | PLAY-01 | Rules above. Off in rated games, friend mode and training |
-| PLAY-15 | Clock faces: digital, double digital (with the time for this move), analog; the difference between the clocks | FR | P4 | PLAY-01 | |
+| PLAY-15 | Clock faces: digital, double digital (with the time for this move), analog; the difference between the clocks | FR | P4 | PLAY-01 | All but analog are built |
 | PLAY-16 | Dynamic hints: arrows for what attacks and defends the square under the mouse | FR | P3 | UI-01 | Attacks and defences in different colours; needs no engine |
 | PLAY-17 | Chatter: the opponent comments on the game in writing | FR | P4 | PLAY-01 | Our own lines, not Fritz's |
 | PLAY-18 | Touch-move in rated games, with J'adoube to adjust a piece | FR | P4 | PLAY-06 | |
@@ -309,7 +324,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M) |
+| TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M). Built: 537 of its puzzles come with the app (`app/src-tauri/data/puzzles.csv`), one after the other from easy to hard, in the Play zone. No themes, no rating of the player and no download of the rest yet |
 | TRN-02 | Puzzles from your own mistakes (auto-extracted) | — | P3 | ANL-03 | Strong differentiator |
 | TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | The Replay training tab, see [TRN-03 replay training](#trn-03-replay-training) |
 | TRN-04 | Training-annotation quiz mode (plays GAME-10 content) | CB | P3 | GAME-10 | |

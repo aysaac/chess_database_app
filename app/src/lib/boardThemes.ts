@@ -22,6 +22,7 @@ export const BOARD_THEME_GROUPS: SwatchGroup[] = [
       { id: "slate", label: "Slate blue" },
       { id: "stone", label: "Stone grey" },
       { id: "coral", label: "Coral" },
+      { id: "fritz-green", label: "Fritz green" },
     ],
   },
   {
@@ -100,6 +101,7 @@ export const BOARD_BACKGROUNDS: Swatch[] = [
   { id: "ebony", label: "Ebony" },
   { id: "steel", label: "Steel" },
   { id: "gunmetal", label: "Gunmetal" },
+  { id: "dark-green", label: "Dark green" },
 ];
 
 /** `id` if there is such a background, or else the default. */

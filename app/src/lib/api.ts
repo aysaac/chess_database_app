@@ -20,6 +20,13 @@ import type { SyncWayDto } from "./bindings/SyncWayDto";
 import type { OutgoingDto } from "./bindings/OutgoingDto";
 import type { PlayAnswerDto } from "./bindings/PlayAnswerDto";
 import type { PlayDto } from "./bindings/PlayDto";
+import type { PlayModeDto } from "./bindings/PlayModeDto";
+import type { PlayDetailsDto } from "./bindings/PlayDetailsDto";
+import type { PlayNoteDto } from "./bindings/PlayNoteDto";
+import type { PlaySourceDto } from "./bindings/PlaySourceDto";
+import type { PuzzleDto } from "./bindings/PuzzleDto";
+import type { EditorTaskDto } from "./bindings/EditorTaskDto";
+import type { EditorGameDto } from "./bindings/EditorGameDto";
 import type { PlayHintDto } from "./bindings/PlayHintDto";
 import type { PlaySetupDto } from "./bindings/PlaySetupDto";
 import type { PlayStartDto } from "./bindings/PlayStartDto";
@@ -551,15 +558,38 @@ export const api = {
   playThreat: () => invoke<PlayHintDto | null>("play_threat"),
   /** Saves an unfinished game and stops the engines, before the window closes. Throws if a game couldn't be saved. */
   playClose: () => invoke<void>("play_close"),
-  /** Opens the finished game in an editor window. */
-  playOpenGame: () => invoke<void>("play_open_game"),
+  playMode: (mode: PlayModeDto) => invoke<PlayDto>("play_mode", { mode }),
+  /** Has the infinite analysis look at the position after `ply` moves (`onPlayLines`). */
+  playAnalyse: (ply: number | null) => invoke<void>("play_analyse", { ply }),
+  playDetails: (details: PlayDetailsDto) => invoke<PlayDto>("play_details", { details }),
+  /** Writes about the move at `ply`; 0: before the first. */
+  playNote: (ply: number, note: PlayNoteDto) => invoke<PlayDto>("play_note", { ply, note }),
+  playMedals: (medals: MedalDto[]) => invoke<PlayDto>("play_medals", { medals }),
+  playPgn: () => invoke<string>("play_pgn"),
+  /** Puts a game on the board to look at, with the engine off. */
+  playLoad: (source: PlaySourceDto, setup: PlaySetupDto) => invoke<PlayDto>("play_load", { source, setup }),
+  /** Saves the game as it stands; the database's name. */
+  playSave: () => invoke<string>("play_save"),
+  playExport: (path: string) => invoke<void>("play_export", { path }),
+  /** The opening book the engine plays from, up to move `until`; null: none. */
+  playBook: (path: string | null, until: number) => invoke<void>("play_book", { path, until }),
+  bookMovesAt: (path: string, fen: string) => invoke<BookDto>("book_moves_at", { path, fen }),
+  /** Tactics puzzle `index`, counted round (TRN-01). */
+  playPuzzle: (index: number) => invoke<PuzzleDto>("play_puzzle", { index }),
+  /** Opens the game in an editor window after `ply` moves, saving it first if need be. */
+  playOpenGame: (ply: number | null, task: EditorTaskDto | null) => invoke<void>("play_open_game", { ply, task }),
   /** The game this editor window is to open from its database, once. */
-  takeEditorGame: (label: string, handle: number) => invoke<number | null>("take_editor_game", { label, handle }),
+  takeEditorGame: (label: string, handle: number) => invoke<EditorGameDto | null>("take_editor_game", { label, handle }),
 };
 
 /** The game in the Play zone changed by itself: the engine moved, or a clock ran out. */
 export function onPlay(cb: (state: PlayDto) => void): Promise<UnlistenFn> {
   return listen<PlayDto>("play", (e) => cb(e.payload));
+}
+
+/** What the engine thinks: the opponent's of its move, or an infinite analysis. */
+export function onPlayLines(cb: (lines: AnalysisDto) => void): Promise<UnlistenFn> {
+  return listen<AnalysisDto>("play-lines", (e) => cb(e.payload));
 }
 
 /** A game was added to the database at `path`, from outside its windows (PLAY-11). */

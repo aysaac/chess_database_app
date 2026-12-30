@@ -40,6 +40,10 @@
   --board-background-color: #3f6b57;
 }
 
+[data-board-background="dark-green"] {
+  --board-background-color: #1d3f3f;
+}
+
 [data-board-background="blue"] {
   --board-background-color: #3d5f80;
 }

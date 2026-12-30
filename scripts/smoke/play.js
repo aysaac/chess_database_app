@@ -68,6 +68,21 @@
     // ---- The zone: a position handed over (PLAY-09).
     await log("play zone");
     const g = () => play.game;
+    /** Clicks an item of a ribbon menu. */
+    const pick = async (menu, item) => {
+      await click(menu, $(".ribbon"));
+      const b = [...document.querySelectorAll(".ribbon [role^='menuitem']")].find((x) => x.textContent.trim().endsWith(item));
+      expect(b && !b.disabled, `${item} in the ${menu} menu`);
+      b.click();
+      await wait(300);
+    };
+    /** The panel's big button; its tab is called Play too. */
+    const start = async () => {
+      expect($(".go") && !$(".go").disabled, "the Play button");
+      $(".go").click();
+      await wait(200);
+    };
+    const nothingOpen = () => expect(!$("[aria-modal='true']"), "no dialog left open");
     const pieces = () => document.querySelectorAll(".square piece:not(.ghost)").length;
     const square = () => {
       const [b, c] = [$(".square").getBoundingClientRect(), $(".court").getBoundingClientRect()];
@@ -89,7 +104,7 @@
     play.elo = 1320;
     await click("10+5" + "Rapid");
     play.pace = { kind: "clock", stages: [{ moves: null, timeMs: 180000, incMs: 1000 }] };
-    await click("Play");
+    await start();
     await until(() => g()?.player === "black" && g().moves.length === 3, "a game as Black with its moves");
     expect(!play.settingUp && pieces() === 32 && !g().started, "the game on the board");
 
@@ -99,7 +114,7 @@
     expect(byText("Back to your game"), "a way back to the game");
     await click("White");
     await shot("p02-new-game");
-    await click("Play");
+    await start();
     await until(() => g()?.player === "white" && g().moves.length === 0, "a game as White");
     await play.setCoach(false);
     await play.move("e2", "e4");
@@ -157,6 +172,75 @@
     square();
     await shot("p04-game");
 
+    // ---- Infinite analysis: lines, the bar, both sides, one move at a time.
+    await play.toggleAnalysis();
+    await until(() => play.thoughts?.lines.length === 3 && play.thoughts.depth > 8, "three lines", 20000);
+    expect($(".bar[role=meter]") && $(".lines .pv"), "the bar and the lines");
+    const n = g().moves.length;
+    for (const _ of [1, 2]) {
+      const [from, dests] = Object.entries(g().dests)[0];
+      await play.move(from, dests[0]);
+    }
+    expect(g().moves.length === n + 2, "two moves by hand");
+    await play.takeBack();
+    expect(g().moves.length === n + 1, "one taken back");
+    await play.goTo(1);
+    await until(() => play.thoughts?.fen === play.fen, "the lines of an earlier move", 20000);
+    await play.goTo(Infinity);
+    square();
+    await shot("p04b-analysis");
+    await click("Play on");
+    await until(() => play.mode === "play" && g().turn === g().player, "the game again");
+
+    // ---- Notes, marks and medals, and a game saved, copied and pasted.
+    await play.goTo(1);
+    await play.setText("after", "The king's pawn");
+    await play.setText("before", "A test game");
+    await play.mark(1);
+    await play.medal("tactics");
+    expect(g().moves[0].note.text === "The king's pawn" && g().moves[0].note.nags[0] === 1 && g().intro, "the notes");
+    await play.save();
+    const pgn = await api.playPgn();
+    expect(pgn.includes("{A test game}") && pgn.includes("$1") && pgn.includes("Tactics"), "them in the PGN: " + pgn.slice(0, 900));
+    await shot("p04c-notes");
+    await play.load({ kind: "text", text: pgn });
+    expect(g().loaded && play.mode === "off" && [g().white, g().black].includes("Ana") && g().moves[0].note.text, "the pasted game to look at");
+    await shot("p04d-loaded");
+    await play.load({ kind: "previous" });
+    expect(g().loaded, "the game played before");
+    await play.toggleAnalysis();
+    await play.toggleAnalysis();
+    expect(play.mode === "off", "without an opponent after the analysis");
+
+    // ---- Practice: a puzzle, right and wrong.
+    await play.prepare();
+    await wait(200);
+    await click("Practice");
+    await shot("p04e-practice");
+    $(".big").click();
+    await until(() => play.puzzle?.step === 1, "a puzzle with the opponent's move");
+    const p = () => play.puzzle;
+    const wrong = Object.entries(play.dests).flatMap(([a, bs]) => bs.map((b) => a + b)).find((m) => !p().data.steps[1].uci.startsWith(m) && !p().data.steps[1].mates.some((x) => x.startsWith(m)));
+    await play.move(wrong.slice(0, 2), wrong.slice(2));
+    expect(p().said.includes("Try again") && p().step === 1, "a wrong move refused");
+    await click("Hint");
+    await shot("p04f-puzzle");
+    while (!p().done) {
+      await until(() => p().done || p().step % 2 === 1, "the solver's turn");
+      const { uci } = p().data.steps[p().step];
+      await play.move(uci.slice(0, 2), uci.slice(2, 4), { q: "queen", n: "knight", r: "rook", b: "bishop" }[uci[4]] ?? null);
+    }
+    expect($(".puzzle").innerText.includes("Solved"), "solved");
+    await shot("p04g-solved");
+    await click("All practice");
+    await click("Play");
+
+    // ---- A move on the board starts the game with the panel's settings.
+    play.start = null;
+    await play.setCoach(false);
+    await play.move("d2", "d4");
+    await until(() => !play.settingUp && g().moves[0]?.san === "d4" && g().player === "white", "a game by moving");
+
     // ---- The coach before a blunder.
     await play.setCoach(true);
     play.prepare(await api.playStartOf("r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3"));
@@ -200,7 +284,10 @@
     square();
     await shot("p08-classic-over");
     await click("Home");
-    await click("New game");
+    const colour = g().player;
+    await pick("New game", "New game");
+    await until(() => !g().outcome && g().player !== colour, "another game at once, with the other colour");
+    await pick("New game", "Opponent and time…");
     await until(() => $("[aria-modal='true']"), "the new game dialog");
     await shot("p09-classic-new");
     play.start = null;
@@ -214,6 +301,63 @@
     }
     await until(() => g().moves.length === 4, "four moves", 20000);
     await shot("p10-classic");
+    // Classic's own: the tabs, the coach's and the hint's windows, layouts, menus.
+    for (const t of ["Score sheet", "Openings book", "Training", "Notation"]) {
+      await click(t, $(".panes"));
+      await shot("p10b-" + t.replace(" ", "-"));
+    }
+    await until(() => play.myTurn, "White's turn", 20000);
+    await click("Hint");
+    await click("What are they up to?");
+    await until(() => !byText("Show the move").disabled, "their plan");
+    await click("Show the move");
+    await until(() => !$("dl").innerText.includes("…"), "both answers", 10000);
+    await shot("p10c-hint");
+    await click("Close", $("[aria-modal='true']"));
+    await play.setCoach(true);
+    await play.move("f3", "g5");
+    if (g().ask) {
+      await shot("p10d-coach");
+      await click("Give me a broad hint");
+      await click("OK, I take that back");
+    } else await log("no coach: Ng5 was fine here");
+    await until(() => play.myTurn, "White's turn again", 20000);
+    await play.setCoach(false);
+    await play.setMode("off");
+    await play.setMode("analysis");
+    await until(() => play.thoughts?.depth > 8, "the engine pane's lines", 20000);
+    play.setLayout("all");
+    play.show("double", false);
+    play.show("difference", true);
+    await shot("p10e-all-windows");
+    for (const l of ["notation", "engine", "board"]) {
+      play.setLayout(l);
+      await wait(300);
+      square();
+      await shot("p10f-layout-" + l);
+    }
+    play.setLayout("standard");
+    play.show("double", true);
+    play.show("difference", false);
+    await play.setMode("play");
+    for (const page of ["Insert", "Board", "Training", "Analysis", "Opening", "Engine", "View", "Help"]) {
+      await click(page, $(".tablist"));
+      await shot("p10g-page-" + page);
+    }
+    for (const d of ["blitz", "position", "theme", "details", "book", "engines", "options", "about", "text-after"]) {
+      play.dialog = d;
+      await until(() => $("[aria-modal='true']"), "the dialog " + d);
+      await shot("p10h-" + d);
+      play.dialog = null;
+      await wait(150);
+    }
+    nothingOpen();
+    await click("Home", $(".tablist"));
+    await click("File");
+    await shot("p10i-file");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await wait(200);
     await click("Levels");
     await shot("p11-levels");
     await click("Long game…");

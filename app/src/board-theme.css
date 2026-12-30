@@ -139,6 +139,12 @@
 
 /* Lichess's boards. The patterned ones (wood, marble, metal…) are flat here:
    the average colour of their squares. */
+/* Fritz's own board, for the Play zone (PLAY-13). */
+[data-board-theme="fritz-green"] {
+  --board-light-base: #dcebe6;
+  --board-dark-base: #4f9896;
+}
+
 [data-board-theme="lichess-brown"] {
   --board-light-base: #f0d9b5;
   --board-dark-base: #b58863;

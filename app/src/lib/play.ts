@@ -126,3 +126,45 @@ export function pgnDate(now: Date): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}.${two(now.getMonth() + 1)}.${two(now.getDate())}`;
 }
+
+/** Fritz's times for a blitz game, as minutes and seconds per move. */
+export const BLITZ_DEFAULTS: [number, number][] = [[5, 0], [25, 0], [4, 2], [15, 10], [10, 0], [60, 0], [2, 12], [90, 30]];
+
+export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+/** White's moves there, for making one before a game has started. */
+export const START_DESTS: Record<string, string[]> = {
+  ...Object.fromEntries([..."abcdefgh"].map((f) => [`${f}2`, [`${f}3`, `${f}4`]])),
+  b1: ["a3", "c3"],
+  g1: ["f3", "h3"],
+};
+
+export const turnOf = (fen: string): Side => (fen.split(" ")[1] === "b" ? "black" : "white");
+
+/** "White is 0:12 ahead". */
+export function clockDifference(white: number, black: number): string {
+  const ahead = Math.floor(Math.abs(white - black) / 1000);
+  if (!ahead) return "Level on time";
+  return `${white > black ? "White" : "Black"} is ${spentText(ahead * 1000)} ahead`;
+}
+
+/** A line of moves with their numbers: "12…Nf6 13.Bg5". */
+export function lineText(moves: { san: string; moveNumber: number; white: boolean }[]): string {
+  return moves.map((m, i) => (m.white ? `${m.moveNumber}.` : i ? "" : `${m.moveNumber}…`) + m.san).join(" ");
+}
+
+/** What a move does to a puzzle (TRN-01): the listed one, or another that mates, is right. */
+export function tryPuzzle(
+  step: { uci: string; mates: string[] },
+  uci: string,
+): "right" | "wrong" | "promotion" {
+  if (uci === step.uci || step.mates.includes(uci)) return "right";
+  if (uci.length === 4 && [step.uci, ...step.mates].some((m) => m.length === 5 && m.startsWith(uci))) return "promotion";
+  return "wrong";
+}
+
+/** `nag` on or off among `nags`; a move has one mark and one evaluation at most. */
+export function toggleNag(nags: number[], nag: number): number[] {
+  const kind = (n: number) => (n <= 6 ? "move" : n >= 10 && n <= 19 ? "position" : n);
+  const rest = nags.filter((n) => kind(n) !== kind(nag));
+  return nags.includes(nag) ? rest : [...rest, nag].sort((a, b) => a - b);
+}

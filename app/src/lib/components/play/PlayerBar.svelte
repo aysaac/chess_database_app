@@ -1,28 +1,29 @@
 <script lang="ts">
   // A player above or below the board: the name, what they took and their clock.
-  import { captured, clockText, type Side } from "../../play";
+  import { captured, clockDifference, clockText, spentText, type Side } from "../../play";
   import { play } from "../../stores/play.svelte";
-  import Icon from "../Icon.svelte";
+  import PlayerFace from "./PlayerFace.svelte";
 
   let { side, clock = true }: { side: Side; clock?: boolean } = $props();
 
-  const setup = $derived(play.settingUp);
-  /** While a colour is drawn at random, you're at the bottom. */
-  const me = $derived(setup ? side === play.orientation : side === play.game!.player);
-  const elo = $derived(setup ? play.elo : play.game!.elo);
-  const engine = $derived((setup ? play.engine?.name : play.game!.engine) ?? "No engine");
-  const took = $derived(setup ? null : captured(play.game!.startFen, play.fen, side));
-  const ms = $derived(clock ? play.clock(side) : null);
-  const on = $derived(!setup && play.playing && play.game!.turn === side);
-  const stopped = $derived(!setup && play.game!.clocks.stopped);
+  const g = $derived(play.inGame ? play.game! : null);
+  const me = $derived(play.isMe(side));
+  const elo = $derived(g ? g.elo : play.elo);
+  const took = $derived(g ? captured(g.startFen, play.fen, side) : null);
+  const ms = $derived(clock && !(play.inGame && play.analysing) ? play.clock(side) : null);
+  const on = $derived(!!g && play.playing && g.turn === side);
+  const stopped = $derived(!!g?.clocks.stopped);
+  const classic = $derived(play.style === "classic");
+  const [white, black] = $derived([play.clock("white"), play.clock("black")]);
 </script>
 
 <div class="player" data-side={side}>
-  <span class="face"><Icon name={me ? "user" : "cpu"} size={20} /></span>
+  <PlayerFace person={me || !!g?.loaded} />
   <div class="who">
     <div class="name">
-      <b>{me ? play.name.trim() || "You" : engine}</b>
-      {#if !me}<span class="soft">{elo ?? "full strength"}</span>{/if}
+      <b>{play.who(side)}</b>
+      {#if play.puzzle}{#if !me}<span class="soft">{play.puzzle.data.rating}</span>{/if}
+      {:else if !me && !g?.loaded}<span class="soft">{elo ?? "full strength"}</span>{/if}
     </div>
     {#if took?.pieces.length && play.shows("captured")}
       <div class="took">
@@ -33,6 +34,12 @@
       </div>
     {/if}
   </div>
+  {#if ms !== null && g}
+    {#if play.shows("difference") && side === play.orientation && white !== null && black !== null}
+      <span class="extra">{clockDifference(white, black)}</span>
+    {/if}
+    {#if classic && play.shows("double")}<span class="extra">This move {on ? spentText(play.thinking) : "0:00"}</span>{/if}
+  {/if}
   {#if ms !== null}
     <time class:on class:stopped class:low={on && ms < 20_000} aria-label="{side === 'white' ? 'White' : 'Black'}’s clock"
       >{clockText(ms)}</time
@@ -46,21 +53,10 @@
     align-items: center;
     gap: 10px;
     width: var(--board);
-    height: 52px;
+    height: 56px;
     padding: 0 6px;
     border-radius: 6px;
     background: var(--paper);
-  }
-
-  .face {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 36px;
-    height: 36px;
-    border-radius: 5px;
-    background: var(--felt-soft);
-    color: var(--felt);
   }
 
   .who {
@@ -112,13 +108,26 @@
     font-size: 12px;
   }
 
+  .extra {
+    color: var(--ink-soft);
+    font-size: 13px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @container (max-width: 760px) {
+    .extra {
+      display: none;
+    }
+  }
+
   time {
-    min-width: 112px;
-    padding: 1px 12px;
+    min-width: 118px;
+    padding: 1px 14px;
     border-radius: 5px;
     background: var(--panel);
     color: var(--ink-soft);
-    font-size: 27px;
+    font-size: 28px;
     font-weight: 600;
     line-height: 1.4;
     text-align: right;

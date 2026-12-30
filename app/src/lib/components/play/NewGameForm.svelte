@@ -27,7 +27,7 @@
   <section>
     <h3>Opponent <output>{play.elo ?? "Full strength"}</output></h3>
     {#if play.engine === null}
-      <p class="soft">No engine is set up. Add one with Engines… on the ribbon’s Home page.</p>
+      <p class="soft">No engine is set up. Add one on the ribbon’s Engine page.</p>
     {:else if range}
       <input
         type="range"
@@ -74,7 +74,7 @@
 
   <label class="check">
     <input type="checkbox" checked={play.coach} onchange={(e) => void play.setCoach(e.currentTarget.checked)} />
-    Coach warns me before a mistake
+    Coach warns me before a blunder
   </label>
   <label class="name">
     Your name in saved games

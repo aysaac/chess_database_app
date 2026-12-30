@@ -10,7 +10,17 @@
 
   // Position setup editor (UI-07): place pieces, choose the side to move,
   // castling rights, en passant and move number, or paste a FEN.
-  let { onClose }: { onClose: () => void } = $props();
+  let {
+    onClose,
+    from,
+    onStart = (fen) => void game.newGame(fen),
+  }: {
+    onClose: () => void;
+    /** The position to begin with; the one on the board if not given. */
+    from?: string;
+    /** What starts from the position; a new game in this window if not given. */
+    onStart?: (fen: string) => void;
+  } = $props();
 
   const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
   const EMPTY = "8/8/8/8/8/8/8/8";
@@ -19,7 +29,8 @@
   type Tool = "move" | "erase" | `${Color}-${Role}`;
 
   // Start from the position on the board.
-  const parts = (game.view?.fen ?? `${START} w KQkq - 0 1`).split(" ");
+  // svelte-ignore state_referenced_locally
+  const parts = (from ?? game.view?.fen ?? `${START} w KQkq - 0 1`).split(" ");
   let board = $state(parts[0]);
   let turn = $state<"w" | "b">(parts[1] === "b" ? "b" : "w");
   let rights = $state({
@@ -172,7 +183,7 @@
   function start() {
     if (error) return;
     onClose();
-    game.newGame(fen);
+    onStart(fen);
   }
 </script>
 

@@ -1,77 +1,190 @@
 <script lang="ts">
   // The panes beside the board in the Classic style, as Fritz has them: the
-  // clocks and the notation, with the coach under it.
-  import { clockText, moveRows, paceLabel, spentText, type Side } from "../../play";
-  import { play } from "../../stores/play.svelte";
+  // clocks, the notation with the openings book, and the engine.
+  import type { BookDto } from "../../bindings/BookDto";
+  import { api, errorMessage } from "../../api";
+  import { isMoveNag, nagSymbol } from "../../format";
+  import { clockDifference, clockText, moveRows, paceLabel, spentText, type Side } from "../../play";
+  import { book } from "../../stores/book.svelte";
+  import { play, type NotationTab, type Shown } from "../../stores/play.svelte";
   import Icon from "../Icon.svelte";
+  import MedalMarks from "../MedalMarks.svelte";
+  import RibbonDropdown from "../RibbonDropdown.svelte";
   import CoachBubble from "./CoachBubble.svelte";
+  import EngineLines from "./EngineLines.svelte";
+  import EvalProfile from "./EvalProfile.svelte";
+  import PuzzleBox from "./PuzzleBox.svelte";
 
   const g = $derived(play.game);
   const rows = $derived(g ? moveRows(g.moves, g.whiteFirst, g.firstNumber) : []);
   const clocks = $derived(play.shows("clocks") && !play.clocksAtBoard);
-  const names = $derived.by(() => {
-    if (!g) return "";
-    const engine = g.engine + (g.elo ? ` (${g.elo})` : "");
-    const me = play.name.trim() || "You";
-    return g.player === "white" ? `${me} – ${engine}` : `${engine} – ${me}`;
-  });
+  const [white, black] = $derived([play.clock("white"), play.clock("black")]);
   const SIDES: Side[] = ["white", "black"];
+  const TABS: [NotationTab, string][] = [
+    ["notation", "Notation"],
+    ["training", "Training"],
+    ["score", "Score sheet"],
+    ["book", "Openings book"],
+  ];
+  const PANES: [Shown, string][] = [
+    ["clocks", "Clocks"],
+    ["notation", "Notation + Openings book"],
+    ["engine", "Engine"],
+    ["profile", "Evaluation profile"],
+  ];
+  const tab = $derived(play.notationTab);
   let list = $state<HTMLElement>();
 
   $effect(() => {
-    void rows;
+    void [rows, tab];
     if (play.at === null) list?.scrollTo({ top: list.scrollHeight });
     else list?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   });
+
+  // The book's moves for the position shown.
+  let found = $state.raw<BookDto | null>(null);
+  let bookError = $state("");
+  $effect(() => {
+    const [path, fen] = [play.book, play.fen];
+    if (tab !== "book" || !path) return;
+    let gone = false;
+    api.bookMovesAt(path, fen).then(
+      (b) => !gone && ((found = b), (bookError = "")),
+      (e) => !gone && (bookError = errorMessage(e)),
+    );
+    return () => (gone = true);
+  });
+  const PROMOTED: Record<string, string> = { q: "queen", r: "rook", b: "bishop", n: "knight" };
+  const canPlay = (uci: string) => !!play.dests[uci.slice(0, 2)]?.includes(uci.slice(2, 4));
 </script>
 
-<div class="panes">
+{#snippet head(pane: Shown, title: string)}
+  <header>
+    <span>{title}</span>
+    <div class="choose">
+      <RibbonDropdown icon="layout-dashboard" label="Show or hide panes" compact>
+        {#each PANES as [id, label] (id)}
+          <button role="menuitemcheckbox" aria-checked={play.shows(id)} onclick={() => play.show(id, !play.shows(id))}>
+            <span class="tick">{#if play.shows(id)}<Icon name="check" size={14} />{/if}</span>{label}
+          </button>
+        {/each}
+      </RibbonDropdown>
+    </div>
+    <button aria-label="Close {title}" title="Close" onclick={() => play.show(pane, false)}><Icon name="x" size={14} /></button>
+  </header>
+{/snippet}
+
+{#snippet move(m: { ply: number; san: string })}
+  {@const note = g!.moves[m.ply - 1].note}
+  <button aria-current={play.ply === m.ply ? "true" : undefined} onclick={() => play.goTo(m.ply)}
+    >{m.san}{#each note.nags as n (n)}{isMoveNag(n) ? "" : " "}{nagSymbol(n)}{/each}</button
+  >{#if note.text}<span class="text">{" "}{note.text}{" "}</span>{/if}
+{/snippet}
+
+<div class="panes layout-{play.layout}">
   {#if clocks}
     <section class="pane" aria-label="Clocks">
-      <header>
-        <span>Clocks: {paceLabel(g?.pace ?? play.pace)}{g?.clocks.stopped ? " (stopped)" : ""}</span>
-        <button aria-label="Close the clocks" title="Close" onclick={() => play.show("clocks", false)}><Icon name="x" size={14} /></button>
-      </header>
+      {@render head("clocks", `Clocks: ${paceLabel(play.inGame ? g!.pace : play.pace)}${play.inGame && g!.clocks.stopped ? " (stopped)" : ""}`)}
       <div class="clocks" class:stopped={g?.clocks.stopped}>
         {#each SIDES as side (side)}
           {@const ms = play.clock(side)}
-          {@const on = play.playing && g?.turn === side}
+          {@const on = play.playing && play.inGame && g?.turn === side}
           <div class="face" class:on class:low={on && ms !== null && ms < 20_000}>
-            <span class="who"><i class={side}></i>{!g ? "" : g.player === side ? "You" : g.engine}</span>
+            <span class="who"><i class={side}></i>{play.who(side)}</span>
             {#if ms === null}<time class="none">No limit</time>{:else}<time>{clockText(ms)}</time>{/if}
-            <span class="used">This move {on ? spentText(play.thinking) : "0:00"}</span>
+            {#if play.shows("double")}<span class="used">This move {on ? spentText(play.thinking) : "0:00"}</span>{/if}
           </div>
         {/each}
-      </div>
-    </section>
-  {/if}
-  {#if play.shows("notation")}
-    <section class="pane grow" aria-label="Notation">
-      <header>
-        <span>Notation</span>
-        <button aria-label="Close the notation" title="Close" onclick={() => play.show("notation", false)}><Icon name="x" size={14} /></button>
-      </header>
-      <div class="in" bind:this={list}>
-        {#if g}
-          <div class="title">{names}{g.outcome ? ` ${g.outcome.result}` : ""}</div>
-          <div class="moves">
-            {#each rows as r (r.number)}
-              <span class="pair"
-                ><b>{r.number}.{r.white ? "" : "…"}</b>{#each [r.white, r.black] as m (m?.ply ?? "none")}{#if m}<button
-                      aria-current={play.ply === m.ply ? "true" : undefined}
-                      onclick={() => play.goTo(m.ply)}>{m.san}</button
-                    >{/if}{/each}</span
-              >{" "}
-            {/each}
-          </div>
-        {:else}
-          <p class="soft">Choose New game to start.</p>
+        {#if play.shows("difference") && white !== null && black !== null}
+          <div class="difference">{clockDifference(white, black)}</div>
         {/if}
       </div>
     </section>
   {/if}
-  <!-- The coach needs an answer whichever panes are open. -->
-  {#if g}<CoachBubble />{/if}
+  {#if play.shows("notation")}
+    <section class="pane notation" aria-label="Notation and openings book">
+      {@render head("notation", "Notation + Openings book")}
+      <div class="tabs" role="tablist" aria-label="Notation pane">
+        {#each TABS as [id, label] (id)}
+          <button role="tab" aria-selected={tab === id} onclick={() => (play.notationTab = id)}>{label}</button>
+        {/each}
+      </div>
+      <div class="in" bind:this={list}>
+        {#if tab === "training"}
+          {#if play.puzzle}
+            <PuzzleBox />
+          {:else if play.theme}
+            <p><b>Theme blitz</b></p>
+            <p class="soft">Every new game starts from the same position{play.theme.change ? ", and you change sides" : ""}. New game starts it again.</p>
+            <button class="btn" onclick={() => ((play.theme = null), (play.notationTab = "notation"))}>Stop Theme blitz</button>
+          {:else}
+            <p class="soft">Choose something on the Training page.</p>
+          {/if}
+        {:else if tab === "book"}
+          {#if !play.book}
+            <p class="soft">No opening book is open.</p>
+            <button class="btn" onclick={() => book.openDialog()}>Load book…</button>
+          {:else if bookError}
+            <p role="alert">{bookError}</p>
+          {:else if found?.moves.length}
+            <table>
+              <thead><tr><th>Move</th><th class="n">Weight</th><th class="n">Share</th></tr></thead>
+              <tbody>
+                {#each found.moves as m (m.uci)}
+                  <tr>
+                    <td><button disabled={!canPlay(m.uci)} onclick={() => play.move(m.uci.slice(0, 2), m.uci.slice(2, 4), PROMOTED[m.uci[4]] ?? null)}>{m.san}</button></td>
+                    <td class="n">{m.weight}</td>
+                    <td class="n">{Math.round(m.share * 100)}%</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {:else}
+            <p class="soft">No book moves here.</p>
+          {/if}
+        {:else if !g}
+          <p class="soft">Make a move to start, or choose New game.</p>
+        {:else if tab === "score"}
+          <table>
+            <thead><tr><th class="n">#</th><th>White</th><th>Black</th></tr></thead>
+            <tbody>
+              {#each rows as r (r.number)}
+                <tr>
+                  <td class="n">{r.number}</td>
+                  {#each [r.white, r.black] as m, i (i)}
+                    <td>{#if m}<button aria-current={play.ply === m.ply ? "true" : undefined} onclick={() => play.goTo(m.ply)}>{m.san}</button>{:else if i === 0}…{/if}</td>
+                  {/each}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}
+          <div class="title">{play.title}{g.result ? ` ${g.result}` : ""} <MedalMarks medals={g.medals} /></div>
+          <div class="sub">{g.loaded ? [g.details.event, g.details.site].filter((x) => x && x !== "?").join(", ") : paceLabel(g.pace)}</div>
+          <div class="moves">
+            {#if g.intro}<span class="text">{g.intro}{" "}</span>{/if}
+            {#each rows as r (r.number)}
+              <span><b>{r.number}.{r.white ? "" : "…"}</b>{#if r.white}{@render move(r.white)}{/if}{" "}{#if r.black}{@render move(r.black)}{/if}</span>{" "}
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
+  <!-- How the game ended, or why it stopped, whichever panes are open. -->
+  {#if g && play.inGame}<CoachBubble />{/if}
+  {#if play.shows("engine")}
+    <section class="pane engine" aria-label="Engine">
+      {@render head("engine", `Engine: ${g?.engine ?? play.engine?.name ?? "none"}`)}
+      <div class="in"><EngineLines /></div>
+    </section>
+  {/if}
+  {#if play.shows("profile")}
+    <section class="pane" aria-label="Evaluation profile">
+      {@render head("profile", "Evaluation profile")}
+      <div class="in"><EvalProfile /></div>
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -91,8 +204,16 @@
     border-bottom: 1px solid var(--rule);
   }
 
-  .grow {
-    flex: 1;
+  .notation {
+    flex: 3 1 0;
+  }
+
+  .engine {
+    flex: 2 1 0;
+  }
+
+  .layout-engine .engine {
+    flex: 5 1 0;
   }
 
   header {
@@ -110,8 +231,97 @@
     white-space: nowrap;
   }
 
-  header button {
+  header > button {
     padding: 4px 5px;
+  }
+
+  .choose :global(.rb) {
+    height: 22px;
+    padding: 0 3px;
+  }
+
+  .tick {
+    display: inline-block;
+    width: 18px;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 3px 4px 0;
+    overflow: hidden;
+    border-bottom: 1px solid var(--rule);
+    background: var(--panel);
+  }
+
+  .tabs button {
+    padding: 2px 10px;
+    border-radius: 3px 3px 0 0;
+    color: var(--ink-soft);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  .tabs [aria-selected="true"] {
+    margin-bottom: -1px;
+    border-color: var(--rule);
+    border-bottom-color: var(--paper);
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .difference {
+    grid-column: 1 / -1;
+    color: var(--ink-soft);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .sub {
+    color: var(--ink-soft);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .btn {
+    border-color: var(--rule);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  th,
+  td {
+    padding: 1px 14px 1px 0;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+  }
+
+  th {
+    color: var(--ink-soft);
+    font-weight: 500;
+  }
+
+  td button {
+    padding: 1px 4px;
+  }
+
+  td [aria-current] {
+    background: var(--felt);
+    color: var(--paper);
+  }
+
+  .n {
+    width: 1%;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .text {
+    overflow-wrap: anywhere;
   }
 
   .clocks {
@@ -198,10 +408,6 @@
     font: 16px/1.7 var(--font-book);
   }
 
-  .pair {
-    white-space: nowrap;
-  }
-
   .moves b {
     margin-right: 2px;
     color: var(--ink-soft);
@@ -215,6 +421,10 @@
   .moves [aria-current] {
     background: var(--felt);
     color: var(--paper);
+  }
+
+  p {
+    margin: 0 0 8px;
   }
 
   .soft {

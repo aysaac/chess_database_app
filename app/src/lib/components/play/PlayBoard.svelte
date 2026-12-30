@@ -6,6 +6,7 @@
   import type { Api } from "@lichess-org/chessground/api";
   import type { Key } from "@lichess-org/chessground/types";
   import { board as boardPrefs } from "../../stores/board.svelte";
+  import { turnOf } from "../../play";
   import { play } from "../../stores/play.svelte";
   import PromotionPicker from "../PromotionPicker.svelte";
 
@@ -29,27 +30,22 @@
   $effect(() => {
     void play.redraw;
     // While the coach looks at a move, the piece stays where it was put.
-    if (!cg || play.game?.checking) return;
-    const fen = play.fen;
-    const turn = fen.split(" ")[1] === "b" ? "black" : "white";
+    if (!cg || (play.inGame && play.game!.checking)) return;
+    const turn = turnOf(play.fen);
     const last = play.lastMove;
-    const dests = new Map<Key, Key[]>();
-    if (play.canMove) {
-      for (const [from, to] of Object.entries(play.game!.dests)) dests.set(from as Key, (to ?? []) as Key[]);
-    }
-    const shown = play.ply ? play.game?.moves[play.ply - 1] : undefined;
+    const dests = new Map(Object.entries(play.dests) as [Key, Key[]][]);
     cg.set({
-      fen,
+      fen: play.fen,
       orientation: play.orientation,
       turnColor: turn,
       lastMove: last ? ([last.slice(0, 2), last.slice(2, 4)] as Key[]) : undefined,
-      check: !play.settingUp && !play.game?.ask && !!shown?.check,
-      movable: { color: play.canMove ? turn : undefined, dests },
+      check: play.check,
+      movable: { color: dests.size ? turn : undefined, dests },
     });
   });
 
   $effect(() => {
-    cg?.setAutoShapes(play.live ? play.shapes : []);
+    cg?.setAutoShapes(play.live || play.puzzle ? play.shapes : []);
   });
 
   // Coordinates are drawn once, so they need a redraw.
@@ -63,7 +59,7 @@
 
 <div class="board chessboard" bind:this={el}></div>
 {#if play.promotion}
-  <PromotionPicker color={play.game?.turn === "black" ? "black" : "white"} onPick={(role) => play.promote(role)} />
+  <PromotionPicker color={turnOf(play.fen)} onPick={(role) => play.promote(role)} />
 {/if}
 
 <style>
