@@ -66,7 +66,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
+            librsvg2-dev libxdo-dev libssl-dev patchelf file squashfs-tools
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -121,6 +121,22 @@ jobs:
             ## Licences
 
             GPL-3.0-or-later; the source for this version is attached below. The bundled Stockfish is GPL-3.0 too; its source is at https://github.com/official-stockfish/Stockfish/tree/sf_19.
+
+      # On a tag the action has already attached the AppImage to the draft:
+      # replace it. GitHub writes the spaces in file names as dots.
+      - name: Fix the AppImage for newer systems
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for app in target/${{ matrix.target }}/release/bundle/appimage/*.AppImage; do
+            scripts/fix-appimage.sh "$app"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              name="$(basename "$app" | tr ' ' .)"
+              cp "$app" "$RUNNER_TEMP/$name"
+              gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$name" --clobber
+            fi
+          done
 
       - name: Attach the installers to the run
         if: github.ref_type != 'tag'

@@ -13,6 +13,10 @@ v1.0.1**; the other platforms are commented out in the workflow's matrix:
 Each one bundles the official Stockfish 19 for its platform (ENG-09) via
 `scripts/fetch-stockfish.sh` and `app/src-tauri/tauri.stockfish.json`.
 
+The Linux job repacks the AppImage without the libwayland Tauri bundles,
+which stopped it from starting on newer distributions
+(`scripts/fix-appimage.sh` says why).
+
 ## Cutting a release
 
 1. Set the new version in all three places (they must agree):
