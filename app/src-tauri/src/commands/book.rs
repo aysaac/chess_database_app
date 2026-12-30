@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use chess_core::notation::{san, uci};
 use chess_core::polyglot::Book;
 use chess_core::position;
+use chess_core::shakmaty::Chess;
 use chess_db::{BookOptions, build_book as build};
 use tauri::State;
 
@@ -58,7 +59,17 @@ pub async fn open_book(path: String) -> AppResult<BookInfoDto> {
 /// The book's moves for the position on screen in `session`.
 #[tauri::command]
 pub async fn book_moves(state: State<'_, AppState>, path: String, session: u32) -> AppResult<BookDto> {
-    let pos = position_of(&state, session)?;
+    moves_at(path, position_of(&state, session)?).await
+}
+
+/// The book's moves for a position (the Play zone's, which has no session).
+#[tauri::command]
+pub async fn book_moves_at(path: String, fen: String) -> AppResult<BookDto> {
+    let pos = position::from_fen(&fen).map_err(|e| AppError::invalid(e.to_string()))?;
+    moves_at(path, pos).await
+}
+
+async fn moves_at(path: String, pos: Chess) -> AppResult<BookDto> {
     let found = with_book(path, {
         let pos = pos.clone();
         move |book| book.moves(&pos)

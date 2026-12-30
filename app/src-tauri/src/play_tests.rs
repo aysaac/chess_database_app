@@ -12,22 +12,25 @@ const HANGS: &str = "4k3/8/4p3/8/8/8/8/3QK3 w - - 0 1";
 struct Rig {
     zone: Arc<Zone>,
     events: Receiver<PlayDto>,
+    lines: Receiver<AnalysisDto>,
     saved: Arc<Mutex<Vec<Game>>>,
 }
 
 fn rig() -> Rig {
     let (tx, events) = channel();
+    let (tell, lines) = channel();
     let saved: Arc<Mutex<Vec<Game>>> = Arc::default();
     let into = saved.clone();
     let zone = Zone::new(Hooks {
         changed: Box::new(move |dto| drop(tx.send(dto))),
+        lines: Arc::new(move |dto| drop(tell.send(dto))),
         save: Box::new(move |game| {
             into.lock().unwrap().push(game.clone());
             let uid = chess_db::GameUid::from_bytes([7; 16]);
             Ok(GameHome { path: "Played games.chessdb".into(), uid })
         }),
     });
-    Rig { zone, events, saved }
+    Rig { zone, events, lines, saved }
 }
 
 impl Rig {
@@ -273,6 +276,7 @@ fn failing() -> (Arc<Zone>, Arc<AtomicBool>, Arc<Mutex<Vec<Game>>>) {
     let (failing, into) = (fails.clone(), saved.clone());
     let zone = Zone::new(Hooks {
         changed: Box::new(|_| {}),
+        lines: Arc::new(|_| {}),
         save: Box::new(move |game| {
             if failing.load(Ordering::SeqCst) {
                 return Err(AppError::invalid("disk full"));
@@ -342,6 +346,7 @@ fn the_old_game_is_over_when_a_new_one_starts() {
     let into = saved.clone();
     let zone = Zone::new(Hooks {
         changed: Box::new(|_| {}),
+        lines: Arc::new(|_| {}),
         save: Box::new(move |game| {
             std::thread::sleep(Duration::from_millis(800));
             into.lock().unwrap().push(game.clone());
@@ -412,4 +417,67 @@ fn the_window_hears_that_the_coach_looks() {
     r.play("e2e4");
     let dto = r.wait("the check", |d| d.checking);
     assert!(!dto.clocks.running && dto.moves.is_empty());
+}
+
+#[test]
+fn the_engines_thoughts_and_scores_are_shown() {
+    let r = rig();
+    r.start(setup(true));
+    r.play("e2e4");
+    let dto = r.wait("its move", |d| d.moves.len() == 2);
+    assert!(dto.moves[0].eval.is_none() && dto.moves[1].eval.is_some());
+    let last = r.lines.try_iter().last().expect("its thoughts");
+    assert_eq!(last.fen, dto.moves[0].fen);
+    assert_eq!(last.lines[0].moves[0].uci, dto.moves[1].uci);
+    assert!(r.zone.take_back().unwrap().moves.is_empty());
+}
+
+/// Infinite analysis: both sides are moved, one at a time, the clocks stand
+/// and the lines follow the position; then the game goes on.
+#[test]
+fn an_analysis_follows_the_board_and_the_game_goes_on() {
+    let r = rig();
+    r.start(setup(true));
+    let dto = r.zone.set_mode(PlayModeDto::Analysis).unwrap();
+    assert!(dto.clocks.stopped && r.zone.is_playing());
+    let lines = |fen: &str| {
+        let until = Instant::now() + Duration::from_secs(20);
+        while let Ok(l) = r.lines.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            assert_eq!(l.error, None);
+            if l.fen == fen && !l.lines.is_empty() {
+                return;
+            }
+        }
+        panic!("no lines for {fen}");
+    };
+    r.zone.analyse(None).unwrap();
+    lines(&dto.start_fen);
+    r.play("e2e4");
+    let dto = r.play("e7e5");
+    assert_eq!((dto.moves.len(), dto.player.as_str()), (2, "white"), "nobody takes a side over");
+    r.zone.analyse(Some(1)).unwrap();
+    lines(&dto.moves[0].fen);
+    assert!(r.zone.resign().is_err() && r.zone.hint().is_err());
+    assert_eq!(r.zone.take_back().unwrap().moves.len(), 1, "one move");
+    assert_eq!(r.zone.replay().unwrap().moves.len(), 2);
+    r.zone.take_back().unwrap();
+    let dto = r.zone.set_mode(PlayModeDto::Play).unwrap();
+    assert_eq!((dto.player.as_str(), dto.clocks.stopped), ("black", false), "the side to move is yours");
+    assert!(r.zone.watch.lock().unwrap().is_none(), "its engine quit");
+    r.play("e7e5");
+    r.wait("the engine as White", |d| d.moves.len() == 3);
+}
+
+#[test]
+fn a_switched_off_engine_doesnt_answer() {
+    let r = rig();
+    r.start(setup(true));
+    r.zone.set_mode(PlayModeDto::Off).unwrap();
+    assert_eq!(r.play("e2e4").player, "white");
+    assert!(r.events.recv_timeout(Duration::from_millis(900)).is_err());
+    let details = PlayDetailsDto { event: "Club".into(), ..PlayDetailsDto::default() };
+    r.zone.set_details(details).unwrap();
+    assert_eq!(r.zone.game().unwrap().headers.event, "Club");
+    r.zone.set_mode(PlayModeDto::Play).unwrap();
+    r.wait("its answer", |d| d.moves.len() == 2);
 }

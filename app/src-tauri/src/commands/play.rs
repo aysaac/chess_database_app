@@ -3,14 +3,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chess_core::game::Game;
+use chess_core::game::{Game, NodeId};
 use chess_core::notation::uci;
+use chess_core::pgn::{read_pgn_str, write_game};
 use chess_core::position;
+use chess_core::shakmaty::Position;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::commands::game::{parse_promotion, parse_square};
 use crate::commands::window::new_editor;
-use crate::dto::play::{PlayAnswerDto, PlayDto, PlayHintDto, PlaySetupDto, PlayStartDto};
+use crate::dto::play::{
+    PlayAnswerDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayModeDto, PlaySetupDto, PlayStartDto,
+};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::play::{Hooks, Zone};
 use crate::state::{AppState, GameHome};
@@ -19,6 +23,8 @@ use crate::state::{AppState, GameHome};
 pub const PLAY_WINDOW: &str = "play";
 /// Event carrying a [`PlayDto`]: the game changed by itself.
 const PLAY_EVENT: &str = "play";
+/// Event carrying an `AnalysisDto`: what the engine thinks.
+const LINES_EVENT: &str = "play-lines";
 /// Event: there's a position to start from (`take_play_start`).
 const START_EVENT: &str = "play-start";
 /// Event carrying a database's path: a game was added to it.
@@ -51,11 +57,16 @@ fn save(state: &AppState, game: &Game) -> AppResult<GameHome> {
 fn zone(app: &AppHandle) -> Arc<Zone> {
     let state = app.state::<AppState>();
     let make = || {
-        let (changed, saving) = (app.clone(), app.clone());
+        let (changed, saving, thinking) = (app.clone(), app.clone(), app.clone());
         Zone::new(Hooks {
             changed: Box::new(move |dto| {
                 if let Err(e) = changed.emit(PLAY_EVENT, dto) {
                     log::warn!("failed to emit the game's state: {e}");
+                }
+            }),
+            lines: Arc::new(move |dto| {
+                if let Err(e) = thinking.emit_to(PLAY_WINDOW, LINES_EVENT, dto) {
+                    log::warn!("failed to emit the engine's lines: {e}");
                 }
             }),
             save: Box::new(move |game| {
@@ -84,22 +95,18 @@ async fn blocking<T: Send + 'static>(
 
 /// Where the game of `session` is on the board, to play on from (PLAY-09).
 fn start_from(state: &AppState, session: u32) -> AppResult<PlayStartDto> {
-    state.with_session(session, |s| {
-        let (game, at) = (s.editor.game(), s.editor.cursor());
-        let moves = game.path(at).iter().map(|&n| uci(game.node(n).mv.expect("a move"))).collect();
-        let players = [game.headers.white.as_str(), game.headers.black.as_str()];
-        let title = if players.iter().all(|p| p.is_empty()) {
-            String::new()
-        } else {
-            chess_db::game_label(&game.headers)
-        };
-        Ok(PlayStartDto {
-            fen: game.setup.as_ref().map(position::to_fen),
-            moves,
-            position: position::to_fen(&game.position_at(at)),
-            title,
-        })
-    })
+    state.with_session(session, |s| Ok(start_at(s.editor.game(), s.editor.cursor())))
+}
+
+fn start_at(game: &Game, at: NodeId) -> PlayStartDto {
+    let players = [game.headers.white.as_str(), game.headers.black.as_str()];
+    let named = players.iter().any(|p| !p.is_empty());
+    PlayStartDto {
+        fen: game.setup.as_ref().map(position::to_fen),
+        moves: game.path(at).iter().map(|&n| uci(game.node(n).mv.expect("a move"))).collect(),
+        position: position::to_fen(&game.position_at(at)),
+        title: if named { chess_db::game_label(&game.headers) } else { String::new() },
+    }
 }
 
 /// Opens the Play zone, or brings its window to the front. With `session`,
@@ -132,9 +139,18 @@ pub async fn take_play_start(state: State<'_, AppState>) -> AppResult<Option<Pla
     Ok(state.play_start.lock().expect("play start lock").take())
 }
 
-/// The position in pasted text, to play from; null if there's none.
+/// The position or game in pasted text, to play on from; null if there's
+/// none. A game that's over starts at its last position that isn't.
 #[tauri::command]
 pub async fn play_start_of(text: String) -> AppResult<Option<PlayStartDto>> {
+    let game = read_pgn_str(&text).into_iter().next().filter(|g| g.mainline_len() > 0);
+    if let Some(game) = game {
+        let mut path = game.path(game.line_end(NodeId::ROOT));
+        while path.last().is_some_and(|&n| game.position_at(n).is_game_over()) {
+            path.pop();
+        }
+        return Ok(Some(start_at(&game, path.last().copied().unwrap_or(NodeId::ROOT))));
+    }
     let Some(fen) = position::find_fen(&text) else { return Ok(None) };
     let pos =
         position::from_fen(&fen).map_err(|e| AppError::invalid(format!("can't play from there: {e}")))?;
@@ -217,6 +233,29 @@ pub async fn play_coach(app: AppHandle, on: bool) -> AppResult<PlayDto> {
     zone(&app).set_coach(on)
 }
 
+/// The engine plays, doesn't answer, or analyses.
+#[tauri::command]
+pub async fn play_mode(app: AppHandle, mode: PlayModeDto) -> AppResult<PlayDto> {
+    blocking(&app, move |z| z.set_mode(mode)).await
+}
+
+/// Analyses the position after `ply` moves; null: the last.
+#[tauri::command]
+pub async fn play_analyse(app: AppHandle, ply: Option<usize>) -> AppResult<()> {
+    blocking(&app, move |z| z.analyse(ply)).await
+}
+
+#[tauri::command]
+pub async fn play_details(app: AppHandle, details: PlayDetailsDto) -> AppResult<PlayDto> {
+    zone(&app).set_details(details)
+}
+
+/// The game so far as PGN.
+#[tauri::command]
+pub async fn play_pgn(app: AppHandle) -> AppResult<String> {
+    Ok(write_game(&zone(&app).game()?))
+}
+
 /// A good move for the player.
 #[tauri::command]
 pub async fn play_hint(app: AppHandle) -> AppResult<PlayHintDto> {
@@ -284,6 +323,16 @@ mod tests {
         assert_eq!(db.game_by_uid(second.uid).unwrap(), Some(1));
         let settings = state.settings.lock().unwrap();
         assert_eq!(settings.recent_databases, [first.path], "listed once");
+    }
+
+    #[test]
+    fn a_pasted_game_or_position_is_a_start() {
+        let start = |text: &str| tauri::async_runtime::block_on(play_start_of(text.into())).unwrap();
+        let mate = start("1. f3 e5 2. g4 Qh4# 0-1").unwrap();
+        assert_eq!(mate.moves, ["f2f3", "e7e5", "g2g4"], "before the mate");
+        let fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
+        assert_eq!(start(fen).unwrap().fen.as_deref(), Some(fen));
+        assert_eq!(start("nothing"), None);
     }
 
     #[test]

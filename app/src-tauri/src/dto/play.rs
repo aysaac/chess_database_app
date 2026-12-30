@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::dto::EvalDto;
+
 /// One part of a time control (PLAY-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +83,8 @@ pub struct PlayMoveDto {
     pub fen: String,
     /// It gives check.
     pub check: bool,
+    /// What the opponent's engine thought of it, if it's its move.
+    pub eval: Option<EvalDto>,
 }
 
 /// The clocks when this was sent; the page counts on from there.
@@ -130,6 +134,29 @@ pub struct PlayAskDto {
     pub better_san: String,
 }
 
+/// What the engine does in the Play zone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlayModeDto {
+    #[default]
+    Play,
+    /// It doesn't answer: the player moves both sides.
+    Off,
+    /// The same, and it shows its lines (infinite analysis).
+    Analysis,
+}
+
+/// The game's details that are saved with it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayDetailsDto {
+    pub event: String,
+    pub site: String,
+    pub round: String,
+}
+
 /// The game in the Play zone as it stands.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +181,8 @@ pub struct PlayDto {
     pub dests: HashMap<String, Vec<String>>,
     pub pace: PlayPaceDto,
     pub clocks: PlayClocksDto,
+    pub mode: PlayModeDto,
+    pub details: PlayDetailsDto,
     pub engine: String,
     pub elo: Option<u16>,
     pub coach: bool,

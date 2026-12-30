@@ -377,6 +377,15 @@ impl PlayGame {
     /// Takes back moves until it's the player's turn: usually the engine's
     /// and their own. The clocks go back to what they showed then.
     pub fn take_back(&mut self, now: Instant) -> bool {
+        self.undo(now, false)
+    }
+
+    /// Takes back the last move only, whoever's it was: nobody answers it.
+    pub fn take_back_one(&mut self, now: Instant) -> bool {
+        self.undo(now, true)
+    }
+
+    fn undo(&mut self, now: Instant, one: bool) -> bool {
         self.hold(now);
         let mut any = false;
         while let Some(last) = self.moves.pop() {
@@ -384,7 +393,7 @@ impl PlayGame {
             self.player = last.player;
             self.undone.push(last);
             any = true;
-            if self.turn() == self.player {
+            if one || self.turn() == self.player {
                 break;
             }
         }
@@ -407,6 +416,14 @@ impl PlayGame {
     /// Plays the moves taken back again, until it's the player's turn, with
     /// the clocks and sides as they were after them.
     pub fn replay(&mut self, now: Instant) -> bool {
+        self.redo(now, false)
+    }
+
+    pub fn replay_one(&mut self, now: Instant) -> bool {
+        self.redo(now, true)
+    }
+
+    fn redo(&mut self, now: Instant, one: bool) -> bool {
         self.hold(now);
         let mut any = false;
         while let Some(next) = self.undone.pop() {
@@ -420,7 +437,7 @@ impl PlayGame {
             self.moves.push(next);
             self.settle();
             any = true;
-            if self.is_players_turn() {
+            if one || self.is_players_turn() {
                 break;
             }
         }
@@ -449,9 +466,14 @@ impl PlayGame {
     /// The position as an engine is given it, with its moves, so it knows
     /// what would repeat.
     pub fn search_position(&self) -> SearchPosition {
+        self.search_position_at(self.moves.len())
+    }
+
+    /// The same after the first `ply` moves.
+    pub fn search_position_at(&self, ply: usize) -> SearchPosition {
         SearchPosition {
             fen: self.setup.as_ref().map(position::to_fen),
-            moves: self.moves.iter().map(|m| uci(m.mv)).collect(),
+            moves: self.moves.iter().take(ply).map(|m| uci(m.mv)).collect(),
         }
     }
 

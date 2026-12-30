@@ -228,6 +228,7 @@ pub fn run() {
             // Polyglot opening books (IO-06).
             commands::book::open_book,
             commands::book::book_moves,
+            commands::book::book_moves_at,
             commands::book::build_book,
             // Online tablebase lookup (NET-07).
             commands::tablebase::tablebase_lookup,
@@ -353,6 +354,10 @@ pub fn run() {
             commands::play::play_offer_draw,
             commands::play::play_stop_clocks,
             commands::play::play_coach,
+            commands::play::play_mode,
+            commands::play::play_analyse,
+            commands::play::play_details,
+            commands::play::play_pgn,
             commands::play::play_hint,
             commands::play::play_threat,
             commands::play::play_close,
