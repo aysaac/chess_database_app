@@ -1,6 +1,6 @@
 # Installers, with Stockfish bundled (ENG-09).
 #
-# - Linux only since v1.0.1: take the comment marks off the other platforms
+# - Linux and Windows only since v1.0.1: take the comment marks off macOS
 #   in the matrix below to build them again, and bring back their lines in the
 #   release notes (as in v1.0.0's).
 # - Pushing a tag `vX.Y.Z` builds every platform in the matrix and attaches the installers
@@ -41,8 +41,8 @@ jobs:
           # least as new as the one it was built against.
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          # - os: windows-latest
-          #   target: x86_64-pc-windows-msvc
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
           # - os: macos-latest
           #   target: aarch64-apple-darwin
           # - os: macos-latest
@@ -108,14 +108,16 @@ jobs:
 
             | System | File |
             |---|---|
+            | Windows | `…_x64-setup.exe` (or the `.msi`) |
             | Linux | `….AppImage` (any distribution), `.deb` (Debian, Ubuntu) or `.rpm` (Fedora, openSUSE) |
 
-            This release is for Linux only. The last installers for Windows and macOS are in [v1.0.0](https://github.com/aysaac/chess_database_app/releases/tag/v1.0.0).
+            This release is for Windows and Linux. The last installers for macOS are in [v1.0.0](https://github.com/aysaac/chess_database_app/releases/tag/v1.0.0).
 
             Stockfish 19 is included; the app finds it on its own.
 
             ## First launch
 
+            - **Windows:** the installers aren't code-signed yet: "Windows protected your PC" → **More info** → **Run anyway**.
             - **Linux (AppImage):** make the file executable first (`chmod +x` on it, or Properties → Allow executing as program).
 
             ## Licences
@@ -151,3 +153,22 @@ jobs:
             target/${{ matrix.target }}/release/bundle/msi/*.msi
             target/${{ matrix.target }}/release/bundle/nsis/*.exe
             target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+
+      # Last, so installers that fail this are still there to look at.
+      - name: Install it and check that it starts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter chess-app.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw "chess-app.exe isn't installed" }
+          Get-ChildItem $app.DirectoryName | Format-Table Name, Length
+          if (-not (Test-Path (Join-Path $app.DirectoryName "stockfish.exe"))) { throw "Stockfish isn't installed" }
+          $p = Start-Process $app.FullName -PassThru
+          Start-Sleep 20
+          $p.Refresh()
+          if ($p.HasExited) { throw "the app stopped at once, exit code $($p.ExitCode)" }
+          "Running, window title: '$($p.MainWindowTitle)'"
+          if (-not $p.MainWindowTitle) { throw "the app has no window" }
+          Stop-Process $p
