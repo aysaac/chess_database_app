@@ -52,7 +52,7 @@
   }
 </script>
 
-<Modal title={TITLES[kind]} onClose={() => (play.dialog = null)}>
+<Modal title={TITLES[kind]} onClose={() => play.closeLevel()}>
   {#if kind === "blitz"}
     <div class="fields">
       <label>Time (minutes) <input type="number" min="0.5" step="0.5" bind:value={minutes} /></label>
@@ -88,7 +88,7 @@
     <p>There are no clocks.</p>
   {/if}
   {#snippet actions()}
-    <button onclick={() => (play.dialog = null)}>Cancel</button>
+    <button onclick={() => play.closeLevel()}>Cancel</button>
     <button class="btn" disabled={!chosen} onclick={() => use(false)}>More settings…</button>
     <button class="primary" disabled={!chosen || !play.engine || play.starting} onclick={() => use(true)}>Start game</button>
   {/snippet}

@@ -40,7 +40,7 @@
   {#if play.settingUp || !g}
     <header>
       New game
-      {#if g}<button onclick={() => (play.setup = false)}>Back to {g.outcome ? "the last game" : "your game"}</button>{/if}
+      {#if g}<button onclick={() => play.back()}>Back to {g.outcome ? "the last game" : "your game"}</button>{/if}
     </header>
     <div class="body"><NewGameForm /></div>
     <div class="foot">

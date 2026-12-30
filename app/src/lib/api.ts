@@ -549,7 +549,7 @@ export const api = {
   playCoach: (on: boolean) => invoke<PlayDto>("play_coach", { on }),
   playHint: () => invoke<PlayHintDto>("play_hint"),
   playThreat: () => invoke<PlayHintDto | null>("play_threat"),
-  /** Saves an unfinished game and stops the engines, before the window closes. */
+  /** Saves an unfinished game and stops the engines, before the window closes. Throws if a game couldn't be saved. */
   playClose: () => invoke<void>("play_close"),
   /** Opens the finished game in an editor window. */
   playOpenGame: () => invoke<void>("play_open_game"),
@@ -560,6 +560,11 @@ export const api = {
 /** The game in the Play zone changed by itself: the engine moved, or a clock ran out. */
 export function onPlay(cb: (state: PlayDto) => void): Promise<UnlistenFn> {
   return listen<PlayDto>("play", (e) => cb(e.payload));
+}
+
+/** A game was added to the database at `path`, from outside its windows (PLAY-11). */
+export function onDatabaseChanged(cb: (path: string) => void): Promise<UnlistenFn> {
+  return listen<string>("database-changed", (e) => cb(e.payload));
 }
 
 /** There's a position to play from (`takePlayStart`). */

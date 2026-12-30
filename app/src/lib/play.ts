@@ -23,6 +23,24 @@ export function clockPace(minutes: number, seconds: number): PlayPaceDto {
   return { kind: "clock", stages: [{ moves: null, timeMs: Math.round(minutes * 60_000), incMs: Math.round(seconds * 1000) }] };
 }
 
+const within = (n: unknown, min: number, max: number) => typeof n === "number" && n >= min && n <= max;
+
+/** The pace saved as text; null if there's none, or it isn't one this version can play. */
+export function readPace(text: string): PlayPaceDto | null {
+  try {
+    const p = JSON.parse(text) as PlayPaceDto | null;
+    if (p?.kind === "moveTime" && within(p.ms, 100, 3_600_000)) return p;
+    if (p?.kind === "depth" && within(p.depth, 1, 60)) return p;
+    if (p?.kind !== "clock" || !Array.isArray(p.stages) || !within(p.stages[0]?.timeMs, 1000, 86_400_000)) return null;
+    const ok = p.stages.every(
+      (s) => within(s?.timeMs, 0, 86_400_000) && within(s.incMs, 0, 3_600_000) && (s.moves === null || within(s.moves, 1, 1000)),
+    );
+    return ok ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Without clocks the engine takes a second for a move. */
 export const NO_CLOCK: PlayPaceDto = { kind: "moveTime", ms: 1000 };
 

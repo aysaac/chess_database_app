@@ -4,10 +4,12 @@
   // default) or a Classic one (panes, like Fritz). Both show the same store
   // and have the same ribbon, where View switches between them.
   import { onMount } from "svelte";
-  import { api } from "../../api";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { api, errorMessage } from "../../api";
   import { other, paceLabel } from "../../play";
   import { notices } from "../../stores/notify.svelte";
   import { play } from "../../stores/play.svelte";
+  import { prefs } from "../../stores/prefs.svelte";
   import { beforeClose } from "../../windowClose";
   import Modal from "../Modal.svelte";
   import ClassicPanes from "./ClassicPanes.svelte";
@@ -36,13 +38,25 @@
     return Math.max(160, (Math.floor((fit * dpr) / 8) * 8 + 0.5) / dpr);
   });
 
+  /** Why a game couldn't be saved when the window was to close. */
+  let unsaved = $state<string | null>(null);
+  async function closeAnyway() {
+    await prefs.flush().catch((e) => console.error(e));
+    await getCurrentWindow().destroy();
+  }
+
   onMount(() => {
     const stop = play.init();
-    // An unfinished game is saved; a save that hangs doesn't hold the window.
+    // An unfinished game is saved. A save that hangs doesn't hold the window;
+    // one that fails asks, as the game would be gone.
     const stopCheck = beforeClose(async () => {
-      const closed = api.playClose().catch((e) => console.error(e));
-      await Promise.race([closed, new Promise((r) => setTimeout(r, 3000))]);
-      return true;
+      try {
+        await Promise.race([api.playClose(), new Promise((r) => setTimeout(r, 3000))]);
+        return true;
+      } catch (e) {
+        unsaved = errorMessage(e);
+        return false;
+      }
     });
     const resize = new ResizeObserver(() => {
       [width, height] = [court.clientWidth, court.clientHeight];
@@ -69,8 +83,10 @@
     const t = e.target as HTMLElement | null;
     const typing =
       (t instanceof HTMLInputElement && t.type !== "checkbox") || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
-    if (typing || document.querySelector("[aria-modal='true']")) return;
-    const key = e.key.toLowerCase();
+    if (typing || play.promotion || document.querySelector("[aria-modal='true']")) return;
+    const pressed = e.key.toLowerCase();
+    // Ctrl+Shift+Z is Ctrl+Y.
+    const key = pressed === "z" && e.shiftKey ? "y" : pressed;
     const actions: Record<string, () => unknown> =
       e.ctrlKey || e.metaKey
         ? {
@@ -116,11 +132,19 @@
   <div class="toast" class:error={notices.current.kind === "error"} role="status">{notices.current.text}</div>
 {/if}
 
-{#if play.dialog === "new"}
-  <Modal title="New game" onClose={() => (play.dialog = null)}>
+{#if unsaved !== null}
+  <Modal title="The game isn’t saved" onClose={() => (unsaved = null)}>
+    <p>It couldn’t be saved to Played games: {unsaved}. If you close the window now, it’s lost.</p>
+    {#snippet actions()}
+      <button onclick={closeAnyway}>Close anyway</button>
+      <button class="primary" onclick={() => (unsaved = null)}>Keep the window open</button>
+    {/snippet}
+  </Modal>
+{:else if play.dialog === "new"}
+  <Modal title="New game" onClose={() => play.back()}>
     <NewGameForm />
     {#snippet actions()}
-      <button onclick={() => (play.dialog = null)}>Cancel</button>
+      <button onclick={() => play.back()}>Cancel</button>
       <button class="primary" disabled={play.starting || !play.engine} onclick={() => play.begin()}>Start game</button>
     {/snippet}
   </Modal>

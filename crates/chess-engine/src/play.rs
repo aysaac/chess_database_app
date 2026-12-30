@@ -3,9 +3,10 @@
 //! (`app/src-tauri/src/play.rs`) asks one for moves and plays them in.
 //!
 //! **Who has which side can change** (PLAY-14): "Move now" on the player's
-//! turn, or moving one of the engine's pieces, swaps the sides. Every move
-//! keeps which side the player had before it, so taking it back gives that
-//! side back too.
+//! turn, or moving one of the engine's pieces, swaps the sides. Taking back a
+//! move that Move now played gives the player their side back. A move they
+//! made with the engine's piece is theirs, so they keep that side to make
+//! another.
 //!
 //! **The clocks** start with the first move played, not while the first
 //! player still looks at the board. Everything that reads or changes them
@@ -75,11 +76,16 @@ impl Pace {
         }
         let part = |s: &Stage| {
             let moves = s.moves.map(|n| format!("{n}/")).unwrap_or_default();
-            let inc = if s.inc_ms > 0 { format!("+{}", s.inc_ms / 1000) } else { String::new() };
-            format!("{moves}{}{inc}", s.time_ms / 1000)
+            let inc = if s.inc_ms > 0 { format!("+{}", seconds(s.inc_ms)) } else { String::new() };
+            format!("{moves}{}{inc}", seconds(s.time_ms))
         };
         self.stages().iter().map(part).collect::<Vec<_>>().join(":")
     }
+}
+
+/// Whole seconds, or with their fraction.
+fn seconds(ms: u64) -> String {
+    if ms.is_multiple_of(1000) { (ms / 1000).to_string() } else { (ms as f64 / 1000.0).to_string() }
 }
 
 /// How a game ended.
@@ -136,6 +142,8 @@ pub struct PlayedMove {
     pub mv: Move,
     /// The side the player had before it.
     pub player: Color,
+    /// The side they had after it: Move now may have swapped them.
+    after: Color,
     /// What the clocks showed after it.
     left: Pair,
     /// How long it took; None for a move the game started with.
@@ -178,7 +186,7 @@ impl PlayGame {
             positions.push(next);
         }
         let moves: Vec<PlayedMove> =
-            moves.iter().map(|&mv| PlayedMove { mv, player, left, spent_ms: None }).collect();
+            moves.iter().map(|&mv| PlayedMove { mv, player, after: player, left, spent_ms: None }).collect();
         let mut game = PlayGame {
             setup,
             positions,
@@ -313,10 +321,6 @@ impl PlayGame {
     /// Plays a legal move for the side to move.
     pub fn play(&mut self, mv: Move, now: Instant) {
         self.undone.clear();
-        self.push(mv, now);
-    }
-
-    fn push(&mut self, mv: Move, now: Instant) {
         let side = self.turn();
         let spent = self.thinking_ms(now);
         self.hold(now);
@@ -333,10 +337,19 @@ impl PlayGame {
         let mut next = self.position().clone();
         next.play_unchecked(mv);
         self.positions.push(next);
-        self.moves.push(PlayedMove { mv, player: self.player, left: self.left, spent_ms: Some(spent) });
+        let (player, left) = (self.player, self.left);
+        self.moves.push(PlayedMove { mv, player, after: player, left, spent_ms: Some(spent) });
         self.spent = 0;
         self.settle();
         self.go_on(now);
+    }
+
+    /// Gives the player the other side after the move just played.
+    pub fn swap_sides(&mut self) {
+        self.player = !self.player;
+        if let Some(last) = self.moves.last_mut() {
+            last.after = self.player;
+        }
     }
 
     /// How many moves `side` has made here (the clocks count those).
@@ -391,13 +404,21 @@ impl PlayGame {
         !self.undone.is_empty()
     }
 
-    /// Plays the moves taken back again, until it's the player's turn.
+    /// Plays the moves taken back again, until it's the player's turn, with
+    /// the clocks and sides as they were after them.
     pub fn replay(&mut self, now: Instant) -> bool {
         self.hold(now);
         let mut any = false;
         while let Some(next) = self.undone.pop() {
-            self.player = next.player;
-            self.push(next.mv, now);
+            let mut position = self.position().clone();
+            position.play_unchecked(next.mv);
+            self.positions.push(position);
+            if next.spent_ms.is_none() {
+                self.given += 1;
+            }
+            (self.player, self.left, self.spent) = (next.after, next.left, 0);
+            self.moves.push(next);
+            self.settle();
             any = true;
             if self.is_players_turn() {
                 break;
@@ -635,7 +656,7 @@ mod tests {
         let mut g = game(Color::White, blitz(60, 0));
         play(&mut g, "e2e4 e7e5 g1f3", t);
         // Move now had played 2.Nf3 for White: the player is Black now.
-        g.player = Color::Black;
+        g.swap_sides();
         play(&mut g, "b8c6 f1b5", t);
         assert!(g.is_players_turn());
         g.take_back(t);
@@ -643,7 +664,42 @@ mod tests {
         g.take_back(t);
         assert_eq!((g.moves().len(), g.player), (2, Color::White));
         g.replay(t);
-        assert_eq!((g.moves().len(), g.player), (5, Color::Black), "to the player's next turn");
+        assert_eq!((g.moves().len(), g.player), (3, Color::Black), "to the player's next turn");
+        g.replay(t);
+        assert_eq!((g.moves().len(), g.player), (5, Color::Black));
+    }
+
+    #[test]
+    fn replaying_restores_clocks_sides_and_given_moves() {
+        let t = Instant::now();
+        let mut g = game(Color::White, blitz(60, 2));
+        play(&mut g, "e2e4", t);
+        play(&mut g, "e7e5", t + 10 * SEC);
+        play(&mut g, "g1f3", t + 30 * SEC);
+        play(&mut g, "b8c6", t + 40 * SEC);
+        g.take_back(t + 41 * SEC);
+        g.replay(t + 41 * SEC);
+        let clocks = |g: &PlayGame, at| (g.time_left(Color::White, at), g.time_left(Color::Black, at));
+        assert_eq!(clocks(&g, t + 41 * SEC), (44_000, 44_000));
+        assert_eq!(g.moves()[3].spent_ms, Some(10_000));
+
+        // Move now played e4 for White, so the player is Black after it.
+        let mut g = game(Color::White, blitz(60, 0));
+        play(&mut g, "e2e4", t);
+        g.swap_sides();
+        g.take_back(t);
+        assert_eq!(g.player, Color::White);
+        g.replay(t);
+        assert_eq!((g.player, g.moves().len()), (Color::Black, 1));
+
+        let e4 = parse_uci(&Chess::default(), "e2e4").unwrap();
+        let mut g = PlayGame::new(None, &[e4], Color::White, blitz(60, 2));
+        g.take_back(t);
+        g.replay(t);
+        assert_eq!((g.moves().len(), g.played(), g.is_running()), (1, 0, false), "still how it starts");
+        assert_eq!(g.time_left(Color::White, t), 60_000);
+        let half = Pace::Clock(vec![Stage { moves: None, time_ms: 60_000, inc_ms: 500 }]);
+        assert_eq!(half.pgn(), "60+0.5");
     }
 
     #[test]

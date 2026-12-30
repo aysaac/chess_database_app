@@ -21,6 +21,8 @@ pub const PLAY_WINDOW: &str = "play";
 const PLAY_EVENT: &str = "play";
 /// Event: there's a position to start from (`take_play_start`).
 const START_EVENT: &str = "play-start";
+/// Event carrying a database's path: a game was added to it.
+const DATABASE_EVENT: &str = "database-changed";
 /// Where the games played are saved (PLAY-11), in the app's data folder.
 const PLAYED_DB: &str = "Played games.chessdb";
 
@@ -56,7 +58,14 @@ fn zone(app: &AppHandle) -> Arc<Zone> {
                     log::warn!("failed to emit the game's state: {e}");
                 }
             }),
-            save: Box::new(move |game| save(&saving.state::<AppState>(), game)),
+            save: Box::new(move |game| {
+                let home = save(&saving.state::<AppState>(), game)?;
+                let path = home.path.to_string_lossy();
+                if let Err(e) = saving.emit(DATABASE_EVENT, &path) {
+                    log::warn!("failed to tell that a game was saved: {e}");
+                }
+                Ok(home)
+            }),
         })
     };
     state.play.get_or_init(make).clone()
@@ -221,14 +230,10 @@ pub async fn play_threat(app: AppHandle) -> AppResult<Option<PlayHintDto>> {
 }
 
 /// The window is about to close: saves an unfinished game and stops the
-/// engines.
+/// engines. An error means a game couldn't be saved.
 #[tauri::command]
 pub async fn play_close(app: AppHandle) -> AppResult<()> {
-    blocking(&app, |z| {
-        z.close();
-        Ok(())
-    })
-    .await
+    blocking(&app, Zone::close).await
 }
 
 /// Opens the finished game in an editor window, from the database it was

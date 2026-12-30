@@ -146,6 +146,14 @@
     await wait(600);
     expect(play.clock("white") === held, "the clocks stand");
     await play.stopClocks(false);
+    // The setup covers the game: its clocks wait, and go on after it.
+    play.flip();
+    play.prepare(await api.playStartOf("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"));
+    await until(() => g().clocks.stopped, "the game to wait behind the setup");
+    await click("Back to your game");
+    await until(() => g().clocks.running, "and to go on");
+    expect(play.start === null && play.orientation === "black", "as it was, flipped");
+    play.flip();
     square();
     await shot("p04-game");
 
@@ -173,6 +181,15 @@
     expect(g().outcome.won === false && $(".bubble").innerText.includes("You lost"), "lost");
     square();
     await shot("p06-over");
+
+    // ---- A rematch is the same game with the other colour.
+    const first = g().startFen;
+    await click("Rematch");
+    await until(() => g().player === "black" && !g().outcome, "the rematch");
+    expect(g().startFen === first, "from the same position");
+    await until(() => g().turn === "black", "the engine's move", 20000);
+    await play.resign();
+    await until(() => g().savedIn, "the rematch saved");
 
     // ---- Classic.
     await click("View");

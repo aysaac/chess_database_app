@@ -14,7 +14,11 @@
 //! **What overtakes what.** Every change to the game raises `State::change`.
 //! A search belongs to the change it was started at: once that's passed, it
 //! stops and what it found is dropped. Searches run outside the state lock.
-//! Lock order: `player` or `saving` before `state`.
+//! Lock order: `player`, `coach` or `saving` before `state`.
+//!
+//! **Saving.** A game that ends, or is left after a few moves, is put in
+//! `State::queue` in the same breath, and leaves it once it's in the
+//! database. One that couldn't be saved is tried again with the next.
 
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -23,7 +27,7 @@ use chess_core::game::{Game, GameResult, Headers};
 use chess_core::notation::{san, uci};
 use chess_core::position::{self, find_move, parse_uci};
 use chess_core::shakmaty::{Chess, Color, Move, Position, Role, Square};
-use chess_engine::play::{Ending, Pace, PlayGame, Stage, strength_options};
+use chess_engine::play::{Ending, Outcome, Pace, PlayGame, Stage, strength_options};
 use chess_engine::training::{Evals, judge};
 use chess_engine::{Engine, EngineError, Limits, Score, SearchPosition, threat};
 
@@ -86,11 +90,28 @@ struct Current {
     score: Option<Score>,
     name: String,
     date: String,
-    /// Moves or a result that no saved game has.
+    /// Moves that no saved or queued game has.
     unsaved: bool,
+    /// The game as it last ended, here or before a take back.
+    ending: Option<Ended>,
     saved: Option<GameHome>,
     save_error: Option<String>,
     error: Option<String>,
+}
+
+/// A game that ended, to know it by when a replay ends it again.
+struct Ended {
+    moves: Vec<Move>,
+    outcome: Outcome,
+    player: Color,
+    /// In the queue.
+    record: u64,
+}
+
+/// A game to save.
+struct Unsaved {
+    record: u64,
+    game: Game,
 }
 
 #[derive(Default)]
@@ -99,6 +120,47 @@ struct State {
     change: u64,
     games: u64,
     current: Option<Current>,
+    records: u64,
+    queue: Vec<Unsaved>,
+}
+
+impl State {
+    /// Queues the game to be saved; its number.
+    fn enqueue(&mut self) -> Option<u64> {
+        let c = self.current.as_mut()?;
+        self.records += 1;
+        c.unsaved = false;
+        self.queue.push(Unsaved { record: self.records, game: c.game.to_game(c.headers()) });
+        Some(self.records)
+    }
+
+    /// Queues the game if it just ended, unless it's the end it had before
+    /// moves were taken back and replayed.
+    fn record_end(&mut self) {
+        let Some(c) = self.current.as_mut().filter(|c| c.unsaved && c.game.played() > 0) else { return };
+        let Some(outcome) = c.game.outcome else { return };
+        let moves: Vec<Move> = c.game.moves().iter().map(|m| m.mv).collect();
+        let player = c.game.player;
+        if let Some(e) = &c.ending
+            && (&e.moves, e.outcome, e.player) == (&moves, outcome, player)
+        {
+            c.unsaved = false;
+            return;
+        }
+        c.saved = None;
+        if let Some(record) = self.enqueue()
+            && let Some(c) = self.current.as_mut()
+        {
+            c.ending = Some(Ended { moves, outcome, player, record });
+        }
+    }
+
+    /// Queues an unfinished game that's about to go, if it's worth it.
+    fn record_unfinished(&mut self) -> Option<u64> {
+        let c = self.current.as_ref()?;
+        let worth = c.unsaved && !c.game.is_over() && c.game.played() >= WORTH_SAVING;
+        worth.then(|| self.enqueue())?
+    }
 }
 
 /// The opponent's engine, and what it's set to.
@@ -252,10 +314,17 @@ impl Current {
             saved_in: self
                 .saved
                 .as_ref()
+                .filter(|_| g.is_over())
                 .map(|h| h.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
             save_error: self.save_error.clone(),
             error: self.error.clone(),
         }
+    }
+
+    /// The player gets the engine's side, and it theirs.
+    fn take_over(&mut self) {
+        self.game.player = !self.game.player;
+        self.score = self.score.map(Score::flip);
     }
 
     fn headers(&self) -> Headers {
@@ -320,17 +389,21 @@ impl Zone {
     /// What comes after a change: a new view, the engine's move or the save.
     fn follow_up(&self, mut state: MutexGuard<'_, State>) -> PlayDto {
         state.seq += 1;
+        state.record_end();
         let (seq, change) = (state.seq, state.change);
-        let current = state.current.as_ref().expect("a changed game is there");
-        let dto = current.dto(seq);
+        let queued = !state.queue.is_empty();
+        let current = state.current.as_mut().expect("a changed game is there");
         let waits = current.ask.is_some() || current.checking || current.game.is_stopped();
         let (over, thinks) = (current.game.is_over(), current.game.is_engines_turn() && !waits);
+        if thinks {
+            current.error = None;
+        }
+        let dto = current.dto(seq);
         drop(state);
-        if over {
-            let me = self.me();
-            std::thread::spawn(move || me.save_and_tell());
+        if over && queued {
+            self.save_soon();
         } else if thinks {
-            self.think(change, None);
+            self.think(change, false);
         }
         dto
     }
@@ -358,7 +431,7 @@ impl Zone {
 
     // ---- starting and leaving ------------------------------------------------
 
-    /// Starts a new game; the one before is saved if it's worth it (blocking).
+    /// Starts a new game; the one before is saved if it's worth it.
     pub fn start(&self, config: EngineConfig, setup: &PlaySetupDto) -> AppResult<PlayDto> {
         let pace = pace(&setup.pace)?;
         let (from, moves) = read_start(setup.start.as_ref())?;
@@ -367,8 +440,9 @@ impl Zone {
         if game.is_over() {
             return Err(AppError::invalid("the game is already over in that position"));
         }
-        let lost = self.save_unfinished();
         let mut state = self.lock();
+        state.record_unfinished();
+        let queued = !state.queue.is_empty();
         state.games += 1;
         state.change += 1;
         let id = state.games;
@@ -386,27 +460,56 @@ impl Zone {
             name: if name.is_empty() { "You".into() } else { name.into() },
             date: setup.date.clone(),
             unsaved: false,
+            ending: None,
             saved: None,
-            save_error: lost.map(|why| format!("The game before this one couldn't be saved: {why}")),
+            save_error: None,
             error: None,
         });
         let dto = self.follow_up(state);
         self.watch_clocks(id);
+        if queued {
+            self.save_soon();
+        }
         Ok(dto)
     }
 
     /// The window closes: an unfinished game is saved and the engines quit
-    /// (blocking).
-    pub fn close(&self) {
-        self.save_unfinished();
-        {
+    /// (blocking). If a game can't be saved, says why; the game is back then,
+    /// with its clocks stopped.
+    pub fn close(&self) -> AppResult<()> {
+        // Nothing happens to the game while it's saved.
+        let (left, record) = {
             let mut state = self.lock();
             state.change += 1;
-            state.current = None;
-        }
+            let record = state.record_unfinished();
+            (state.current.take(), record)
+        };
         let player = self.player.lock().expect("player lock").take();
         let coach = self.coach.lock().expect("coach lock").take();
         drop((player, coach));
+        let Some(why) = self.save_queue() else { return Ok(()) };
+        if let Some(mut c) = left {
+            let mut state = self.lock();
+            // Not if another window started one meanwhile.
+            if state.current.is_none() {
+                // It may go on, so this isn't its last state.
+                if let Some(at) = state.queue.iter().position(|u| Some(u.record) == record) {
+                    state.queue.remove(at);
+                    c.unsaved = true;
+                }
+                if !c.game.is_over() {
+                    c.game.stop_clocks(true, Instant::now());
+                }
+                (c.checking, c.hurry) = (false, false);
+                let id = c.id;
+                state.change += 1;
+                state.current = Some(c);
+                drop(state);
+                self.watch_clocks(id);
+                self.tell();
+            }
+        }
+        Err(AppError::new(ErrorCode::Io, why))
     }
 
     /// Ends the game when a clock runs out, while game `id` is the one.
@@ -459,7 +562,9 @@ impl Zone {
             if !c.game.check_flag(now) {
                 // A move lets stopped clocks go again.
                 c.game.stop_clocks(false, now);
-                c.game.player = pos.turn();
+                if player != pos.turn() {
+                    c.take_over();
+                }
                 c.hurry = false;
                 c.error = None;
                 if !c.coach {
@@ -477,6 +582,8 @@ impl Zone {
             }
             (mv, player, pos, search, state.change)
         };
+        // The clocks stand and the commands wait.
+        self.tell();
         let ask = self.look_at(&pos, mv, &search);
         let mut state = self.lock();
         // A new game meanwhile.
@@ -503,7 +610,9 @@ impl Zone {
             if keep {
                 c.game.play(ask.mv, now);
             } else {
-                c.game.player = ask.player;
+                if c.game.player != ask.player {
+                    c.take_over();
+                }
                 c.game.go_on(now);
             }
             Ok(())
@@ -519,9 +628,9 @@ impl Zone {
             // here on is another.
             let finished = c.game.is_over();
             if c.game.take_back(now) && finished {
-                (c.saved, c.unsaved) = (None, false);
+                c.unsaved = false;
             }
-            (c.hurry, c.error, c.save_error) = (false, None, None);
+            (c.hurry, c.error, c.score) = (false, None, None);
             Ok(())
         })
     }
@@ -530,6 +639,7 @@ impl Zone {
         self.change(|c, now| {
             c.check_open()?;
             c.unsaved |= c.game.replay(now);
+            c.score = None;
             Ok(())
         })
     }
@@ -593,7 +703,7 @@ impl Zone {
         c.hurry = true;
         // Given to the engine's thread, so that a move taken back later
         // still has the player on their side.
-        let swap = c.game.is_players_turn().then(|| c.game.turn());
+        let swap = c.game.is_players_turn();
         state.change += 1;
         state.seq += 1;
         let (seq, change) = (state.seq, state.change);
@@ -606,8 +716,9 @@ impl Zone {
     // ---- the opponent ----------------------------------------------------------
 
     /// Has the engine play its move, on a thread of its own, unless the game
-    /// changes again. `for_player`: the player's side, whose move it plays.
-    fn think(&self, change: u64, for_player: Option<Color>) {
+    /// changes again. `for_player`: it's the player's move,
+    /// and they get the other side.
+    fn think(&self, change: u64, for_player: bool) {
         let me = self.me();
         std::thread::spawn(move || {
             let error = match me.engine_move(change) {
@@ -616,7 +727,6 @@ impl Zone {
                 Err(e) => e,
             };
             log::warn!("the opponent's engine failed: {error}");
-            *me.player.lock().expect("player lock") = None;
             {
                 let mut state = me.lock();
                 if state.change != change {
@@ -635,6 +745,19 @@ impl Zone {
     /// Searches the position; None if the game changed meanwhile.
     fn engine_move(&self, change: u64) -> Result<Option<(Move, Option<Score>)>, EngineError> {
         let mut slot = self.player.lock().expect("player lock");
+        let found = self.search_move(&mut slot, change);
+        if found.is_err() {
+            // The next search starts another.
+            *slot = None;
+        }
+        found
+    }
+
+    fn search_move(
+        &self,
+        slot: &mut Option<Player>,
+        change: u64,
+    ) -> Result<Option<(Move, Option<Score>)>, EngineError> {
         let (config, elo, game) = {
             let state = self.lock();
             let Some(c) = state.current.as_ref().filter(|_| state.change == change) else { return Ok(None) };
@@ -689,7 +812,7 @@ impl Zone {
         Ok(Some((mv, score)))
     }
 
-    fn engine_moved(&self, change: u64, mv: Move, score: Option<Score>, for_player: Option<Color>) {
+    fn engine_moved(&self, change: u64, mv: Move, score: Option<Score>, for_player: bool) {
         let dto = {
             let mut state = self.lock();
             if state.change != change {
@@ -700,9 +823,9 @@ impl Zone {
             if !c.game.check_flag(now) {
                 c.game.play(mv, now);
                 // Of the side the engine has from now on.
-                c.score = if for_player.is_some() { score.map(Score::flip) } else { score };
-                if let Some(side) = for_player.filter(|_| !c.game.is_over()) {
-                    c.game.player = !side;
+                c.score = if for_player { score.map(Score::flip) } else { score };
+                if for_player && !c.game.is_over() {
+                    c.game.swap_sides();
                 }
             }
             c.hurry = false;
@@ -715,9 +838,13 @@ impl Zone {
 
     // ---- the coach (PLAY-04) -----------------------------------------------------
 
-    /// The coach's engine, started if need be (blocking).
-    fn coach(&self, config: &EngineConfig) -> AppResult<Arc<Trainer>> {
+    /// The coach's engine for game `id`, started if need be (blocking).
+    fn coach(&self, id: u64, config: &EngineConfig) -> AppResult<Arc<Trainer>> {
         let mut slot = self.coach.lock().expect("coach lock");
+        // The window may have closed, and then nothing would stop it.
+        if self.lock().current.as_ref().is_none_or(|c| c.id != id) {
+            return Err(no_game());
+        }
         if let Some(t) = slot.as_ref().filter(|t| t.config == *config && t.failure().is_none()) {
             return Ok(t.clone());
         }
@@ -740,8 +867,8 @@ impl Zone {
         if after.is_checkmate() {
             return None;
         }
-        let config = self.lock().current.as_ref()?.config.clone();
-        let trainer = self.coach(&config).map_err(|e| log::warn!("no coach: {}", e.message)).ok()?;
+        let (id, config) = self.lock().current.as_ref().map(|c| (c.id, c.config.clone()))?;
+        let trainer = self.coach(id, &config).map_err(|e| log::warn!("no coach: {}", e.message)).ok()?;
         let (best, best_score) = Self::best(&trainer, pos, at, CHECK_MS)?;
         if best == mv {
             return None;
@@ -766,20 +893,20 @@ impl Zone {
     }
 
     /// The position to advise on, if it's the player's turn.
-    fn to_advise(&self) -> AppResult<(EngineConfig, Chess, SearchPosition)> {
+    fn to_advise(&self) -> AppResult<(u64, EngineConfig, Chess, SearchPosition)> {
         let state = self.lock();
         let c = state.current.as_ref().ok_or_else(no_game)?;
         c.check_open()?;
         if !c.game.is_players_turn() {
             return Err(AppError::invalid("wait for your turn"));
         }
-        Ok((c.config.clone(), c.game.position().clone(), c.game.search_position()))
+        Ok((c.id, c.config.clone(), c.game.position().clone(), c.game.search_position()))
     }
 
     /// A good move for the player (blocking).
     pub fn hint(&self) -> AppResult<PlayHintDto> {
-        let (config, pos, at) = self.to_advise()?;
-        let trainer = self.coach(&config)?;
+        let (id, config, pos, at) = self.to_advise()?;
+        let trainer = self.coach(id, &config)?;
         let found = Self::best(&trainer, &pos, &at, HINT_MS).map(|(mv, _)| hint(&pos, mv));
         found.ok_or_else(|| Self::silent(&trainer))
     }
@@ -787,9 +914,9 @@ impl Zone {
     /// What the opponent would play if the player passed; None if there's
     /// nothing to threaten or the player is in check (blocking).
     pub fn threat(&self) -> AppResult<Option<PlayHintDto>> {
-        let (config, pos, _) = self.to_advise()?;
+        let (id, config, pos, _) = self.to_advise()?;
         let Ok(passed) = threat::null_move(&pos) else { return Ok(None) };
-        let trainer = self.coach(&config)?;
+        let trainer = self.coach(id, &config)?;
         let at = threat::search_position(&passed);
         let found = Self::best(&trainer, &passed, &at, HINT_MS).map(|(mv, _)| hint(&passed, mv));
         found.map(Some).ok_or_else(|| Self::silent(&trainer))
@@ -802,51 +929,61 @@ impl Zone {
 
     // ---- saving (PLAY-11) --------------------------------------------------------
 
-    fn save_and_tell(&self) {
-        if self.save(false) {
-            self.tell();
-        }
+    fn save_soon(&self) {
+        let me = self.me();
+        std::thread::spawn(move || {
+            me.save_queue();
+            me.tell();
+        });
     }
 
-    /// Before the game goes: a few moves are worth keeping. Why that failed,
-    /// if it did.
-    fn save_unfinished(&self) -> Option<String> {
-        self.save(true);
-        self.lock().current.as_ref().filter(|c| c.unsaved).and_then(|c| c.save_error.clone())
-    }
-
-    /// Saves the game if it's over (or, with `unfinished`, long enough) and
-    /// that isn't done yet; whether it tried.
-    fn save(&self, unfinished: bool) -> bool {
+    /// Saves the games in the queue, each tried once; why one failed, if any
+    /// did (blocking).
+    fn save_queue(&self) -> Option<String> {
         let _saving = self.saving.lock().expect("saving lock");
-        let (id, change, game) = {
-            let state = self.lock();
-            let Some(c) = state.current.as_ref() else { return false };
-            let worth =
-                c.game.played() > 0 && c.game.is_over() || unfinished && c.game.played() >= WORTH_SAVING;
-            if !c.unsaved || !worth {
-                return false;
+        let mut failed = None;
+        let mut last = 0;
+        loop {
+            let next = self.lock().queue.iter().find(|u| u.record > last).map(|u| (u.record, u.game.clone()));
+            let Some((record, game)) = next else { return failed };
+            last = record;
+            let saved = (self.hooks.save)(&game);
+            let mut state = self.lock();
+            if saved.is_ok() {
+                state.queue.retain(|u| u.record != record);
             }
-            (c.id, state.change, c.game.to_game(c.headers()))
-        };
-        let saved = (self.hooks.save)(&game);
-        if let Err(e) = &saved {
-            log::warn!("couldn't save the game played: {}", e.message);
-        }
-        let mut state = self.lock();
-        let same = state.change == change;
-        if let Some(c) = state.current.as_mut().filter(|c| c.id == id && same) {
+            let current = state.current.as_mut();
+            let ended = |c: &Current| c.ending.as_ref().is_some_and(|e| e.record == record);
             match saved {
-                Ok(home) => (c.saved, c.save_error, c.unsaved) = (Some(home), None, false),
-                Err(e) => c.save_error = Some(e.message),
+                Ok(home) => {
+                    if let Some(c) = current {
+                        c.save_error = None;
+                        if ended(c) {
+                            c.saved = Some(home);
+                        }
+                    }
+                }
+                Err(e) => {
+                    log::warn!("couldn't save the game played: {}", e.message);
+                    if let Some(c) = current {
+                        c.save_error = Some(if ended(c) && c.game.is_over() {
+                            e.message.clone()
+                        } else {
+                            format!(
+                                "An earlier game isn't saved yet: {}. It's tried again after this one",
+                                e.message
+                            )
+                        });
+                    }
+                    failed = Some(e.message);
+                }
             }
         }
-        true
     }
 
     /// Where the game was saved, for the database app to open.
     pub fn saved(&self) -> Option<GameHome> {
-        self.lock().current.as_ref()?.saved.clone()
+        self.lock().current.as_ref().filter(|c| c.game.is_over())?.saved.clone()
     }
 }
 

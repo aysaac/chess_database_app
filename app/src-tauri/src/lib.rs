@@ -103,7 +103,9 @@ pub fn run() {
             // Its tabs went with it, and any still on its way.
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<AppState>().drop_window_sessions(window.label());
-                window.state::<AppState>().forget_window(window.label());
+                let state = window.state::<AppState>();
+                state.forget_window(window.label());
+                state.editor_games.lock().expect("editor games lock").remove(window.label());
                 // Its page saved the game and stopped the engines (`play_close`)
                 // unless it was killed.
                 if window.label() == commands::play::PLAY_WINDOW

@@ -4,12 +4,14 @@
 // new game being set up.
 import type { DrawShape } from "@lichess-org/chessground/draw";
 import type { Key } from "@lichess-org/chessground/types";
+import { untrack } from "svelte";
 import { api, onPlay, onPlayStart } from "../api";
 import type { EngineDto } from "../bindings/EngineDto";
 import type { PlayDto } from "../bindings/PlayDto";
 import type { PlayPaceDto } from "../bindings/PlayPaceDto";
+import type { PlaySetupDto } from "../bindings/PlaySetupDto";
 import type { PlayStartDto } from "../bindings/PlayStartDto";
-import { clockPace, other, pgnDate, type Side } from "../play";
+import { clockPace, other, pgnDate, readPace, type Side } from "../play";
 import { notices } from "./notify.svelte";
 import { prefs } from "./prefs.svelte";
 
@@ -26,7 +28,7 @@ const arrow = (uci: string, brush: string): DrawShape => ({
 
 class PlayStore {
   game = $state.raw<PlayDto | null>(null);
-  /** The Modern panel sets up a new game (a game going on waits behind it). */
+  /** The Modern panel sets up a new game (a game going on waits behind it, its clocks stopped). */
   setup = $state(true);
   dialog = $state<PlayDialog | null>(null);
   /** Where the next game starts; null: the usual position. */
@@ -49,6 +51,14 @@ class PlayStore {
   /** When `game` came, by the page's clock, and that clock now. */
   #came = 0;
   #now = $state(0);
+  /** The game whose clocks were stopped while something covers it. */
+  #paused: number | null = null;
+  /** The side at the bottom before a new game was set up. */
+  #facing: Side = "white";
+  /** The side the player was last told they have. */
+  #side: string | null = null;
+  /** What the game was started with, for a rematch. */
+  #begun: PlaySetupDto | null = null;
   #hint: { uci: string; san: string; piece: string } | null = null;
 
   // ---- how it looks and what a new game is, remembered ---------------------
@@ -57,6 +67,8 @@ class PlayStore {
     return prefs.get<string>("playStyle", "modern") === "classic" ? "classic" : "modern";
   }
   set style(s: PlayStyle) {
+    // Classic has no setup beside the board: the game comes back.
+    if (this.game && this.setup) this.back();
     prefs.set("playStyle", s);
   }
   /** Classic: the clocks at the board, as in Modern, not in their own pane. */
@@ -87,15 +99,7 @@ class PlayStore {
     prefs.set("playPace", JSON.stringify(p));
   }
   // Preferences are plain values, so the pace is saved as text.
-  #pace = $derived.by((): PlayPaceDto => {
-    try {
-      const p = JSON.parse(prefs.get("playPace", "")) as PlayPaceDto;
-      if (p.kind !== "clock" || p.stages.length) return p;
-    } catch {
-      // None saved, or not by this version.
-    }
-    return clockPace(5, 0);
-  });
+  #pace = $derived(readPace(prefs.get("playPace", "")) ?? clockPace(5, 0));
   /** From a position, the side to move unless chosen; that choice isn't kept. */
   #startColour = $state<PlayColour>("random");
   get colour(): PlayColour {
@@ -204,6 +208,21 @@ class PlayStore {
     const timer = setInterval(() => {
       if (this.game?.clocks.running) this.#now = performance.now();
     }, 50);
+    // A game behind the new game's setup or a dialog waits.
+    const stopPausing = $effect.root(() => {
+      $effect(() => {
+        const g = this.game;
+        if (!g || g.outcome || this.starting) return;
+        const covered = this.settingUp || (!!this.dialog && this.dialog !== "resign");
+        if (covered && g.clocks.running && !this.held) {
+          this.#paused = g.game;
+          void untrack(() => this.stopClocks(true));
+        } else if (!covered && this.#paused === g.game) {
+          this.#paused = null;
+          if (g.clocks.stopped) void untrack(() => this.stopClocks(false));
+        }
+      });
+    });
     void (async () => {
       // A page loaded again finds its game.
       const g = await api.playState().catch(() => null);
@@ -217,6 +236,7 @@ class PlayStore {
     })();
     return () => {
       clearInterval(timer);
+      stopPausing();
       for (const stop of stops) void stop.then((f) => f());
     };
   }
@@ -238,11 +258,27 @@ class PlayStore {
 
   /** Sets up a new game, from `start` if given. The one going on stays until it starts. */
   prepare(start: PlayStartDto | null = null) {
+    if (!this.settingUp) this.#facing = this.orientation;
     this.start = start;
     this.#startColour = "random";
     this.setup = true;
     if (this.style === "classic") this.dialog = "new";
     if (this.settingUp) this.#face();
+  }
+
+  /** Leaves the setup or its dialog: the game, if there is one, goes on. */
+  back() {
+    this.dialog = null;
+    this.start = null;
+    if (this.game) {
+      if (this.settingUp) this.orientation = this.#facing;
+      this.setup = false;
+    } else this.#face();
+  }
+  /** Closes a level's dialog; in Modern the setup may be behind it. */
+  closeLevel() {
+    if (this.style === "classic") this.back();
+    else this.dialog = null;
   }
 
   /** The side at the bottom while a game is set up: the one chosen, or to move. */
@@ -259,6 +295,11 @@ class PlayStore {
     const old = this.game;
     // Answers and events can overtake each other.
     if (old && g.seq < old.seq) return;
+    if (g.game !== old?.game) this.#side = g.player;
+    else if (g.player !== this.#side && !g.ask && !g.checking) {
+      this.#side = g.player;
+      notices.show(`You play ${g.player === "white" ? "White" : "Black"} now`);
+    }
     if (g.moves.length !== old?.moves.length || g.game !== old.game) {
       this.shapes = [];
       this.message = "";
@@ -280,50 +321,51 @@ class PlayStore {
 
   // ---- commands ---------------------------------------------------------------
 
-  /** Starts a game as it's set up; `side` overrides the colour chosen. */
-  async begin(side?: Side) {
-    if (this.starting) return;
+  /** Starts a game as it's set up. */
+  begin(side?: Side) {
     const start = this.start;
     // "Random" from a position plays the side to move.
-    const toMove = (start?.position.split(" ")[1] === "b" ? "black" : "white") as Side;
+    const toMove: Side = start?.position.split(" ")[1] === "b" ? "black" : "white";
     const colour = side ?? this.colour;
     const mine = colour !== "random" ? colour : start ? toMove : Math.random() < 0.5 ? "white" : "black";
+    return this.#begin({ start, white: mine === "white", pace: this.pace, elo: this.elo, ...this.#about() });
+  }
+  /** The same game again with the other colour. */
+  rematch() {
+    const g = this.game;
+    if (!g) return;
+    // After a reload of the page, how it began is read off the game.
+    const start = g.startFen === START_FEN ? null : { fen: g.startFen, moves: [], position: g.startFen, title: "" };
+    const same = this.#begun ?? { start, pace: g.pace, elo: g.elo };
+    return this.#begin({ ...same, white: g.player !== "white", ...this.#about() });
+  }
+  #about() {
+    return { coach: this.coach, name: this.name.trim() || "You", date: pgnDate(new Date()) };
+  }
+  async #begin(setup: PlaySetupDto) {
+    if (this.starting) return;
     this.starting = true;
     try {
-      const g = await api.playNew({
-        start,
-        white: mine === "white",
-        pace: this.pace,
-        elo: this.elo,
-        coach: this.coach,
-        name: this.name.trim() || "You",
-        date: pgnDate(new Date()),
-      });
+      const g = await api.playNew(setup);
+      this.#begun = setup;
+      this.#take(g);
       this.setup = false;
       this.dialog = null;
-      this.orientation = mine;
-      this.#take(g);
+      this.start = null;
+      this.orientation = setup.white ? "white" : "black";
     } catch (e) {
       notices.error(e);
     } finally {
       this.starting = false;
     }
   }
-  /** The same game again with the other colour. */
-  rematch() {
-    if (this.game) return this.begin(other(this.game.player as Side));
-  }
 
   async move(orig: string, dest: string, promotion: string | null = null) {
-    const before = this.game?.player;
     try {
       const answer = await api.playZoneMove(orig, dest, promotion);
       if (answer.kind === "needsPromotion") this.promotion = { orig, dest };
       else if (answer.kind === "illegal") this.redraw++;
-      else {
-        this.#take(answer.state);
-        if (answer.state.player !== before && !answer.state.ask) this.#sides(answer.state.player as Side);
-      }
+      else this.#take(answer.state);
     } catch (e) {
       this.redraw++;
       notices.error(e);
@@ -335,20 +377,14 @@ class PlayStore {
     if (p && role) void this.move(p.orig, p.dest, role);
     else this.redraw++;
   }
-  #sides(side: Side) {
-    notices.show(`You play ${side === "white" ? "White" : "Black"} now`);
-  }
-
   answer = (keep: boolean) => this.#do(() => api.playAnswer(keep));
   takeBack = () => this.#do(api.playTakeBack);
   replay = () => this.#do(api.playReplay);
   resign = () => this.#do(api.playResign);
   stopClocks = (stop: boolean) => this.#do(() => api.playStopClocks(stop));
   async moveNow() {
-    const mine = this.myTurn;
     this.at = null;
     await this.#do(api.playMoveNow);
-    if (mine) this.#sides(other(this.game!.player as Side));
   }
   async offerDraw() {
     try {
@@ -364,15 +400,19 @@ class PlayStore {
     if (this.game) await this.#do(() => api.playCoach(on));
   }
 
+  get #end(): string | undefined {
+    return this.game?.moves.at(-1)?.fen ?? this.game?.startFen;
+  }
   /** Asks for something about the position; dropped if the game moved on meanwhile. */
   async #ask<T>(f: () => Promise<T>, then: (answer: T) => void) {
     if (this.asking || !this.game) return;
-    const { game, moves } = this.game;
+    const { game } = this.game;
+    const fen = this.#end;
     this.asking = true;
     this.at = null;
     try {
       const answer = await f();
-      if (this.game?.game === game && this.game.moves.length === moves.length) then(answer);
+      if (this.game?.game === game && this.#end === fen) then(answer);
     } catch (e) {
       notices.error(e);
     } finally {

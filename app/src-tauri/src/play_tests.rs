@@ -1,6 +1,6 @@
 //! Tests of the Play zone's game, against the toy engine.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 use super::*;
@@ -185,7 +185,7 @@ fn a_finished_game_is_saved_once() {
     let dto = r.wait("the save", |d| d.saved_in.is_some());
     assert_eq!(dto.saved_in.as_deref(), Some("Played games"));
     r.start(setup(true));
-    r.zone.close();
+    r.zone.close().unwrap();
     let saved = r.saved.lock().unwrap();
     assert_eq!(saved.len(), 1, "nor the empty game after it");
     let headers = &saved[0].headers;
@@ -205,7 +205,7 @@ fn an_unfinished_game_is_saved_when_it_goes() {
     r.wait("an answer", |d| d.moves.len() == 2);
     r.play("d2d4");
     r.wait("an answer", |d| d.moves.len() == 4);
-    r.zone.close();
+    r.zone.close().unwrap();
     assert_eq!(r.saved(), 1);
     assert_eq!(r.saved.lock().unwrap()[0].headers.result, GameResult::Unknown);
     assert!(r.zone.view().is_none());
@@ -266,22 +266,150 @@ fn a_failed_engine_can_be_tried_again() {
     assert!(dto.error.is_none());
 }
 
-/// A database that can't take a game: the next game says so.
-#[test]
-fn a_game_that_cant_be_saved_is_not_lost_silently() {
-    let tries = Arc::new(AtomicU32::new(0));
-    let count = tries.clone();
+/// A zone whose saves fail while `.1` is set, with what was saved.
+fn failing() -> (Arc<Zone>, Arc<AtomicBool>, Arc<Mutex<Vec<Game>>>) {
+    let fails = Arc::new(AtomicBool::new(true));
+    let saved: Arc<Mutex<Vec<Game>>> = Arc::default();
+    let (failing, into) = (fails.clone(), saved.clone());
     let zone = Zone::new(Hooks {
         changed: Box::new(|_| {}),
-        save: Box::new(move |_| {
-            count.fetch_add(1, Ordering::SeqCst);
-            Err(AppError::invalid("disk full"))
+        save: Box::new(move |game| {
+            if failing.load(Ordering::SeqCst) {
+                return Err(AppError::invalid("disk full"));
+            }
+            into.lock().unwrap().push(game.clone());
+            Ok(GameHome { path: "Played games.chessdb".into(), uid: chess_db::GameUid::from_bytes([7; 16]) })
         }),
     });
+    (zone, fails, saved)
+}
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !is() {
+        assert!(Instant::now() < end, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A game that couldn't be saved stays, whatever comes next, until it can.
+#[test]
+fn a_game_that_cant_be_saved_is_kept_for_later() {
+    let (zone, fails, saved) = failing();
+    let error = || zone.view().and_then(|d| d.save_error).unwrap_or_default();
     zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
     zone.play(Square::E2, Square::E4, None).unwrap();
     zone.resign().unwrap();
+    until("the failure", || error() == "disk full");
+    // Neither taking back nor a new game loses it.
+    zone.take_back().unwrap();
+    zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
+    until("the next game to say so", || error().contains("earlier game") && error().contains("disk full"));
+    assert!(zone.close().is_err());
+    assert!(zone.view().is_some(), "the window may stay open");
+    fails.store(false, Ordering::SeqCst);
+    zone.close().unwrap();
+    let saved = saved.lock().unwrap();
+    assert_eq!((saved.len(), saved[0].headers.result), (1, GameResult::BlackWins));
+}
+
+/// An unfinished game that couldn't be saved comes back, with its clocks
+/// stopped, and is saved once in the end.
+#[test]
+fn a_close_that_fails_gives_the_game_back() {
+    let (zone, fails, saved) = failing();
+    zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
+    for (n, (from, to)) in [(Square::E2, Square::E4), (Square::D2, Square::D4)].into_iter().enumerate() {
+        zone.play(from, to, None).unwrap();
+        until("an answer", || zone.view().unwrap().moves.len() == 2 * n + 2);
+    }
+    assert!(zone.close().is_err());
+    let dto = zone.view().unwrap();
+    assert_eq!((dto.moves.len(), dto.clocks.stopped), (4, true));
+    zone.play(Square::A2, Square::A3, None).unwrap();
+    until("the game going on", || zone.view().unwrap().moves.len() == 6);
+    fails.store(false, Ordering::SeqCst);
+    zone.close().unwrap();
+    let saved = saved.lock().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert!(zone.view().is_none());
+}
+
+/// A slow save doesn't hold a new game up, nor let the old one go on.
+#[test]
+fn the_old_game_is_over_when_a_new_one_starts() {
+    let saved: Arc<Mutex<Vec<Game>>> = Arc::default();
+    let into = saved.clone();
+    let zone = Zone::new(Hooks {
+        changed: Box::new(|_| {}),
+        save: Box::new(move |game| {
+            std::thread::sleep(Duration::from_millis(800));
+            into.lock().unwrap().push(game.clone());
+            Ok(GameHome { path: "Played games.chessdb".into(), uid: chess_db::GameUid::from_bytes([7; 16]) })
+        }),
+    });
+    zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
+    for (n, (from, to)) in [(Square::E2, Square::E4), (Square::D2, Square::D4)].into_iter().enumerate() {
+        zone.play(from, to, None).unwrap();
+        until("an answer", || zone.view().unwrap().moves.len() == 2 * n + 2);
+    }
+    let asked = Instant::now();
     let dto = zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
-    assert!(dto.save_error.is_some_and(|e| e.contains("disk full")));
-    assert!(tries.load(Ordering::SeqCst) >= 1);
+    assert!(asked.elapsed() < Duration::from_millis(700) && dto.moves.is_empty());
+    zone.resign().unwrap();
+    zone.close().unwrap();
+    assert_eq!(saved.lock().unwrap().len(), 1, "the old game once, and not the empty one");
+}
+
+/// Replaying the move that ended a game doesn't save it again.
+#[test]
+fn the_same_end_is_saved_once() {
+    let r = rig();
+    r.start(from("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", true));
+    r.play("d1d8");
+    r.wait("the save", |d| d.saved_in.is_some());
+    assert!(r.zone.take_back().unwrap().saved_in.is_none());
+    let dto = r.zone.replay().unwrap();
+    assert!(dto.outcome.is_some() && dto.saved_in.is_some());
+    r.zone.close().unwrap();
+    assert_eq!(r.saved(), 1);
+}
+
+/// The engine's error goes when it moves again, however it came to.
+#[test]
+fn an_error_goes_when_the_engine_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    r.zone.start(config(scripted_fake_uci(dir.path(), "refuse ok"), &[]), &setup(true)).unwrap();
+    r.play("e2e4");
+    r.wait("the failure", |d| d.error.is_some());
+    r.zone.stop_clocks(true).unwrap();
+    r.zone.stop_clocks(false).unwrap();
+    let dto = r.wait("its move", |d| d.moves.len() == 2);
+    assert!(dto.error.is_none() && r.zone.is_playing());
+}
+
+/// The engine's score is of the side it has, and of this position.
+#[test]
+fn a_draw_isnt_agreed_on_an_old_score() {
+    let r = rig();
+    let start = from("4k3/8/8/8/8/8/4P3/4K3 w - - 0 60", true);
+    r.start(slow(PlaySetupDto { ..start }));
+    r.play("e2e4");
+    r.zone.lock().current.as_mut().unwrap().score = Some(Score::Cp(-900));
+    // The engine's side now has the better game.
+    r.play("e8e7");
+    assert_eq!(r.zone.lock().current.as_ref().unwrap().score, Some(Score::Cp(900)));
+    assert!(!r.zone.offer_draw().unwrap().0);
+    r.zone.take_back().unwrap();
+    assert_eq!(r.zone.lock().current.as_ref().unwrap().score, None);
+}
+
+#[test]
+fn the_window_hears_that_the_coach_looks() {
+    let r = rig();
+    r.start(PlaySetupDto { coach: true, ..setup(true) });
+    r.play("e2e4");
+    let dto = r.wait("the check", |d| d.checking);
+    assert!(!dto.clocks.running && dto.moves.is_empty());
 }

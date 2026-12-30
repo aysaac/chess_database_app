@@ -16,6 +16,8 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") onPick(null);
+    // Ctrl+N is a command, not a knight.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const hit = roles.find((r) => r.role === e.key.toLowerCase());
     if (hit) onPick(hit.role);
   }

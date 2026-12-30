@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { captured, clockPace, clockText, moveRows, NO_CLOCK, paceLabel, pgnDate, spentText } from "./play.ts";
+import { captured, clockPace, clockText, moveRows, NO_CLOCK, paceLabel, pgnDate, readPace, spentText } from "./play.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -21,6 +21,15 @@ test("times are named shortly", () => {
   assert.equal(paceLabel({ kind: "depth", depth: 8 }), "No clock, depth 8");
   const stages = [{ moves: 40, timeMs: 7_200_000, incMs: 0 }, { moves: null, timeMs: 1_800_000, incMs: 30_000 }];
   assert.equal(paceLabel({ kind: "clock", stages }), "120 min/40 + 30 min (+30 s)");
+});
+
+test("a saved pace that isn't one is left out", () => {
+  const long = { kind: "clock", stages: [{ moves: 40, timeMs: 7_200_000, incMs: 0 }, { moves: null, timeMs: 1_800_000, incMs: 0 }] };
+  for (const pace of [clockPace(3, 2), NO_CLOCK, { kind: "depth", depth: 9 }, long]) {
+    assert.deepEqual(readPace(JSON.stringify(pace)), pace);
+  }
+  const bad = ["", "5", "null", "{}", '{"kind":"clock"}', '{"kind":"clock","stages":[]}', '{"kind":"clock","stages":[{}]}', '{"kind":"depth"}'];
+  for (const text of bad) assert.equal(readPace(text), null, text);
 });
 
 test("counts what each side took, but not pawns that promoted", () => {
