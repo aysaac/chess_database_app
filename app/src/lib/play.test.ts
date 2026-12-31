@@ -82,7 +82,7 @@ test("a pawn on the last rank promotes", () => {
 
 test("the lines of a calculation", () => {
   const step = (id: number, parent: number) =>
-    ({ id, parent, san: `m${id}`, number: 1, white: true, legal: true, grade: null, points: null, punishes: false, better: null }) as const;
+    ({ id, parent, uci: "e2e4", san: `m${id}`, number: 1, white: true, legal: true, grade: null, points: null, punishes: false, better: null }) as const;
   // 1 2 3, with 4 instead of 3, 5 after it, 6 instead of 2, and 7 instead of 1.
   const lines = calcLines([step(1, 0), step(2, 1), step(3, 2), step(4, 2), step(5, 4), step(6, 1), step(7, 0)]);
   assert.deepEqual(lines.map((l) => [l.depth, ...l.steps.map((s) => s.id)]), [[0, 1, 2, 3], [1, 6], [1, 4, 5], [0, 7]]);

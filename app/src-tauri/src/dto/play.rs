@@ -313,6 +313,9 @@ pub struct PlayStepDto {
     pub id: u32,
     /// 0: the start.
     pub parent: u32,
+    /// Its squares, shown until it's scored: the notation would tell which
+    /// piece stands there.
+    pub uci: String,
     pub san: String,
     pub number: u32,
     pub white: bool,

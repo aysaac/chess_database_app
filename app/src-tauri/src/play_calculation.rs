@@ -13,7 +13,7 @@ use chess_core::notation::san;
 use chess_core::position::parse_uci;
 use chess_core::shakmaty::{Chess, Position, Role, Square};
 use chess_engine::SearchPosition;
-use chess_engine::calculation::{Calculation, Grade, Look, Validity, meant, playable};
+use chess_engine::calculation::{Calculation, Grade, Look, Validity, meant, playable, squares};
 
 use super::{Current, Zone, hint, no_game};
 use crate::dto::play::{
@@ -71,6 +71,7 @@ impl Calc {
             PlayStepDto {
                 id: id as u32,
                 parent: s.parent as u32,
+                uci: squares(s),
                 san: if told && s.validity == Validity::Illegal {
                     meant(s)
                 } else {

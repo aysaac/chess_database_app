@@ -341,7 +341,9 @@ at any position of a game, during it too. Drills with set positions aren't built
 
 - **The pieces stand still.** Moves of both sides are entered by their two
   squares, clicked or dragged over; clicking an earlier move and entering
-  another branches off. The game goes on: the clocks run.
+  another branches off. The last one is an arrow on the board. Until it's
+  scored a move is written as its squares (e2e4), as notation would tell which
+  piece stands there. The game goes on: the clocks run.
 - **Look:** holding the right mouse button (or the Look button) shows the
   position the line leads to. How often is counted.
 - **Illegal moves are taken without a word** and marked when it's scored;

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The lines of a calculation (TRN-08): the one entered first, then what
-  // branches off. Once scored, each move says what it's worth.
+  // branches off. Until it's scored a move is only its squares: notation
+  // would tell which piece stands there. Once scored, each move says what it's worth.
   import type { PlayCalculationDto } from "../../bindings/PlayCalculationDto";
   import type { PlayStepDto } from "../../bindings/PlayStepDto";
   import { calcLines, stepMark, stepNote } from "../../play";
@@ -11,7 +12,7 @@
 </script>
 
 {#snippet label(s: PlayStepDto, first: boolean)}
-  {#if s.white || first}<i>{s.number}{s.white ? "." : "…"}</i>{/if}<span class="san">{s.san}</span>{stepMark(s)}
+  {#if s.white || first}<i>{s.number}{s.white ? "." : "…"}</i>{/if}<span class="san">{calc.scored ? s.san : s.uci}</span>{stepMark(s)}
 {/snippet}
 
 <div class="lines">

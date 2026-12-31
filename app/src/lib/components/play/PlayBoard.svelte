@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import { Chessground } from "@lichess-org/chessground";
   import type { Api } from "@lichess-org/chessground/api";
+  import type { DrawShape } from "@lichess-org/chessground/draw";
   import type { Key } from "@lichess-org/chessground/types";
   import { board as boardPrefs } from "../../stores/board.svelte";
   import { turnOf } from "../../play";
@@ -61,7 +62,18 @@
   });
 
   $effect(() => {
-    if (play.calc) cg?.setAutoShapes(play.picked ? [{ orig: play.picked as Key, brush: "blue" }] : []);
+    const calc = play.calc;
+    if (calc) {
+      // The move just entered: green for the side that starts, red for the other.
+      const last = calc.steps.find((s) => s.id === calc.at);
+      const shapes: DrawShape[] = [];
+      if (last) {
+        const brush = last.white === calc.steps[0].white ? "green" : "red";
+        shapes.push({ orig: last.uci.slice(0, 2) as Key, dest: last.uci.slice(2, 4) as Key, brush });
+      }
+      if (play.picked) shapes.push({ orig: play.picked as Key, brush: "blue" });
+      cg?.setAutoShapes(shapes);
+    }
     else cg?.setAutoShapes(play.live ? play.shapes : []);
   });
 

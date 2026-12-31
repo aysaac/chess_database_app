@@ -621,6 +621,7 @@ fn calculations_are_kept_scored_and_saved() {
     let dto = calc("d5d8");
     let c = &dto.calculations[0];
     assert_eq!(c.steps.iter().map(|s| s.san.as_str()).collect::<Vec<_>>(), ["Qd5", "exd5", "d8"]);
+    assert_eq!(c.steps[1].uci, "e6d5");
     assert!(c.steps.iter().all(|s| s.legal.is_none() && s.grade.is_none()), "nothing is told");
     assert!(c.board.starts_with("3pk3/"), "as imagined: {}", c.board);
     r.zone.calc_goto(0).unwrap();

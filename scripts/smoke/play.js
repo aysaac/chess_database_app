@@ -204,6 +204,8 @@
     await wait(300);
     expect(g().moves.length === plies && drawn() === calcAt, "the pieces where they were");
     expect(play.calc.steps.every((s) => s.legal === null) && !$(".calc").innerText.includes("illegal"), "nothing told");
+    expect($(".calc .lines").innerText.includes("a1a8") && !$(".calc .lines").innerText.includes("R"), "squares, not notation");
+    expect(document.querySelectorAll(".court svg.cg-shapes line").length === 1, "an arrow for the last move");
     expect(g().clocks.running, "the clock runs on");
     pointer("pointerdown", "e4", 2);
     await wait(400);

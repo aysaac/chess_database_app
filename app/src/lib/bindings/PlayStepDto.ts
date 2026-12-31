@@ -12,7 +12,12 @@ id: number,
 /**
  * 0: the start.
  */
-parent: number, san: string, number: number, white: boolean, 
+parent: number, 
+/**
+ * Its squares, shown until it's scored: the notation would tell which
+ * piece stands there.
+ */
+uci: string, san: string, number: number, white: boolean, 
 /**
  * Whether it can be played; null: not told yet, or it follows an
  * illegal move.

@@ -855,11 +855,11 @@ class PlayStore {
     if (looks && !this.peeking) void this.#do(api.playCalcPeek);
     this.peeking = looks;
   }
-  #calcHint: { piece: string; san: string } | null = null;
+  #calcHint: { piece: string; uci: string } | null = null;
   /** A good move that isn't entered yet: first the piece, then the move. */
   async calcHint() {
     const known = this.#calcHint;
-    if (known) return void (this.calcMessage = `${known.san} is a good move here.`);
+    if (known) return void (this.calcMessage = `${known.uci} is a good move here.`);
     const c = this.calc;
     if (!c || this.asking) return;
     this.asking = true;

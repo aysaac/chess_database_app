@@ -364,6 +364,12 @@ fn imagined(board: &Board, from: Square, to: Square, promotion: Option<Role>) ->
     }
 }
 
+/// The move's squares, which say nothing about what stands there: "e2e4".
+pub fn squares(step: &Step) -> String {
+    let promotion = step.promotion.map(|r| r.char().to_string()).unwrap_or_default();
+    format!("{}{}{promotion}", step.from, step.to)
+}
+
 /// A move that can't be played: its squares say what was meant.
 pub fn meant(step: &Step) -> String {
     format!("{} ({}–{})", step.text, step.from, step.to)
