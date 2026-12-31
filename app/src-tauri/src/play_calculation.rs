@@ -41,6 +41,8 @@ pub(super) struct Calc {
     at: usize,
     /// How often the player had a look at the board.
     peeks: u32,
+    /// Put away to go on with later: only the player has it scored.
+    minimized: bool,
     stage: Stage,
     error: Option<String>,
 }
@@ -101,6 +103,7 @@ impl Calc {
             board: self.tree.placement(self.at),
             steps: steps.collect(),
             peeks: self.peeks,
+            minimized: self.minimized,
             scored: told,
             scoring: self.stage == Stage::Wanted,
             points,
@@ -263,7 +266,7 @@ impl Current {
         let (tell, open) = (self.may_tell(), self.calculating);
         let mut wanted = false;
         for c in &mut self.calcs {
-            if tell && c.stage == Stage::Stored && Some(c.id) != open && c.error.is_none() {
+            if tell && !c.minimized && c.stage == Stage::Stored && Some(c.id) != open && c.error.is_none() {
                 c.stage = Stage::Wanted;
                 wanted = true;
             }
@@ -315,11 +318,13 @@ impl Zone {
                     tree: Calculation::new(start),
                     at: 0,
                     peeks: 0,
+                    minimized: false,
                     stage: Stage::Stored,
                     error: None,
                 });
                 c.calculated
             });
+            c.calcs.iter_mut().filter(|k| k.id == id).for_each(|k| k.minimized = false);
             c.calculating = Some(id);
             Ok(())
         })?;
@@ -385,10 +390,10 @@ impl Zone {
     }
 
     /// Ends the calculation. It's kept with the game, and scored as soon as
-    /// that gives nothing away.
-    pub fn calc_done(&self) -> AppResult<PlayDto> {
+    /// that gives nothing away; `minimize`d, it waits to be gone on with.
+    pub fn calc_done(&self, minimize: bool) -> AppResult<PlayDto> {
         let ((score, save), dto) = self.calculation(|c| {
-            c.open_calc()?;
+            c.open_calc()?.minimized = minimize;
             c.calculating = None;
             c.calcs.retain(|k| !k.tree.is_empty());
             c.note_calculations();
@@ -409,7 +414,7 @@ impl Zone {
             let calc = c.calcs.iter_mut().find(|k| k.id == id && Some(id) != open);
             let calc = calc.ok_or_else(|| AppError::invalid("finish the calculation first"))?;
             if calc.stage == Stage::Stored {
-                (calc.stage, calc.error) = (Stage::Wanted, None);
+                (calc.stage, calc.error, calc.minimized) = (Stage::Wanted, None, false);
             }
             Ok(())
         })?;

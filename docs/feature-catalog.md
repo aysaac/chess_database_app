@@ -356,6 +356,8 @@ at any position of a game, during it too. Drills with set positions aren't built
   that weren't looked at are listed. In a game against the engine it's
   scored when the game is over, or on Score now, as it shows the best moves.
 - **Hint:** a good move that isn't entered yet, first the piece.
+- **Minimize** puts a calculation away unscored, to go on with later. It's
+  scored only when the player asks.
 - **Not there:** judging the final position, and the best move of a piece
   under the mouse wheel.
 

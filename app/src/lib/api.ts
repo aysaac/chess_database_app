@@ -573,8 +573,8 @@ export const api = {
   playCalcGoto: (step: number) => invoke<PlayDto>("play_calc_goto", { step }),
   playCalcUndo: () => invoke<PlayDto>("play_calc_undo"),
   playCalcPeek: () => invoke<PlayDto>("play_calc_peek"),
-  /** Keeps it with the game; scored once that gives nothing away. */
-  playCalcDone: () => invoke<PlayDto>("play_calc_done"),
+  /** Keeps it with the game; scored once that gives nothing away, or put away unscored to go on with later. */
+  playCalcDone: (minimize: boolean) => invoke<PlayDto>("play_calc_done", { minimize }),
   playCalcScore: (id: number) => invoke<PlayDto>("play_calc_score", { id }),
   playCalcDelete: (id: number) => invoke<PlayDto>("play_calc_delete", { id }),
   /** A good move that isn't entered there yet; null: all are. */

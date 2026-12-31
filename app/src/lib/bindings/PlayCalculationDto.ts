@@ -24,7 +24,11 @@ start: string, board: string, steps: Array<PlayStepDto>,
 /**
  * How often the player looked at the board.
  */
-peeks: number, scored: boolean, scoring: boolean, points: number, most: number, illegal: number, 
+peeks: number, 
+/**
+ * Put away unscored, to go on with later.
+ */
+minimized: boolean, scored: boolean, scoring: boolean, points: number, most: number, illegal: number, 
 /**
  * Good first moves that weren't calculated.
  */

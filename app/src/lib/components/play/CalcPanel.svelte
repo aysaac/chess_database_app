@@ -18,7 +18,10 @@
 </script>
 
 <section class="calc" aria-label="Assisted calculation">
-  <h2><Icon name="brain" size={18} />Assisted calculation</h2>
+  <h2>
+    <Icon name="brain" size={18} /><span>Assisted calculation</span>
+    <button class="small" title="Put it away without scoring it, to go on with later" onclick={() => play.calcDone(true)}>Minimize</button>
+  </h2>
   <p>
     {#if calc.steps.length}
       Enter the next move, or click a move to branch off from it.
@@ -71,6 +74,17 @@
     align-items: center;
     gap: 8px;
     font-size: 16px;
+  }
+
+  h2 span {
+    flex: 1;
+  }
+
+  .small {
+    padding: 3px 9px;
+    border-color: var(--rule);
+    font-size: 13px;
+    font-weight: 400;
   }
 
   p {

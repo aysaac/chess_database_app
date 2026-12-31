@@ -842,10 +842,15 @@ class PlayStore {
     this.#still();
     return this.#do(api.playCalcUndo);
   }
-  calcDone() {
+  calcDone(minimize = false) {
     this.#still();
     this.promotion = null;
-    return this.#do(api.playCalcDone);
+    return this.#do(() => api.playCalcDone(minimize));
+  }
+  /** Goes on with a calculation that was put away. */
+  async calcResume(ply: number) {
+    await this.goTo(ply);
+    await this.calculate();
   }
   calcScore = (id: number) => this.#do(() => api.playCalcScore(id));
   calcDelete = (id: number) => this.#do(() => api.playCalcDelete(id));

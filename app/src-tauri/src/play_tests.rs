@@ -630,7 +630,7 @@ fn calculations_are_kept_scored_and_saved() {
     assert!(calc("a5a6").calculations[0].steps.len() == 5);
     assert_eq!(r.zone.calc_undo().unwrap().calculations[0].steps.len(), 4);
     r.zone.calc_peek().unwrap();
-    let done = r.zone.calc_done().unwrap();
+    let done = r.zone.calc_done(false).unwrap();
     let c = &done.calculations[0];
     assert!(!c.open && !c.scoring && !c.scored && c.peeks == 1, "it waits for the end");
     // Played, and the game given up: now it's scored.
@@ -665,8 +665,13 @@ fn a_calculation_goes_with_the_position() {
     r.zone.calculate(None).unwrap();
     r.zone.calc_move(Square::E7, Square::E5, None).unwrap();
     assert!(r.zone.calc_hint().unwrap().is_some());
+    // Put away, it isn't scored, and gone on with it has its lines.
+    let c = r.zone.calc_done(true).unwrap().calculations.remove(0);
+    assert!(c.minimized && !c.open && !c.scoring && !c.scored);
+    let c = r.zone.calculate(None).unwrap().calculations.remove(0);
+    assert!(c.open && !c.minimized && c.steps.len() == 1);
     // Nobody to give it away to: scored at once. At the game's end it's a comment.
-    r.zone.calc_done().unwrap();
+    r.zone.calc_done(false).unwrap();
     r.wait("the score", |d| d.calculations.first().is_some_and(|c| c.scored));
     let game = r.zone.game().unwrap();
     assert_eq!(game.mainline_len(), 1, "not a move of the game");
@@ -681,7 +686,7 @@ fn a_calculation_goes_with_the_position() {
     // Taken back while it's scored: it's scored for the position it was made in.
     r.zone.calculate(None).unwrap();
     r.zone.calc_move(Square::D7, Square::D5, None).unwrap();
-    r.zone.calc_done().unwrap();
+    r.zone.calc_done(false).unwrap();
     r.zone.take_back().unwrap();
     std::thread::sleep(Duration::from_millis(100));
     let mut dto = r.zone.replay().unwrap();
@@ -695,5 +700,5 @@ fn a_calculation_goes_with_the_position() {
     assert!(c.scored && c.steps[0].grade.is_some() && c.error.is_none(), "{c:?}");
     // An empty one isn't kept.
     r.zone.calculate(Some(0)).unwrap();
-    assert_eq!(r.zone.calc_done().unwrap().calculations.len(), 1, "only the scored one");
+    assert_eq!(r.zone.calc_done(false).unwrap().calculations.len(), 1, "only the scored one");
 }

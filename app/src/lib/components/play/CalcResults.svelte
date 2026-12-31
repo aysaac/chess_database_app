@@ -22,7 +22,7 @@
     {#each kept as c (c.id)}
       <button class="row" aria-expanded={shown === c.id} onclick={() => ((chosen = shown === c.id ? -1 : c.id), shown !== c.id && play.goTo(c.ply))}>
         <span>{where(c)}</span>
-        <b>{c.scored ? `${c.points} of ${c.most} points` : c.scoring ? "Scoring…" : "Not scored yet"}</b>
+        <b>{c.scored ? `${c.points} of ${c.most} points` : c.scoring ? "Scoring…" : c.minimized ? "Minimized" : "Not scored yet"}</b>
       </button>
       {#if shown === c.id}
         <div class="body">
@@ -35,10 +35,11 @@
             </p>
           {:else if c.error}
             <p role="alert">It couldn’t be scored: {c.error}</p>
-          {:else if live && !c.scoring}
+          {:else if live && !c.scoring && !c.minimized}
             <p>It’s scored when the game is over, as that shows the best moves.</p>
           {/if}
           <div class="actions">
+            {#if c.minimized}<button disabled={!play.canCalculate} onclick={() => play.calcResume(c.ply)}>Continue</button>{/if}
             {#if !c.scored && !c.scoring}<button onclick={() => play.calcScore(c.id)}>Score now</button>{/if}
             <button onclick={() => play.calcDelete(c.id)}>Delete</button>
           </div>

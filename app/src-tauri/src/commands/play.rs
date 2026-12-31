@@ -508,9 +508,10 @@ pub async fn play_calc_peek(app: AppHandle) -> AppResult<PlayDto> {
     zone(&app).calc_peek()
 }
 
+/// Ends a calculation, or puts it away unscored to go on with later.
 #[tauri::command]
-pub async fn play_calc_done(app: AppHandle) -> AppResult<PlayDto> {
-    zone(&app).calc_done()
+pub async fn play_calc_done(app: AppHandle, minimize: bool) -> AppResult<PlayDto> {
+    zone(&app).calc_done(minimize)
 }
 
 #[tauri::command]

@@ -226,6 +226,11 @@
     await shot("p04j-calc");
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
     await until(() => play.calc.steps.length === 3, "a move taken out");
+    await click("Minimize");
+    expect(!play.calc && g().calculations[0].minimized && $(".results").innerText.includes("Minimized"), "put away");
+    await shot("p04j-calc-minimized");
+    await click("Continue");
+    await until(() => play.calc?.steps.length === 3, "gone on with");
     await click("Done");
     expect(!play.calc && g().calculations.length === 1 && !g().calculations[0].scored, "kept, and not scored during the game");
     expect($(".results").innerText.includes("Not scored yet"), "which it says");

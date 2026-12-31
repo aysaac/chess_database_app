@@ -348,6 +348,8 @@ pub struct PlayCalculationDto {
     pub steps: Vec<PlayStepDto>,
     /// How often the player looked at the board.
     pub peeks: u32,
+    /// Put away unscored, to go on with later.
+    pub minimized: bool,
     pub scored: bool,
     pub scoring: bool,
     pub points: i32,
