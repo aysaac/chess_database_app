@@ -15,10 +15,8 @@
   import HintDialog from "./HintDialog.svelte";
   import LevelDialog from "./LevelDialog.svelte";
   import NewGameForm from "./NewGameForm.svelte";
-  import PreviewBoard from "./PreviewBoard.svelte";
 
   const close = () => (play.dialog = null);
-  let change = $state(false);
   let details = $state({ event: "", site: "", round: "" });
   $effect(() => {
     if (play.dialog !== "details") return;
@@ -35,11 +33,11 @@
 </script>
 
 {#if play.dialog === "new"}
-  <Modal title="New game" onClose={() => play.back()}>
-    <NewGameForm />
+  <Modal title="New game" onClose={() => play.back()} width="820px">
+    <NewGameForm board />
     {#snippet actions()}
       <button onclick={() => play.back()}>Cancel</button>
-      <button class="primary" disabled={play.starting || !play.engine} onclick={() => play.begin()}>Start game</button>
+      <button class="primary" disabled={!play.canBegin} onclick={() => play.begin()}>Start game</button>
     {/snippet}
   </Modal>
 {:else if play.dialog === "resign"}
@@ -61,19 +59,13 @@
 {:else if play.dialog === "hint"}
   <HintDialog onClose={close} />
 {:else if play.dialog === "position"}
-  <SetupEditor from={play.fen} onClose={close} onStart={(fen) => void play.prepareAt(fen)} />
+  <SetupEditor from={play.editFen} onClose={() => play.closeOver()} onStart={(fen) => void play.useFen(fen)} action="Use this position" />
 {:else if play.dialog === "theme"}
-  <Modal title="Theme blitz" onClose={close} width="560px">
-    <div class="theme">
-      <div>
-        <p>Every new game starts from this position, until you set up another one.</p>
-        <label class="check"><input type="checkbox" bind:checked={change} /> Change sides</label>
-      </div>
-      <PreviewBoard fen={play.fen} />
-    </div>
+  <Modal title="Theme blitz" onClose={() => play.back()} width="820px">
+    <NewGameForm theme board />
     {#snippet actions()}
-      <button onclick={close}>Cancel</button>
-      <button class="primary" disabled={play.starting || !play.engine} onclick={() => play.beginTheme(change)}>Start game</button>
+      <button onclick={() => play.back()}>Cancel</button>
+      <button class="primary" disabled={!play.start || !play.canBegin} onclick={() => play.beginTheme()}>Start Theme blitz</button>
     {/snippet}
   </Modal>
 {:else if play.dialog === "details"}
@@ -161,12 +153,6 @@
 <style>
   p {
     margin: 0 0 10px;
-  }
-
-  .theme {
-    display: flex;
-    justify-content: space-between;
-    gap: 18px;
   }
 
   .fields {

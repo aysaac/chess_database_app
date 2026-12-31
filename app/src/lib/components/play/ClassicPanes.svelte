@@ -13,6 +13,7 @@
   import CoachBubble from "./CoachBubble.svelte";
   import EngineLines from "./EngineLines.svelte";
   import EvalProfile from "./EvalProfile.svelte";
+  import StartPicker from "./StartPicker.svelte";
 
   const g = $derived(play.game);
   const rows = $derived(g ? moveRows(g.moves, g.whiteFirst, g.firstNumber) : []);
@@ -140,7 +141,8 @@
             <p class="soft">No book moves here.</p>
           {/if}
         {:else if !g}
-          <p class="soft">Make a move to start, or choose New game.</p>
+          <StartPicker />
+          <button class="btn" disabled={!play.canBegin} onclick={() => play.begin()}>Start game</button>
         {:else if tab === "score"}
           <table>
             <thead><tr><th class="n">#</th><th>White</th><th>Black</th></tr></thead>

@@ -138,6 +138,19 @@ export const START_DESTS: Record<string, string[]> = {
   g1: ["f3", "h3"],
 };
 
+/** Whether a pawn gets to the last rank with this move. */
+export function promotes(fen: string, orig: string, dest: string): boolean {
+  if (!/[18]$/.test(dest)) return false;
+  let file = 0;
+  for (const c of fen.split("/")[8 - Number(orig[1])] ?? "") {
+    if (c === " ") break;
+    if (file === orig.charCodeAt(0) - 97) return c.toLowerCase() === "p";
+    file += Number(c) || 1;
+    if (file > orig.charCodeAt(0) - 97) return false;
+  }
+  return false;
+}
+
 export const turnOf = (fen: string): Side => (fen.split(" ")[1] === "b" ? "black" : "white");
 
 /** "White is 0:12 ahead". */

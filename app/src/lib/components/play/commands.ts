@@ -237,7 +237,7 @@ export function pages(): Page[] {
       id: "training",
       label: "Training",
       groups: [
-        { label: "Games", commands: [button("swords", "Theme blitz", "Blitz games that always start from this position", opens("theme"), { off: !play.engine })] },
+        { label: "Games", commands: [button("swords", "Theme blitz", "Games that always start from the same opening or position", () => play.openTheme(), { off: !play.engine })] },
       ],
     },
     {

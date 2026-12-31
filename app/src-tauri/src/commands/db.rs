@@ -174,7 +174,7 @@ pub async fn close_db(webview: Webview, state: State<'_, AppState>, handle: u32)
     }
 }
 
-fn reference(state: &AppState) -> Option<ReferenceDbDto> {
+pub(crate) fn reference(state: &AppState) -> Option<ReferenceDbDto> {
     let path = state.settings.lock().expect("settings lock").reference_database.clone()?;
     let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let opened = match state.reference_db() {

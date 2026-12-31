@@ -47,13 +47,18 @@
   function use(start: boolean) {
     if (!chosen) return;
     play.pace = chosen;
-    play.dialog = !start && play.style === "classic" ? "new" : null;
-    if (start) void play.begin(undefined, kind === "blitz" ? Math.round(Math.min(1440, Math.max(0, bonus ?? 0)) * 60_000) : 0);
-    else play.setup = true;
+    if (!start) {
+      play.closeOver();
+      if (play.style === "modern") play.setup = true;
+      else play.dialog ??= "new";
+      return;
+    }
+    play.dialog = null;
+    void play.begin(undefined, kind === "blitz" ? Math.round(Math.min(1440, Math.max(0, bonus ?? 0)) * 60_000) : 0);
   }
 </script>
 
-<Modal title={TITLES[kind]} onClose={() => play.closeLevel()}>
+<Modal title={TITLES[kind]} onClose={() => play.closeOver()}>
   {#if kind === "blitz"}
     <div class="fields">
       <label>Time (minutes) <input type="number" min="0.5" step="0.5" bind:value={minutes} /></label>
@@ -93,9 +98,11 @@
     <p>There are no clocks.</p>
   {/if}
   {#snippet actions()}
-    <button onclick={() => play.closeLevel()}>Cancel</button>
-    <button class="btn" disabled={!chosen} onclick={() => use(false)}>More settings…</button>
-    <button class="primary" disabled={!chosen || !play.engine || play.starting} onclick={() => use(true)}>Start game</button>
+    <button onclick={() => play.closeOver()}>Cancel</button>
+    <button class="btn" disabled={!chosen} onclick={() => use(false)}>{play.settingTheme ? "Use this time" : "More settings…"}</button>
+    {#if !play.settingTheme}
+      <button class="primary" disabled={!chosen || !play.canBegin} onclick={() => use(true)}>Start game</button>
+    {/if}
   {/snippet}
 </Modal>
 

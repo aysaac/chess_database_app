@@ -4,23 +4,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chess_core::game::{Game, NodeId};
-use chess_core::notation::uci;
+use chess_core::notation::{san, uci};
+use chess_core::openings::{self, Classifier};
 use chess_core::pgn::{decode_text, read_pgn_str, write_game};
 use chess_core::position;
-use chess_core::shakmaty::Position;
-use chess_db::{MEDALS_TAG, Medal, Medals};
+use chess_core::shakmaty::{Chess, Position};
+use chess_db::{MEDALS_TAG, Medal, Medals, fold, position_tree};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+use crate::commands::book::moves_at;
+use crate::commands::db::reference;
 use crate::commands::game::{parse_promotion, parse_square};
 use crate::commands::image::write_file;
+use crate::commands::tree::tree_row;
 use crate::commands::window::new_editor;
 use crate::dto::medal::{MedalDto, medal_set};
 use crate::dto::play::{
-    EditorGameDto, EditorTaskDto, PlayAnswerDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayModeDto,
-    PlayNoteDto, PlaySetupDto, PlaySourceDto, PlayStartDto, PuzzleDto,
+    EditorGameDto, EditorTaskDto, PlayAnswerDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayLineDto,
+    PlayLineMoveDto, PlayModeDto, PlayNoteDto, PlayOpeningDto, PlaySetupDto, PlaySourceDto, PlayStartDto,
+    PlayTreeDto, PlayTreeMoveDto, PlayTreeSourceDto, PuzzleDto,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::play::{Hooks, PlayBook, Zone};
+use crate::play::{Hooks, PlayBook, Zone, read_start};
 use crate::puzzles;
 use crate::settings::EngineConfig;
 use crate::state::{AppState, EditorGame, GameHome};
@@ -181,6 +186,123 @@ pub async fn play_start_of(text: String) -> AppResult<Option<PlayStartDto>> {
         dests: dests(&pos),
         ..PlayStartDto::default()
     }))
+}
+
+/// The start after `moves` from `fen` (none: the usual position), for the
+/// setup's board, where both sides' pieces move and nobody answers.
+#[tauri::command]
+pub async fn play_line(fen: Option<String>, moves: Vec<String>) -> AppResult<PlayLineDto> {
+    line(PlayStartDto { fen, moves, ..PlayStartDto::default() })
+}
+
+fn line(start: PlayStartDto) -> AppResult<PlayLineDto> {
+    let (setup, moves) = read_start(Some(&start))?;
+    let setup = setup.filter(|p| *p != Chess::default());
+    let mut pos = setup.clone().unwrap_or_default();
+    let mut named = Classifier::default();
+    named.see(position::hash(&pos));
+    let mut played = Vec::new();
+    for &mv in &moves {
+        played.push(PlayLineMoveDto {
+            san: san(&pos, mv),
+            move_number: pos.fullmoves().get(),
+            white: pos.turn().is_white(),
+        });
+        pos.play_unchecked(mv);
+        named.see(position::hash(&pos));
+    }
+    let start = PlayStartDto {
+        fen: setup.as_ref().map(position::to_fen),
+        position: position::to_fen(&pos),
+        dests: dests(&pos),
+        ..start
+    };
+    Ok(PlayLineDto { start, moves: played, opening: named.result().map(Into::into) })
+}
+
+/// The moves of an opening tree at a position, the most played first.
+#[tauri::command]
+pub async fn play_tree(app: AppHandle, fen: String, source: PlayTreeSourceDto) -> AppResult<PlayTreeDto> {
+    let pos = position::from_fen(&fen).map_err(|e| AppError::invalid(e.to_string()))?;
+    match source {
+        PlayTreeSourceDto::Names => Ok(PlayTreeDto { moves: named_moves(&pos), indexed: true }),
+        PlayTreeSourceDto::Book { path } => {
+            let found = moves_at(path, pos.clone()).await?.moves;
+            let rows = found.into_iter().filter_map(|m| tree_move(&pos, &m.uci, m.weight, Some(m.share)));
+            Ok(PlayTreeDto { moves: rows.collect(), indexed: true })
+        }
+        PlayTreeSourceDto::Reference => {
+            blocking(&app.clone(), move |_| {
+                let state = app.state::<AppState>();
+                let handle = reference(&state).and_then(|r| r.info).map(|i| i.handle);
+                let handle = handle.ok_or_else(|| AppError::not_found("the reference database"))?;
+                let db = state.db(handle)?;
+                let tree = position_tree(&db, &pos)?;
+                let indexed = db.lock().expect("db lock").positions().is_built();
+                let white = pos.turn().is_white();
+                let rows = tree.moves.iter().filter_map(|(mv, stats)| {
+                    let row = tree_row(stats, white, None);
+                    tree_move(&pos, &uci((*mv)?), row.games, Some(row.score))
+                });
+                Ok(PlayTreeDto { moves: rows.collect(), indexed })
+            })
+            .await
+        }
+    }
+}
+
+fn tree_move(pos: &Chess, text: &str, count: u32, part: Option<f64>) -> Option<PlayTreeMoveDto> {
+    let mv = position::parse_uci(pos, text)?;
+    let mut after = pos.clone();
+    after.play_unchecked(mv);
+    let opening = openings::at_position(&after).map(Into::into);
+    Some(PlayTreeMoveDto { uci: uci(mv), san: san(pos, mv), opening, count, part })
+}
+
+/// The moves that lead into named openings.
+fn named_moves(pos: &Chess) -> Vec<PlayTreeMoveDto> {
+    let mut rows: Vec<_> = pos
+        .legal_moves()
+        .into_iter()
+        .filter_map(|mv| {
+            let mut after = pos.clone();
+            after.play_unchecked(mv);
+            let lines = openings::lines_through(&after);
+            if lines == 0 { None } else { tree_move(pos, &uci(mv), lines.into(), None) }
+        })
+        .collect();
+    rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.san.cmp(&b.san)));
+    rows
+}
+
+/// How many openings a search by name shows.
+const OPENINGS_FOUND: usize = 40;
+
+/// The openings whose ECO code or name has every word of `text`, the
+/// shortest lines first.
+#[tauri::command]
+pub async fn play_openings(text: String) -> AppResult<Vec<PlayOpeningDto>> {
+    Ok(find_openings(&text))
+}
+
+fn find_openings(text: &str) -> Vec<PlayOpeningDto> {
+    let text = fold(text);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let has = |o: &&openings::Opening| {
+        let name = fold(&format!("{} {}", o.eco, o.name));
+        words.iter().all(|w| name.contains(w))
+    };
+    let mut found: Vec<_> = openings::all().iter().filter(has).collect();
+    found.sort_by_key(|o| o.plies);
+    let dto = |o: &openings::Opening| PlayOpeningDto {
+        opening: o.into(),
+        line: o.line().to_owned(),
+        moves: o.moves().into_iter().map(uci).collect(),
+    };
+    found.into_iter().take(OPENINGS_FOUND).map(dto).collect()
 }
 
 /// The game as it stands, if one was started.
@@ -494,6 +616,34 @@ mod tests {
         let fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1";
         assert_eq!(start(fen).unwrap().fen.as_deref(), Some(fen));
         assert_eq!(start("nothing"), None);
+    }
+
+    #[test]
+    fn a_start_is_made_by_moving_both_sides() {
+        let to = |fen: Option<&str>, moves: &[&str]| {
+            let moves = moves.iter().map(|&m| m.to_owned()).collect();
+            line(PlayStartDto { fen: fen.map(Into::into), moves, ..PlayStartDto::default() })
+        };
+        let sicilian = to(None, &["e2e4", "c7c5"]).unwrap();
+        assert_eq!(sicilian.opening.unwrap().name, "Sicilian Defense");
+        assert_eq!((sicilian.moves[1].san.as_str(), sicilian.moves[1].white), ("c5", false));
+        assert!(sicilian.start.position.contains(" w "), "White again");
+        assert!(sicilian.start.dests.contains_key("g1"));
+        let usual = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(to(Some(usual), &[]).unwrap().start.fen, None, "the usual position isn't set up");
+        assert!(to(None, &["e2e5"]).is_err());
+    }
+
+    #[test]
+    fn the_named_openings_are_a_tree_and_found_by_name() {
+        let first = named_moves(&Chess::default());
+        assert!(["e4", "d4"].contains(&first[0].san.as_str()), "{first:?}");
+        assert_eq!(first.iter().find(|m| m.san == "e4").unwrap().opening.as_ref().unwrap().eco, "B00");
+        let found = find_openings("najdorf sicil");
+        assert!(found[0].opening.name.starts_with("Sicilian Defense: Najdorf"));
+        assert_eq!(found[0].moves[..2], ["e2e4", "c7c5"]);
+        assert!(!find_openings("grunfeld").is_empty(), "without its accent");
+        assert!(find_openings(" ").is_empty());
     }
 
     #[test]

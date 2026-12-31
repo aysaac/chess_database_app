@@ -71,15 +71,20 @@
       <button class="return" onclick={() => play.back()}>Back to {g.outcome || g.loaded ? "the last game" : "your game"}</button>
     {/if}
     {#if play.tab === "practice"}
-      <div class="body practice">
-        <button class="big" disabled={!play.engine} onclick={() => (play.dialog = "theme")}>
-          <Icon name="swords" size={24} /><span><b>Theme blitz</b><small>Games that always start from this position</small></span>
+      <div class="body">
+        <h2>Theme blitz</h2>
+        <p class="about">Practise an opening or a position: every new game starts from it.</p>
+        <NewGameForm theme />
+      </div>
+      <div class="foot">
+        <button class="go" disabled={!play.start || !play.canBegin} onclick={() => play.beginTheme()}>
+          {play.starting ? "Starting…" : "Start Theme blitz"}
         </button>
       </div>
     {:else}
       <div class="body"><NewGameForm /></div>
       <div class="foot">
-        <button class="go" disabled={play.starting || !play.engine} onclick={() => play.begin()}>
+        <button class="go" disabled={!play.canBegin} onclick={() => play.begin()}>
           {play.starting ? "Starting…" : "Play"}
         </button>
       </div>
@@ -87,6 +92,7 @@
   {:else}
     <header>
       <span>{play.analysing ? "Analysis" : g.loaded ? `${play.title}${g.result ? ` ${g.result}` : ""}` : g.outcome ? "Game over" : play.theme ? "Theme blitz" : paceLabel(g.pace)}</span>
+      {#if play.theme}<button title="Another position or opening, time or side" onclick={() => play.openTheme()}>Change…</button>{/if}
       <MedalMarks medals={g.medals} />
     </header>
     {#if play.analysing}<div class="lines"><EngineLines /></div>{/if}
@@ -196,33 +202,14 @@
     text-underline-offset: 3px;
   }
 
-  .practice {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  h2 {
+    margin: 0;
+    font-size: 18px;
   }
 
-  .big {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 11px 14px;
-    background: var(--panel);
-    text-align: left;
-    white-space: normal;
-  }
-
-  .big :global(svg) {
-    color: var(--felt);
-  }
-
-  .big span {
-    display: grid;
-  }
-
-  .big small {
+  .about {
+    margin: 2px 0 14px;
     color: var(--ink-soft);
-    font-size: 13px;
   }
 
   .lines {

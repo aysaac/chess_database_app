@@ -1,6 +1,7 @@
 <script lang="ts">
   // The Play zone's board (PLAY-13). Either side's pieces move while a game
-  // is on: moving one of the engine's takes over its side (PLAY-14).
+  // is on: moving one of the engine's takes over its side (PLAY-14). Before
+  // a game they set up where it starts, and nobody answers.
   import { onMount } from "svelte";
   import { Chessground } from "@lichess-org/chessground";
   import type { Api } from "@lichess-org/chessground/api";
@@ -58,7 +59,7 @@
 </script>
 
 <div class="board chessboard" bind:this={el}></div>
-{#if play.promotion}
+{#if play.promotion && !(play.settingUp && play.dialog)}
   <PromotionPicker color={turnOf(play.fen)} onPick={(role) => play.promote(role)} />
 {/if}
 

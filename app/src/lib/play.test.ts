@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_CLOCK, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, readPace, spentText, toggleNag, tryPuzzle } from "./play.ts";
+import { NO_CLOCK, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, promotes, readPace, spentText, toggleNag, tryPuzzle } from "./play.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -68,6 +68,16 @@ test("a puzzle takes the listed move or another mate", () => {
   assert.equal(tryPuzzle(step, "e7e8q"), "right");
   assert.equal(tryPuzzle(step, "d1d8"), "right");
   assert.equal(tryPuzzle(step, "e7e8n"), "wrong");
+});
+
+test("a pawn on the last rank promotes", () => {
+  const fen = "3r3k/2P5/8/8/8/8/p5R1/7K w - - 0 1";
+  assert.equal(promotes(fen, "c7", "c8"), true);
+  assert.equal(promotes(fen, "c7", "d8"), true);
+  assert.equal(promotes(fen, "a2", "a1"), true);
+  assert.equal(promotes(fen, "g2", "g1"), false);
+  assert.equal(promotes(fen, "h1", "g1"), false);
+  assert.equal(promotes(START, "e2", "e4"), false);
 });
 
 test("one mark and one evaluation a move", () => {

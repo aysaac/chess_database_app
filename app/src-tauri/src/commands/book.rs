@@ -69,7 +69,7 @@ pub async fn book_moves_at(path: String, fen: String) -> AppResult<BookDto> {
     moves_at(path, pos).await
 }
 
-async fn moves_at(path: String, pos: Chess) -> AppResult<BookDto> {
+pub(crate) async fn moves_at(path: String, pos: Chess) -> AppResult<BookDto> {
     let found = with_book(path, {
         let pos = pos.clone();
         move |book| book.moves(&pos)

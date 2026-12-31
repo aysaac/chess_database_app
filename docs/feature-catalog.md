@@ -308,7 +308,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-06 | Personal rating per time control, history | FR | P3 | PLAY-01 | |
 | PLAY-07 | Chess960 games | FR | P3 | CORE-05, PLAY-01 | |
 | PLAY-08 | Bullet training mode (Fritz 20) | FR | P4 | PLAY-01 | |
-| PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 | |
+| PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 |  On a new game's board both sides' pieces move and nobody answers; the opening tree (the app's named openings, the reference database or the opening book, also searched by name) and the piece editor lead there too. Play starts the game. Theme blitz starts every new game from the position chosen |
 | PLAY-10 | Blindfold / hidden-pieces modes | FR | P4 | PLAY-01 | |
 | PLAY-11 | Auto-save played games to a "My games" DB | FR | P2 | PLAY-01, DB-06 | "Played games" in the app's data folder, so it isn't mixed up with the user's own; unfinished games are kept from four moves on |
 | PLAY-12 | Human-like engine time management | FR | P4 | PLAY-01 | |

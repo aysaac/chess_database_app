@@ -29,6 +29,10 @@ import type { EditorTaskDto } from "./bindings/EditorTaskDto";
 import type { EditorGameDto } from "./bindings/EditorGameDto";
 import type { PlayHintDto } from "./bindings/PlayHintDto";
 import type { PlaySetupDto } from "./bindings/PlaySetupDto";
+import type { PlayLineDto } from "./bindings/PlayLineDto";
+import type { PlayOpeningDto } from "./bindings/PlayOpeningDto";
+import type { PlayTreeDto } from "./bindings/PlayTreeDto";
+import type { PlayTreeSourceDto } from "./bindings/PlayTreeSourceDto";
 import type { PlayStartDto } from "./bindings/PlayStartDto";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -540,6 +544,12 @@ export const api = {
   takePlayStart: () => invoke<PlayStartDto | null>("take_play_start"),
   /** The position in pasted text; null if there's no FEN in it. */
   playStartOf: (text: string) => invoke<PlayStartDto | null>("play_start_of", { text }),
+  /** The start after `moves` from `fen` (null: the usual position), for the new game's board. */
+  playLine: (fen: string | null, moves: string[]) => invoke<PlayLineDto>("play_line", { fen, moves }),
+  /** An opening tree's moves at a position, the most played first. */
+  playTree: (fen: string, source: PlayTreeSourceDto) => invoke<PlayTreeDto>("play_tree", { fen, source }),
+  /** The openings with these words in their name or ECO code. */
+  playOpenings: (text: string) => invoke<PlayOpeningDto[]>("play_openings", { text }),
   playState: () => invoke<PlayDto | null>("play_state"),
   playNew: (setup: PlaySetupDto) => invoke<PlayDto>("play_new", { setup }),
   playZoneMove: (orig: string, dest: string, promotion: string | null) =>

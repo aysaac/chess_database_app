@@ -1,7 +1,8 @@
 // Smoke-test driver for the Play zone (PLAY-*, PLAY-13), with Stockfish
 // (run scripts/fetch-stockfish.sh first). The library opens an editor
 // window, the editor "Play from here", and the zone's window does the rest:
-// the position handed over, a game at 1320 with clocks, the engine's answer,
+// the position handed over, a new game's board where both sides move, the
+// opening tree and Theme blitz from it, a game at 1320 with clocks, the engine's answer,
 // hint, take back and replay, taking the engine's side, Move now for both,
 // the coach's warning and its answers, stopped clocks, resigning, the saved
 // game, the Classic style with its panes, menus and dialogs, light and dark,
@@ -212,20 +213,72 @@
     await play.toggleAnalysis();
     expect(play.mode === "off", "without an opponent after the analysis");
 
-    // ---- Practice: only Theme blitz, until tactics have their new design (TRN-01).
+    // ---- A new game's board: both sides move, nobody answers, Play starts it.
     await play.prepare();
-    await wait(200);
+    await play.setCoach(false);
+    const last = g().game;
+    for (const [m, turn] of [["d2d4", "b"], ["d7d5", "w"], ["c2c4", "b"]]) {
+      await play.move(m.slice(0, 2), m.slice(2));
+      expect(play.settingUp && play.fen.split(" ")[1] === turn, "only the start changes: " + play.fen);
+    }
+    await wait(1500);
+    expect(g().game === last && play.start.moves.length === 3 && pieces() === 32, "no game and no answer");
+    expect($(".where").innerText.includes("Queen's Gambit"), "the opening's name: " + $(".where").innerText);
+    await click("Undo move");
+    expect(play.start.moves.length === 2, "a move taken back");
+    await click("Openings");
+    await until(() => $(".tree .move"), "the tree's moves");
+    square();
+    await shot("p04e-start");
+    await click("c4", $(".tree"));
+    await until(() => play.start.moves.length === 3, "a move of the tree");
+    await click("Set up pieces…");
+    await until(() => $("[aria-modal='true'] .palette"), "the piece editor");
+    await click("Clear board", $("[aria-modal='true']"));
+    await click("Start position", $("[aria-modal='true']"));
+    await wait(400);
+    await click("Use this position", $("[aria-modal='true']"));
+    await until(() => play.start === null && play.settingUp, "the usual position again");
+    nothingOpen();
+    await play.startAt("8/P6k/8/8/8/8/8/K7 w - - 0 1", []);
+    await play.move("a7", "a8");
+    expect(play.promotion && $(".picker"), "a promotion to choose");
+    play.promote("q");
+    await until(() => play.fen.startsWith("Q7"), "the queen");
+    await click("Reset");
+    expect(play.start === null, "the usual start");
+
+    // ---- Theme blitz from the opening tree.
     await click("Practice");
-    expect(document.querySelectorAll(".big").length === 1 && $(".big").innerText.includes("Theme blitz"), "Theme blitz to practise");
-    await shot("p04e-practice");
+    expect($(".go").disabled, "a position to choose first");
+    const find = $(".tree input");
+    find.value = "najdorf";
+    find.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => $(".found"), "the Najdorf by name");
+    await shot("p04f-theme-find");
+    $(".found").click();
+    await until(() => play.start?.moves.length === 10, "its position");
+    await until(() => $(".where").innerText.includes("Najdorf") && $(".tree .move"), "its name and the tree from there");
+    await click("Black");
+    square();
+    await shot("p04g-theme");
+    play.changeSides = true;
+    $(".go").click();
+    await until(() => play.theme && !play.settingUp && g().player === "black" && g().moves.length >= 10, "the theme's game");
+    await until(() => g().moves.length === 11, "the engine's move from there", 20000);
+    await shot("p04h-theme-game");
+    await play.another();
+    await until(() => g().player === "white" && g().moves.length === 10, "the same position with the other side");
+    await click("Change…");
+    expect(play.settingUp && play.tab === "practice" && play.start.moves.length === 10, "the theme to change");
     expect((await api.playPuzzle(0)).steps.length > 1, "a puzzle from the command");
     await click("Play");
 
-    // ---- A move on the board starts the game with the panel's settings.
-    play.start = null;
-    await play.setCoach(false);
+    await play.resetStart();
     await play.move("d2", "d4");
-    await until(() => !play.settingUp && g().moves[0]?.san === "d4" && g().player === "white", "a game by moving");
+    await click("White");
+    await start();
+    await until(() => !play.settingUp && !play.theme && g().moves[0]?.san === "d4" && g().player === "white", "a game from the moves made");
 
     // ---- The coach before a blunder.
     await play.setCoach(true);
@@ -275,8 +328,14 @@
     await until(() => !g().outcome && g().player !== colour, "another game at once, with the other colour");
     await pick("New game", "Opponent and time…");
     await until(() => $("[aria-modal='true']"), "the new game dialog");
+    await play.place("e2", "e4");
+    await until(() => play.start?.moves.length === 1, "a move on the dialog's board");
+    await click("Openings", $("[aria-modal='true']"));
     await shot("p09-classic-new");
-    play.start = null;
+    await click("Custom…").catch(() => click("3+1"));
+    await click("More settings…");
+    expect(play.dialog === "new" && play.start.moves.length === 1, "back in the dialog, the start kept");
+    await click("Reset");
     await click("White");
     await click("Start game");
     await until(() => g().moves.length === 0 && !g().outcome, "a Classic game");
@@ -330,6 +389,10 @@
       await click(page, $(".tablist"));
       await shot("p10g-page-" + page);
     }
+    await play.openTheme();
+    await until(() => play.start?.moves.length === g().moves.length, "Theme blitz from the game's position");
+    await shot("p10h-theme-here");
+    play.back();
     for (const d of ["blitz", "position", "theme", "details", "book", "engines", "options", "about", "text-after"]) {
       play.dialog = d;
       await until(() => $("[aria-modal='true']"), "the dialog " + d);

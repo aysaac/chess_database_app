@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::dto::EvalDto;
 use crate::dto::medal::MedalDto;
+use crate::dto::{EvalDto, OpeningDto};
 
 /// One part of a time control (PLAY-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -56,6 +56,75 @@ pub struct PlayStartDto {
     /// The moves of that position, to start by making one (filled in too).
     #[serde(default)]
     pub dests: HashMap<String, Vec<String>>,
+}
+
+/// A move of the line a new game starts with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayLineMoveDto {
+    pub san: String,
+    pub move_number: u32,
+    pub white: bool,
+}
+
+/// A start with what the setup says about it.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayLineDto {
+    pub start: PlayStartDto,
+    pub moves: Vec<PlayLineMoveDto>,
+    /// The last named opening on the way.
+    pub opening: Option<OpeningDto>,
+}
+
+/// What the tree of openings to start from is made of.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+#[ts(export)]
+pub enum PlayTreeSourceDto {
+    /// The named openings that come with the app.
+    Names,
+    /// The games of the reference database (DB-13).
+    Reference,
+    /// A Polyglot book (IO-06).
+    Book { path: String },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayTreeMoveDto {
+    pub uci: String,
+    pub san: String,
+    /// The opening with exactly the position after it.
+    pub opening: Option<OpeningDto>,
+    /// Named lines, games, or the book's weight.
+    pub count: u32,
+    /// The score of the side to move in games, or the book's share, 0…1.
+    pub part: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayTreeDto {
+    pub moves: Vec<PlayTreeMoveDto>,
+    /// False: the database's positions aren't indexed yet.
+    pub indexed: bool,
+}
+
+/// An opening found by its name.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayOpeningDto {
+    pub opening: OpeningDto,
+    /// "1. e4 c5".
+    pub line: String,
+    /// In UCI notation.
+    pub moves: Vec<String>,
 }
 
 /// A new game.

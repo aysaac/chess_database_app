@@ -321,7 +321,7 @@ fn pace_dto(pace: &Pace) -> PlayPaceDto {
 }
 
 /// The set-up position (None: the usual one) and moves of a start.
-fn read_start(start: Option<&PlayStartDto>) -> AppResult<(Option<Chess>, Vec<Move>)> {
+pub fn read_start(start: Option<&PlayStartDto>) -> AppResult<(Option<Chess>, Vec<Move>)> {
     let Some(start) = start else { return Ok((None, Vec::new())) };
     let setup = match &start.fen {
         Some(fen) => Some(

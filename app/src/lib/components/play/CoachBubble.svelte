@@ -34,7 +34,7 @@
       <button class="primary" onclick={() => play.analyse()}>Analyse in the database app</button>
       {#if play.theme}
         <button class="btn" onclick={() => play.another()}>Start again</button>
-        <button class="btn" onclick={() => play.allPractice()}>All practice</button>
+        <button class="btn" onclick={() => play.openTheme()}>Another position</button>
       {:else}
         <button class="btn" onclick={() => play.rematch()}>Rematch</button>
         <button class="btn" onclick={() => play.another()}>New game</button>
