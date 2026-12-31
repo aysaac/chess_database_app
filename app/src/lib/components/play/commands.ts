@@ -134,7 +134,7 @@ export function pages(): Page[] {
         {
           label: "Coach",
           commands: [
-            button("microscope", "Infinite analysis", "The engine analyses the position and doesn’t play", () => play.toggleAnalysis(), { on: play.analysing, off: play.held || !play.engine }),
+            button("microscope", "Infinite analysis", "The engine analyses the position and doesn’t play", () => play.toggleAnalysis(), { on: play.analysing, off: play.held || !!play.calc || !play.engine }),
             button("lightbulb", "Hint", classic ? "Advice on the position" : "A piece to look at, then the move", () => play.hint(), { off: noHelp }),
             [
               button("circle-help", "Suggestion", "Show a move to play", () => play.suggest(), { off: noHelp }),
@@ -237,6 +237,10 @@ export function pages(): Page[] {
       id: "training",
       label: "Training",
       groups: [
+        {
+          label: "Calculation",
+          commands: [button("brain", "Assisted calculation", "Work out lines while the pieces stand still; they’re kept and scored", () => play.calculate(), { off: !play.canCalculate })],
+        },
         { label: "Games", commands: [button("swords", "Theme blitz", "Games that always start from the same opening or position", () => play.openTheme(), { off: !play.engine })] },
       ],
     },

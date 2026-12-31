@@ -27,7 +27,7 @@
 //! was, so saving it keeps its variations. Having the engine play makes it a
 //! new game of the player's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -58,6 +58,9 @@ use crate::settings::EngineConfig;
 use crate::state::GameHome;
 use crate::training::Trainer;
 use crate::view::{color_name, dests};
+
+#[path = "play_calculation.rs"]
+mod calculation;
 
 /// The engine doesn't answer faster than this, so its move can be seen,
 /// unless its clock is short of time.
@@ -123,6 +126,11 @@ struct Current {
     handed_over: bool,
     checking: bool,
     ask: Option<Ask>,
+    /// The lines the player calculated (TRN-08), the last of their numbers,
+    /// and the one being entered.
+    calcs: Vec<calculation::Calc>,
+    calculated: u32,
+    calculating: Option<u32>,
     /// The engine is to move at once.
     hurry: bool,
     /// Its last score, from its side.
@@ -264,6 +272,8 @@ pub struct Zone {
     watch: Mutex<Option<Watch>>,
     /// Held while a game is saved, so it isn't saved twice.
     saving: Mutex<()>,
+    /// Held while calculations are scored, one after the other.
+    scoring: Mutex<()>,
     hooks: Hooks,
     /// Itself, for its threads.
     me: Weak<Zone>,
@@ -404,6 +414,7 @@ impl Current {
             elo: self.elo,
             coach: self.coach,
             checking: self.checking,
+            calculations: self.calculations(),
             ask: self.ask.as_ref().map(|a| a.dto.clone()),
             outcome: g.outcome.map(|o| PlayOutcomeDto {
                 result: result(o.result),
@@ -441,6 +452,7 @@ impl Current {
         let ply = self.game.moves().len() + 1;
         self.notes.split_off(&ply);
         self.evals.retain(|e| e.0 < ply);
+        self.drop_calculations(ply);
         // No longer the game that was loaded.
         if self.source.take().is_some() {
             (self.home, self.saved) = (None, None);
@@ -463,6 +475,7 @@ impl Current {
             game.headers.set(MEDALS_TAG, &self.medals.to_tag());
         }
         let mut at = NodeId::ROOT;
+        let mut main = vec![at];
         for ply in 0..=plies {
             let note = self.notes.get(&ply).cloned().unwrap_or_default();
             let node = game.node_mut(at);
@@ -471,6 +484,13 @@ impl Current {
             match node.children.first() {
                 Some(&next) => at = next,
                 None => break,
+            }
+            main.push(at);
+        }
+        let on_main: HashSet<NodeId> = main.iter().copied().collect();
+        for calc in &self.calcs {
+            if let Some(&node) = main.get(calc.ply) {
+                calc.write(&mut game, node, &on_main);
             }
         }
         game
@@ -522,6 +542,7 @@ impl Current {
         let n = self.game.moves().len();
         self.evals.retain(|e| e.0 <= n);
         self.score = None;
+        self.stop_calculating_if_gone();
     }
 }
 
@@ -533,6 +554,7 @@ impl Zone {
             coach: Mutex::default(),
             watch: Mutex::default(),
             saving: Mutex::default(),
+            scoring: Mutex::default(),
             hooks,
             me: me.clone(),
         })
@@ -571,8 +593,12 @@ impl Zone {
         if thinks {
             current.error = None;
         }
+        let score = over && current.want_scores();
         let dto = current.dto(seq);
         drop(state);
+        if score {
+            self.score_soon();
+        }
         if over && queued {
             self.save_soon();
         } else if thinks {
@@ -690,6 +716,9 @@ impl Zone {
             handed_over: false,
             checking: false,
             ask: None,
+            calcs: Vec::new(),
+            calculated: 0,
+            calculating: None,
             hurry: false,
             score: None,
             evals: Vec::new(),

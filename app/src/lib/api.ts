@@ -564,6 +564,21 @@ export const api = {
   playOfferDraw: () => invoke<[boolean, PlayDto]>("play_offer_draw"),
   playStopClocks: (stop: boolean) => invoke<PlayDto>("play_stop_clocks", { stop }),
   playCoach: (on: boolean) => invoke<PlayDto>("play_coach", { on }),
+  // Assisted calculation (TRN-08): lines entered while the pieces stand still.
+  /** At the position after `ply` moves; null: the last. */
+  playCalculate: (ply: number | null) => invoke<PlayDto>("play_calculate", { ply }),
+  /** Any move is taken, legal or not: the score tells. */
+  playCalcMove: (orig: string, dest: string, promotion: string | null) =>
+    invoke<PlayAnswerDto>("play_calc_move", { orig, dest, promotion }),
+  playCalcGoto: (step: number) => invoke<PlayDto>("play_calc_goto", { step }),
+  playCalcUndo: () => invoke<PlayDto>("play_calc_undo"),
+  playCalcPeek: () => invoke<PlayDto>("play_calc_peek"),
+  /** Keeps it with the game; scored once that gives nothing away. */
+  playCalcDone: () => invoke<PlayDto>("play_calc_done"),
+  playCalcScore: (id: number) => invoke<PlayDto>("play_calc_score", { id }),
+  playCalcDelete: (id: number) => invoke<PlayDto>("play_calc_delete", { id }),
+  /** A good move that isn't entered there yet; null: all are. */
+  playCalcHint: () => invoke<PlayHintDto | null>("play_calc_hint"),
   playHint: () => invoke<PlayHintDto>("play_hint"),
   playThreat: () => invoke<PlayHintDto | null>("play_threat"),
   /** Saves an unfinished game and stops the engines, before the window closes. Throws if a game couldn't be saved. */

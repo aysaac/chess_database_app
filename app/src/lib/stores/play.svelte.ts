@@ -6,11 +6,12 @@ import type { DrawShape } from "@lichess-org/chessground/draw";
 import type { Key } from "@lichess-org/chessground/types";
 import { untrack } from "svelte";
 import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, onPlay, onPlayLines, onPlayStart } from "../api";
+import { api, errorMessage, onPlay, onPlayLines, onPlayStart } from "../api";
 import type { AnalysisDto } from "../bindings/AnalysisDto";
 import type { EditorTaskDto } from "../bindings/EditorTaskDto";
 import type { EngineDto } from "../bindings/EngineDto";
 import type { MedalDto } from "../bindings/MedalDto";
+import type { PlayCalculationDto } from "../bindings/PlayCalculationDto";
 import type { PlayDetailsDto } from "../bindings/PlayDetailsDto";
 import type { PlayDto } from "../bindings/PlayDto";
 import type { PlayModeDto } from "../bindings/PlayModeDto";
@@ -87,6 +88,12 @@ class PlayStore {
   /** Waiting for a hint or a threat. */
   asking = $state(false);
   starting = $state(false);
+  /** The first square of a calculated move. */
+  picked = $state<string | null>(null);
+  /** While calculating: the position the line leads to is on the board. */
+  peeking = $state(false);
+  /** What the hint said there. */
+  calcMessage = $state("");
   /** Raised to put the board back as the game has it (a move that wasn't played). */
   redraw = $state(0);
   /** Modern's setup: a game, or practice. */
@@ -279,7 +286,7 @@ class PlayStore {
   }
   /** The game can be changed: it's on the board and nothing is asked. */
   get open(): boolean {
-    return this.playing && this.inGame && !this.held;
+    return this.playing && this.inGame && !this.held && !this.calc;
   }
   /** The same, and the engine plays. */
   get against(): boolean {
@@ -295,7 +302,14 @@ class PlayStore {
     return this.settingUp ? this.canBegin && !this.dialog : this.against;
   }
   get canTakeBack(): boolean {
-    return this.inGame && !this.held && !!this.game?.moves.length;
+    return this.inGame && !this.held && !this.calc && !!this.game?.moves.length;
+  }
+  /** The lines being calculated (TRN-08). */
+  get calc(): PlayCalculationDto | null {
+    return (this.inGame && this.game!.calculations.find((c) => c.open)) || null;
+  }
+  get canCalculate(): boolean {
+    return this.inGame && !this.held && !this.calc && !!this.engine;
   }
   get canReplay(): boolean {
     return this.open && !!this.game?.canReplay;
@@ -675,6 +689,7 @@ class PlayStore {
     }
   }
   promote(role: string | null) {
+    if (this.calc) return this.#promoteCalc(role);
     if (this.settingUp) return this.promoteStart(role);
     const p = this.promotion;
     this.promotion = null;
@@ -772,10 +787,94 @@ class PlayStore {
     this.orientation = other(this.orientation);
   }
   goTo(ply: number) {
-    if (!this.inGame || !this.game) return;
+    if (!this.inGame || !this.game || this.calc) return;
     const end = this.game.moves.length;
     const to = Math.max(0, Math.min(end, ply));
     this.at = to === end ? null : to;
+  }
+
+  // ---- assisted calculation (TRN-08) ------------------------------------------------
+
+  /** Works lines out from the position shown; the game goes on. */
+  async calculate() {
+    if (!this.canCalculate) return;
+    // The panel is one of Classic's panes.
+    if (this.style === "classic") this.show("notation", true);
+    this.#still();
+    this.shapes = [];
+    this.message = "";
+    await this.#do(() => api.playCalculate(this.ply));
+  }
+  /** Nothing picked, shown or said. */
+  #still() {
+    this.picked = null;
+    this.peeking = false;
+    this.calcMessage = "";
+    this.#calcHint = null;
+  }
+  async calcMove(orig: string, dest: string, promotion: string | null = null) {
+    this.#still();
+    try {
+      const answer = await api.playCalcMove(orig, dest, promotion);
+      if (answer.kind === "needsPromotion") this.promotion = { orig, dest };
+      else if (answer.kind === "played") this.#take(answer.state);
+    } catch (e) {
+      notices.error(e);
+    }
+  }
+  #promoteCalc(role: string | null) {
+    const p = this.promotion;
+    this.promotion = null;
+    if (p && role) void this.calcMove(p.orig, p.dest, role);
+  }
+  calcGoto(step: number) {
+    this.#still();
+    return this.#do(() => api.playCalcGoto(step));
+  }
+  /** One move back (-1) or on (1) along the lines. */
+  calcStep(way: -1 | 1) {
+    const c = this.calc;
+    if (!c) return;
+    const to = way < 0 ? c.steps.find((s) => s.id === c.at)?.parent : c.steps.find((s) => s.parent === c.at)?.id;
+    if (to !== undefined) return this.calcGoto(to);
+  }
+  calcUndo() {
+    this.#still();
+    return this.#do(api.playCalcUndo);
+  }
+  calcDone() {
+    this.#still();
+    this.promotion = null;
+    return this.#do(api.playCalcDone);
+  }
+  calcScore = (id: number) => this.#do(() => api.playCalcScore(id));
+  calcDelete = (id: number) => this.#do(() => api.playCalcDelete(id));
+  /** Shows the position the line leads to, for as long as it's held. */
+  peek(on: boolean) {
+    const looks = on && !!this.calc?.at;
+    if (looks && !this.peeking) void this.#do(api.playCalcPeek);
+    this.peeking = looks;
+  }
+  #calcHint: { piece: string; san: string } | null = null;
+  /** A good move that isn't entered yet: first the piece, then the move. */
+  async calcHint() {
+    const known = this.#calcHint;
+    if (known) return void (this.calcMessage = `${known.san} is a good move here.`);
+    const c = this.calc;
+    if (!c || this.asking) return;
+    this.asking = true;
+    try {
+      const h = await api.playCalcHint();
+      const now = this.calc;
+      if (now?.id !== c.id || now.at !== c.at || now.steps.length !== c.steps.length) return;
+      this.#calcHint = h;
+      const more = c.steps.some((s) => s.parent === c.at) ? "There’s another good move here. " : "";
+      this.calcMessage = h ? `${more}Look at the ${h.piece}. Press Hint again for the move.` : "You have the good moves here.";
+    } catch (e) {
+      this.calcMessage = errorMessage(e);
+    } finally {
+      this.asking = false;
+    }
   }
 
   // ---- what's written about the game -----------------------------------------------

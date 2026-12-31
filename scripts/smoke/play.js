@@ -173,6 +173,83 @@
     square();
     await shot("p04-game");
 
+    // ---- Assisted calculation (TRN-08) during the game: the pieces stand
+    // still, any move is taken, the right button shows the position.
+    const point = (key) => {
+      const r = $(".court .board").getBoundingClientRect();
+      const [f, k] = [key.charCodeAt(0) - 97, Number(key[1]) - 1];
+      const [x, y] = play.orientation === "white" ? [f, 7 - k] : [7 - f, k];
+      return { clientX: r.left + ((x + 0.5) * r.width) / 8, clientY: r.top + ((y + 0.5) * r.height) / 8 };
+    };
+    const pointer = (type, key, button = 0) =>
+      $(".court .board").dispatchEvent(new PointerEvent(type, { bubbles: true, button, ...point(key) }));
+    const tap = async (key) => (pointer("pointerdown", key), pointer("pointerup", key), await wait(60));
+    const enter = async (m, n) => {
+      await tap(m.slice(0, 2));
+      await tap(m.slice(2, 4));
+      await until(() => play.calc.steps.length === n, `${m} entered: ${JSON.stringify(play.calc.steps)}`);
+    };
+    const drawn = () => [...document.querySelectorAll(".court cg-board piece:not(.ghost)")].map((p) => p.className + p.style.transform).sort().join();
+    await until(() => play.myTurn && !g().checking, "White's turn", 20000);
+    const [plies, calcAt] = [g().moves.length, drawn()];
+    await click("Calculate");
+    await until(() => play.calc, "the calculation");
+    const own = Object.entries(g().dests).find(([, to]) => to.length);
+    await enter(own[0] + own[1][0], 1);
+    // The rook jumps to the other end of the board: illegal, and nothing says so.
+    const wrong = "a1a8";
+    pointer("pointerdown", wrong.slice(0, 2));
+    pointer("pointerup", wrong.slice(2));
+    await until(() => play.calc.steps.length === 2, "a move by dragging");
+    await wait(300);
+    expect(g().moves.length === plies && drawn() === calcAt, "the pieces where they were");
+    expect(play.calc.steps.every((s) => s.legal === null) && !$(".calc").innerText.includes("illegal"), "nothing told");
+    expect(g().clocks.running, "the clock runs on");
+    pointer("pointerdown", "e4", 2);
+    await wait(400);
+    expect(play.peeking && drawn() !== calcAt, "the position while the right button is held");
+    await shot("p04i-calc-look");
+    pointer("pointerup", "e4", 2);
+    await wait(400);
+    expect(!play.peeking && drawn() === calcAt && play.calc.peeks === 1, "and gone after it");
+    await click("Start", $(".calc"));
+    await click("Hint", $(".calc"));
+    await until(() => play.calcMessage, "a hint", 20000);
+    await click("Hint", $(".calc"));
+    expect(/is a good move here|You have the good moves/.test(play.calcMessage), "the move: " + play.calcMessage);
+    const second = own[1][1] ? own[0] + own[1][1] : Object.entries(g().dests).filter(([k]) => k !== own[0]).map(([k, to]) => k + to[0])[0];
+    await enter(second, 3);
+    await enter("h7h6", 4);
+    square();
+    await shot("p04j-calc");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+    await until(() => play.calc.steps.length === 3, "a move taken out");
+    await click("Done");
+    expect(!play.calc && g().calculations.length === 1 && !g().calculations[0].scored, "kept, and not scored during the game");
+    expect($(".results").innerText.includes("Not scored yet"), "which it says");
+    square();
+    await click("Score now");
+    await until(() => g().calculations[0].scored, "the score", 30000);
+    const scored = g().calculations[0];
+    await log("calculated: " + JSON.stringify(scored));
+    expect(scored.illegal === 1 && scored.steps[1].legal === false && scored.steps[0].grade, "one illegal move, the others graded");
+    expect($(".results .illegal") && $(".results").innerText.includes("points"), "shown");
+    await shot("p04k-calc-scored");
+    expect((await api.playPgn()).includes("Calculated"), "in the game's PGN");
+    // The other style, on a position gone back to.
+    play.style = "classic";
+    await play.goTo(1);
+    await play.calculate();
+    await until(() => $(".panes .calc") && play.calc.ply === 1, "Classic's panel, at an earlier move");
+    await play.calcMove("a7", "a6");
+    await shot("p04l-calc-classic");
+    await click("Done");
+    await shot("p04m-calc-classic-kept");
+    await play.calcDelete(g().calculations.at(-1).id);
+    play.style = "modern";
+    await play.goTo(Infinity);
+    square();
+
     // ---- Infinite analysis: lines, the bar, both sides, one move at a time.
     await play.toggleAnalysis();
     await until(() => play.thoughts?.lines.length === 3 && play.thoughts.depth > 8, "three lines", 20000);

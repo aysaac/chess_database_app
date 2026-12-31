@@ -292,6 +292,69 @@ pub struct PuzzleDto {
     pub end_check: bool,
 }
 
+/// How good a calculated move is (TRN-08).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlayGradeDto {
+    Best,
+    Correct,
+    Imprecise,
+    Blunder,
+    BigBlunder,
+}
+
+/// A calculated move. Until it's scored, nothing says whether it's right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayStepDto {
+    /// From 1.
+    pub id: u32,
+    /// 0: the start.
+    pub parent: u32,
+    pub san: String,
+    pub number: u32,
+    pub white: bool,
+    /// Whether it can be played; null: not told yet, or it follows an
+    /// illegal move.
+    pub legal: Option<bool>,
+    pub grade: Option<PlayGradeDto>,
+    pub points: Option<i32>,
+    /// It's the best answer to a blunder: a point more.
+    pub punishes: bool,
+    /// The best move there, if this isn't it.
+    pub better: Option<String>,
+}
+
+/// Lines calculated at a position of the game, without moving the pieces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayCalculationDto {
+    pub id: u32,
+    /// The position is the one after this many moves.
+    pub ply: u32,
+    /// Moves are being entered.
+    pub open: bool,
+    /// The step the next move follows.
+    pub at: u32,
+    /// The pieces at the start, and after `at` as they were imagined.
+    pub start: String,
+    pub board: String,
+    pub steps: Vec<PlayStepDto>,
+    /// How often the player looked at the board.
+    pub peeks: u32,
+    pub scored: bool,
+    pub scoring: bool,
+    pub points: i32,
+    pub most: i32,
+    pub illegal: u32,
+    /// Good first moves that weren't calculated.
+    pub missed: Vec<String>,
+    pub error: Option<String>,
+}
+
 /// What the engine does in the Play zone.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -356,6 +419,7 @@ pub struct PlayDto {
     /// The coach is looking at the move just made.
     pub checking: bool,
     pub ask: Option<PlayAskDto>,
+    pub calculations: Vec<PlayCalculationDto>,
     pub outcome: Option<PlayOutcomeDto>,
     /// Moves were played here, not only given.
     pub started: bool,

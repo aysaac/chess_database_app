@@ -10,6 +10,8 @@
   import Icon from "../Icon.svelte";
   import MedalMarks from "../MedalMarks.svelte";
   import RibbonDropdown from "../RibbonDropdown.svelte";
+  import CalcPanel from "./CalcPanel.svelte";
+  import CalcResults from "./CalcResults.svelte";
   import CoachBubble from "./CoachBubble.svelte";
   import EngineLines from "./EngineLines.svelte";
   import EvalProfile from "./EvalProfile.svelte";
@@ -171,8 +173,9 @@
     </section>
   {/if}
   <!-- How the game ended, or why it stopped, whichever panes are open. -->
-  {#if g && play.inGame}<CoachBubble />{/if}
-  {#if play.shows("engine")}
+  {#if play.calc}<CalcPanel />{:else if g && play.inGame}<CoachBubble /><CalcResults />{/if}
+  <!-- What the engine thinks would help too much. -->
+  {#if play.shows("engine") && !play.calc}
     <section class="pane engine" aria-label="Engine">
       {@render head("engine", `Engine: ${g?.engine ?? play.engine?.name ?? "none"}`)}
       <div class="in"><EngineLines /></div>

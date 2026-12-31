@@ -331,8 +331,31 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | TRN-05 | Endgame trainer: play out positions vs tablebase | FR | P3 | ENG-08 | |
 | TRN-06 | Opening drills (= OPEN-08) | CB | P2 | OPEN-08 | |
 | TRN-07 | Video courses synced to board (ChessBase media format) | CB+FR | P5 | GAME-13 | Content ecosystem. A course's texts, games, databases and positions are read (`docs/courses.md`); its videos and exercises are left to ChessBase |
-| TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | |
+| TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | Assisted calculation in the Play zone, see [TRN-08 assisted calculation](#trn-08-assisted-calculation) |
 | TRN-09 | Unified spaced-repetition scheduler for all training types | — | P3 | TRN-01, OPEN-08 | |
+
+#### TRN-08 assisted calculation
+
+In the Play zone (Calculate in Modern's panel, and the ribbon's Training page),
+at any position of a game, during it too. Drills with set positions aren't built.
+
+- **The pieces stand still.** Moves of both sides are entered by their two
+  squares, clicked or dragged over; clicking an earlier move and entering
+  another branches off. The game goes on: the clocks run.
+- **Look:** holding the right mouse button (or the Look button) shows the
+  position the line leads to. How often is counted.
+- **Illegal moves are taken without a word** and marked when it's scored;
+  what follows one in its line isn't judged.
+- **Kept** with the game, and saved in it as variations with ?!, ? and !
+  marks, the points and the illegal moves in comments.
+- **Points** as in Fritz 21's Rated Calculation, by what a move loses: the
+  best move 3 (0.10 of tolerance), up to 0.40 → 2, 0.80 → 1, 1.50 → −1, more
+  → −2; a point more for the best answer to a blunder. The good first moves
+  that weren't looked at are listed. In a game against the engine it's
+  scored when the game is over, or on Score now, as it shows the best moves.
+- **Hint:** a good move that isn't entered yet, first the piece.
+- **Not there:** judging the final position, and the best move of a piece
+  under the mouse wheel.
 
 #### TRN-03 replay training
 

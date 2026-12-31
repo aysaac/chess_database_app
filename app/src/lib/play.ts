@@ -1,5 +1,6 @@
 // The Play zone's texts and sums (PLAY-*), apart from its state (stores/play.svelte.ts).
 import type { PlayMoveDto } from "./bindings/PlayMoveDto";
+import type { PlayStepDto } from "./bindings/PlayStepDto";
 import type { PlayPaceDto } from "./bindings/PlayPaceDto";
 
 export type Side = "white" | "black";
@@ -163,6 +164,37 @@ export function clockDifference(white: number, black: number): string {
 /** A line of moves with their numbers: "12…Nf6 13.Bg5". */
 export function lineText(moves: { san: string; moveNumber: number; white: boolean }[]): string {
   return moves.map((m, i) => (m.white ? `${m.moveNumber}.` : i ? "" : `${m.moveNumber}…`) + m.san).join(" ");
+}
+
+/** The lines of a calculation (TRN-08): each follows its first moves to the end, then what branches off it. */
+export function calcLines(steps: PlayStepDto[]): { depth: number; steps: PlayStepDto[] }[] {
+  const lines: { depth: number; steps: PlayStepDto[] }[] = [];
+  const after = (id: number) => steps.filter((s) => s.parent === id);
+  const follow = (first: PlayStepDto, depth: number) => {
+    const line = [first];
+    for (let next = after(first.id)[0]; next; next = after(next.id)[0]) line.push(next);
+    lines.push({ depth, steps: line });
+    for (const s of line) for (const other of after(s.id).slice(1)) follow(other, depth + 1);
+  };
+  for (const s of after(0)) follow(s, 0);
+  return lines;
+}
+
+const GRADES = {
+  best: ["", "Best"],
+  correct: ["", "Correct"],
+  imprecise: ["?!", "Imprecise"],
+  blunder: ["?", "Blunder"],
+  bigBlunder: ["??", "Big blunder"],
+} as const;
+/** "?" after a calculated move. */
+export const stepMark = (s: PlayStepDto) => (s.punishes ? "!" : s.grade ? GRADES[s.grade][0] : "");
+/** What to say about it. */
+export function stepNote(s: PlayStepDto, scored: boolean): string {
+  if (!scored) return "";
+  if (s.legal === false) return "This move isn’t legal here";
+  if (s.legal === null || !s.grade) return "Not judged: it comes after an illegal move";
+  return GRADES[s.grade][1] + (s.punishes ? ", and it punishes a blunder" : "") + (s.better ? `. ${s.better} was better` : "");
 }
 
 /** What a move does to a puzzle (TRN-01): the listed one, or another that mates, is right. */

@@ -473,6 +473,62 @@ pub async fn play_hint(app: AppHandle) -> AppResult<PlayHintDto> {
     blocking(&app, Zone::hint).await
 }
 
+/// Calculates lines at the position after `ply` moves (TRN-08); null: the
+/// last. The game and its clocks go on.
+#[tauri::command]
+pub async fn play_calculate(app: AppHandle, ply: Option<usize>) -> AppResult<PlayDto> {
+    blocking(&app, move |z| z.calculate(ply)).await
+}
+
+/// Enters a calculated move, legal or not.
+#[tauri::command]
+pub async fn play_calc_move(
+    app: AppHandle,
+    orig: String,
+    dest: String,
+    promotion: Option<String>,
+) -> AppResult<PlayAnswerDto> {
+    let (from, to) = (parse_square(&orig)?, parse_square(&dest)?);
+    zone(&app).calc_move(from, to, parse_promotion(promotion.as_deref())?)
+}
+
+#[tauri::command]
+pub async fn play_calc_goto(app: AppHandle, step: usize) -> AppResult<PlayDto> {
+    zone(&app).calc_goto(step)
+}
+
+#[tauri::command]
+pub async fn play_calc_undo(app: AppHandle) -> AppResult<PlayDto> {
+    zone(&app).calc_undo()
+}
+
+/// The player looked at the position a line leads to.
+#[tauri::command]
+pub async fn play_calc_peek(app: AppHandle) -> AppResult<PlayDto> {
+    zone(&app).calc_peek()
+}
+
+#[tauri::command]
+pub async fn play_calc_done(app: AppHandle) -> AppResult<PlayDto> {
+    zone(&app).calc_done()
+}
+
+#[tauri::command]
+pub async fn play_calc_score(app: AppHandle, id: u32) -> AppResult<PlayDto> {
+    zone(&app).calc_score(id)
+}
+
+#[tauri::command]
+pub async fn play_calc_delete(app: AppHandle, id: u32) -> AppResult<PlayDto> {
+    zone(&app).calc_delete(id)
+}
+
+/// A good move that isn't calculated yet; null: all of them are.
+#[tauri::command]
+pub async fn play_calc_hint(app: AppHandle) -> AppResult<Option<PlayHintDto>> {
+    blocking(&app, Zone::calc_hint).await
+}
+
 /// What the opponent threatens; null if nothing can be shown.
 #[tauri::command]
 pub async fn play_threat(app: AppHandle) -> AppResult<Option<PlayHintDto>> {

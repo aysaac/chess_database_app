@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_CLOCK, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, promotes, readPace, spentText, toggleNag, tryPuzzle } from "./play.ts";
+import { NO_CLOCK, calcLines, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, promotes, readPace, spentText, stepMark, stepNote, toggleNag, tryPuzzle } from "./play.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -78,6 +78,19 @@ test("a pawn on the last rank promotes", () => {
   assert.equal(promotes(fen, "g2", "g1"), false);
   assert.equal(promotes(fen, "h1", "g1"), false);
   assert.equal(promotes(START, "e2", "e4"), false);
+});
+
+test("the lines of a calculation", () => {
+  const step = (id: number, parent: number) =>
+    ({ id, parent, san: `m${id}`, number: 1, white: true, legal: true, grade: null, points: null, punishes: false, better: null }) as const;
+  // 1 2 3, with 4 instead of 3, 5 after it, 6 instead of 2, and 7 instead of 1.
+  const lines = calcLines([step(1, 0), step(2, 1), step(3, 2), step(4, 2), step(5, 4), step(6, 1), step(7, 0)]);
+  assert.deepEqual(lines.map((l) => [l.depth, ...l.steps.map((s) => s.id)]), [[0, 1, 2, 3], [1, 6], [1, 4, 5], [0, 7]]);
+  const bad = { ...step(1, 0), grade: "blunder", better: "Nf3" } as const;
+  assert.equal(stepMark(bad), "?");
+  assert.equal(stepNote(bad, true), "Blunder. Nf3 was better");
+  assert.match(stepNote({ ...step(1, 0), legal: false }, true), /legal/);
+  assert.equal(stepNote({ ...step(1, 0), legal: null }, false), "");
 });
 
 test("one mark and one evaluation a move", () => {

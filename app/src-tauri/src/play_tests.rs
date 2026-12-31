@@ -597,3 +597,102 @@ fn the_engine_plays_from_its_book_and_the_player_has_a_bonus() {
     assert_eq!(dto.moves[1].san, "a6");
     assert_eq!(r.zone.take_back().unwrap().clocks.white_ms, 90_000);
 }
+
+/// TRN-08: lines are entered while the game goes on, legal or not; nothing
+/// is told before the game is over, and then they're saved with it.
+#[test]
+fn calculations_are_kept_scored_and_saved() {
+    let r = rig();
+    let at = |s: &str| (s[..2].parse().unwrap(), s[2..4].parse().unwrap());
+    let calc = |text: &str| {
+        let (from, to) = at(text);
+        match r.zone.calc_move(from, to, None).unwrap() {
+            PlayAnswerDto::Played { state } => *state,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    assert!(r.zone.calc_move(Square::E2, Square::E4, None).is_err(), "no game");
+    r.start(slow(from(HANGS, true)));
+    assert!(r.zone.calculate(None).unwrap().calculations[0].open);
+    let before = calc("d1d5");
+    assert_eq!((before.moves.len(), before.dests.is_empty()), (0, false), "the game stands");
+    // The pawn takes, then the queen that's gone moves on.
+    calc("e6d5");
+    let dto = calc("d5d8");
+    let c = &dto.calculations[0];
+    assert_eq!(c.steps.iter().map(|s| s.san.as_str()).collect::<Vec<_>>(), ["Qd5", "exd5", "d8"]);
+    assert!(c.steps.iter().all(|s| s.legal.is_none() && s.grade.is_none()), "nothing is told");
+    assert!(c.board.starts_with("3pk3/"), "as imagined: {}", c.board);
+    r.zone.calc_goto(0).unwrap();
+    let dto = calc("d1d2");
+    assert_eq!(dto.calculations[0].steps[3].parent, 0, "another line");
+    assert!(calc("a5a6").calculations[0].steps.len() == 5);
+    assert_eq!(r.zone.calc_undo().unwrap().calculations[0].steps.len(), 4);
+    r.zone.calc_peek().unwrap();
+    let done = r.zone.calc_done().unwrap();
+    let c = &done.calculations[0];
+    assert!(!c.open && !c.scoring && !c.scored && c.peeks == 1, "it waits for the end");
+    // Played, and the game given up: now it's scored.
+    r.play("d1d2");
+    r.zone.resign().unwrap();
+    let dto = r.wait("the score", |d| d.calculations[0].scored);
+    let c = &dto.calculations[0];
+    assert_eq!((c.steps[0].legal, c.steps[2].legal, c.illegal), (Some(true), Some(false), 1));
+    assert_eq!(c.steps[2].san, "d8 (d5–d8)");
+    assert!(c.steps[0].grade.is_some() && c.steps[2].grade.is_none() && c.most == 9, "{c:?}");
+    // Saved again with it, once.
+    let until = Instant::now() + Duration::from_secs(10);
+    let pgn = loop {
+        let pgn = r.saved.lock().unwrap().last().map(chess_core::pgn::write_game).unwrap_or_default();
+        if pgn.contains("points") || Instant::now() > until {
+            break pgn;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let line = pgn.replace('\n', " ");
+    assert!(line.contains("( { Calculated: ") || line.contains("({Calculated: "), "{line}");
+    assert!(line.contains("1. Qd2") && line.contains("exd5") && line.contains("but illegal: d8"), "{line}");
+    assert_eq!(r.saved(), 1);
+}
+
+#[test]
+fn a_calculation_goes_with_the_position() {
+    let r = rig();
+    r.start(slow(setup(true)));
+    r.zone.set_mode(PlayModeDto::Off).unwrap();
+    r.play("e2e4");
+    r.zone.calculate(None).unwrap();
+    r.zone.calc_move(Square::E7, Square::E5, None).unwrap();
+    assert!(r.zone.calc_hint().unwrap().is_some());
+    // Nobody to give it away to: scored at once. At the game's end it's a comment.
+    r.zone.calc_done().unwrap();
+    r.wait("the score", |d| d.calculations.first().is_some_and(|c| c.scored));
+    let game = r.zone.game().unwrap();
+    assert_eq!(game.mainline_len(), 1, "not a move of the game");
+    let pgn = chess_core::pgn::write_game(&game);
+    assert!(pgn.contains("1...e5"), "{pgn}");
+    // Another move instead: the position is gone, and what was calculated there.
+    r.zone.take_back().unwrap();
+    assert!(r.zone.view().unwrap().calculations.is_empty());
+    assert_eq!(r.zone.replay().unwrap().calculations.len(), 1, "and back");
+    r.zone.take_back().unwrap();
+    assert!(r.play("d2d4").calculations.is_empty());
+    // Taken back while it's scored: it's scored for the position it was made in.
+    r.zone.calculate(None).unwrap();
+    r.zone.calc_move(Square::D7, Square::D5, None).unwrap();
+    r.zone.calc_done().unwrap();
+    r.zone.take_back().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let mut dto = r.zone.replay().unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    // The score may have come while the position was gone: no event is due then.
+    while !dto.calculations[0].scored && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        dto = r.zone.view().unwrap();
+    }
+    let c = &dto.calculations[0];
+    assert!(c.scored && c.steps[0].grade.is_some() && c.error.is_none(), "{c:?}");
+    // An empty one isn't kept.
+    r.zone.calculate(Some(0)).unwrap();
+    assert_eq!(r.zone.calc_done().unwrap().calculations.len(), 1, "only the scored one");
+}

@@ -32,6 +32,20 @@
     void play.redraw;
     // While the coach looks at a move, the piece stays where it was put.
     if (!cg || (play.inGame && play.game!.checking)) return;
+    const calc = play.calc;
+    if (calc) {
+      // The pieces stand still; the squares are taken by `down` and `up`.
+      cg.cancelMove();
+      cg.set({
+        fen: play.peeking ? calc.board : calc.start,
+        orientation: play.orientation,
+        lastMove: undefined,
+        check: false,
+        movable: { color: undefined, dests: new Map() },
+        drawable: { enabled: false },
+      });
+      return;
+    }
     const turn = turnOf(play.fen);
     const last = play.lastMove;
     const dests = new Map(Object.entries(play.dests) as [Key, Key[]][]);
@@ -42,12 +56,39 @@
       lastMove: last ? ([last.slice(0, 2), last.slice(2, 4)] as Key[]) : undefined,
       check: play.check,
       movable: { color: dests.size ? turn : undefined, dests },
+      drawable: { enabled: true },
     });
   });
 
   $effect(() => {
-    cg?.setAutoShapes(play.live ? play.shapes : []);
+    if (play.calc) cg?.setAutoShapes(play.picked ? [{ orig: play.picked as Key, brush: "blue" }] : []);
+    else cg?.setAutoShapes(play.live ? play.shapes : []);
   });
+
+  // Calculating (TRN-08), a move is its two squares, clicked or dragged over,
+  // whatever stands there: the pieces may have moved in the player's mind.
+  const keyAt = (e: PointerEvent) => (el.contains(e.target as Node) ? cg?.getKeyAtDomPos([e.clientX, e.clientY]) : undefined);
+  let pressed: string | null = null;
+  function down(e: PointerEvent) {
+    if (!play.calc || play.promotion) return;
+    const key = keyAt(e);
+    if (e.button === 2 && key) return play.peek(true);
+    if (e.button !== 0 || !key || play.peeking) return;
+    const from = play.picked;
+    if (from) {
+      play.picked = null;
+      if (from !== key) void play.calcMove(from, key);
+    } else {
+      play.picked = pressed = key;
+    }
+  }
+  function up(e: PointerEvent) {
+    if (e.button === 2) return play.peek(false);
+    const from = pressed;
+    pressed = null;
+    const key = play.calc && from && keyAt(e);
+    if (key && key !== from && play.picked === from) void play.calcMove(from, key);
+  }
 
   // Coordinates are drawn once, so they need a redraw.
   $effect(() => {
@@ -58,9 +99,10 @@
   });
 </script>
 
+<svelte:window onpointerdown={down} onpointerup={up} onpointercancel={() => play.peek(false)} onblur={() => play.peek(false)} />
 <div class="board chessboard" bind:this={el}></div>
 {#if play.promotion && !(play.settingUp && play.dialog)}
-  <PromotionPicker color={turnOf(play.fen)} onPick={(role) => play.promote(role)} />
+  <PromotionPicker color={play.calc ? (play.promotion.dest[1] === "8" ? "white" : "black") : turnOf(play.fen)} onPick={(role) => play.promote(role)} />
 {/if}
 
 <style>

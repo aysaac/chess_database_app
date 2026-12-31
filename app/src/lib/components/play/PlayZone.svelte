@@ -105,14 +105,15 @@
             n: () => play.another(),
             s: () => play.inGame && play.game?.moves.length && play.save(),
             f: () => play.flip(),
-            z: () => (play.settingUp ? play.stepBack() : play.canTakeBack && play.takeBack()),
+            z: () => (play.calc ? play.calcUndo() : play.settingUp ? play.stepBack() : play.canTakeBack && play.takeBack()),
             y: () => play.canReplay && play.replay(),
             f1: () => (play.ribbonOpen = !play.ribbonOpen),
           }
         : {
             f3: () => (play.dialog = "engines"),
-            arrowleft: () => (play.settingUp ? play.stepBack() : play.goTo(play.ply - 1)),
-            arrowright: () => play.goTo(play.ply + 1),
+            backspace: () => play.calc && play.calcUndo(),
+            arrowleft: () => (play.calc ? play.calcStep(-1) : play.settingUp ? play.stepBack() : play.goTo(play.ply - 1)),
+            arrowright: () => (play.calc ? play.calcStep(1) : play.goTo(play.ply + 1)),
             home: () => play.goTo(0),
             end: () => play.goTo(Infinity),
           };

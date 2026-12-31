@@ -7,6 +7,8 @@
   import { play } from "../../stores/play.svelte";
   import Icon from "../Icon.svelte";
   import MedalMarks from "../MedalMarks.svelte";
+  import CalcPanel from "./CalcPanel.svelte";
+  import CalcResults from "./CalcResults.svelte";
   import CoachBubble from "./CoachBubble.svelte";
   import EngineLines from "./EngineLines.svelte";
   import NewGameForm from "./NewGameForm.svelte";
@@ -95,6 +97,7 @@
       {#if play.theme}<button title="Another position or opening, time or side" onclick={() => play.openTheme()}>Change…</button>{/if}
       <MedalMarks medals={g.medals} />
     </header>
+    {#if play.calc}<CalcPanel />{:else}
     {#if play.analysing}<div class="lines"><EngineLines /></div>{/if}
     <div class="moves" bind:this={list}>
       {#each rows as r (r.number)}
@@ -104,6 +107,7 @@
       {/each}
     </div>
     {#if said}<p class="said">{said}</p>{/if}
+    <CalcResults />
     <CoachBubble />
     {@render steps()}
     {#if play.mode !== "play"}
@@ -117,16 +121,19 @@
         {#if !play.analysing}
           {@render command("microscope", "Analysis", "The engine shows its best lines", !!play.engine, () => play.toggleAnalysis())}
         {/if}
+        {@render command("brain", "Calculate", "Work out lines while the pieces stand still", play.canCalculate, () => play.calculate())}
         {@render command("database", "Database app", "Open the game in the database app", true, () => play.analyse())}
       </div>
     {:else if !g.outcome}
       <div class="commands">
         {@render command("lightbulb", "Hint", "A piece to look at, then the move", play.myTurn && !play.asking, () => play.hint())}
+        {@render command("brain", "Calculate", "Work out lines while the pieces stand still; the game goes on", play.canCalculate, () => play.calculate())}
         {@render command("undo-2", "Take back", "Take back your last move (Ctrl+Z)", play.canTakeBack, play.takeBack)}
         {@render command("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", play.canMoveNow, () => play.moveNow())}
         {@render command("scale", "Draw", "Offer a draw", play.against && g.started, () => play.offerDraw())}
         {@render command("flag", "Resign", "Give up this game", play.against && g.started, () => (play.dialog = "resign"))}
       </div>
+    {/if}
     {/if}
   {/if}
 </aside>
