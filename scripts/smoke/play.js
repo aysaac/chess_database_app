@@ -212,27 +212,13 @@
     await play.toggleAnalysis();
     expect(play.mode === "off", "without an opponent after the analysis");
 
-    // ---- Practice: a puzzle, right and wrong.
+    // ---- Practice: only Theme blitz, until tactics have their new design (TRN-01).
     await play.prepare();
     await wait(200);
     await click("Practice");
+    expect(document.querySelectorAll(".big").length === 1 && $(".big").innerText.includes("Theme blitz"), "Theme blitz to practise");
     await shot("p04e-practice");
-    $(".big").click();
-    await until(() => play.puzzle?.step === 1, "a puzzle with the opponent's move");
-    const p = () => play.puzzle;
-    const wrong = Object.entries(play.dests).flatMap(([a, bs]) => bs.map((b) => a + b)).find((m) => !p().data.steps[1].uci.startsWith(m) && !p().data.steps[1].mates.some((x) => x.startsWith(m)));
-    await play.move(wrong.slice(0, 2), wrong.slice(2));
-    expect(p().said.includes("Try again") && p().step === 1, "a wrong move refused");
-    await click("Hint");
-    await shot("p04f-puzzle");
-    while (!p().done) {
-      await until(() => p().done || p().step % 2 === 1, "the solver's turn");
-      const { uci } = p().data.steps[p().step];
-      await play.move(uci.slice(0, 2), uci.slice(2, 4), { q: "queen", n: "knight", r: "rook", b: "bishop" }[uci[4]] ?? null);
-    }
-    expect($(".puzzle").innerText.includes("Solved"), "solved");
-    await shot("p04g-solved");
-    await click("All practice");
+    expect((await api.playPuzzle(0)).steps.length > 1, "a puzzle from the command");
     await click("Play");
 
     // ---- A move on the board starts the game with the panel's settings.

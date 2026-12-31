@@ -79,7 +79,6 @@
 
   const status = $derived.by(() => {
     const g = play.game;
-    if (play.puzzle) return `Tactics: ${play.puzzle.done ? "solved" : `${play.puzzle.data.player === "white" ? "White" : "Black"} to move`}`;
     if (play.settingUp || !g) return play.engine ? `New game against ${play.engine.name}` : "New game";
     if (g.outcome) return `Game over: ${g.outcome.result}`;
     if (g.checking) return "The coach looks at your move";

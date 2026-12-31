@@ -45,7 +45,7 @@
   });
 
   $effect(() => {
-    cg?.setAutoShapes(play.live || play.puzzle ? play.shapes : []);
+    cg?.setAutoShapes(play.live ? play.shapes : []);
   });
 
   // Coordinates are drawn once, so they need a redraw.

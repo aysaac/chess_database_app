@@ -13,7 +13,6 @@
   import CoachBubble from "./CoachBubble.svelte";
   import EngineLines from "./EngineLines.svelte";
   import EvalProfile from "./EvalProfile.svelte";
-  import PuzzleBox from "./PuzzleBox.svelte";
 
   const g = $derived(play.game);
   const rows = $derived(g ? moveRows(g.moves, g.whiteFirst, g.firstNumber) : []);
@@ -111,9 +110,7 @@
       </div>
       <div class="in" bind:this={list}>
         {#if tab === "training"}
-          {#if play.puzzle}
-            <PuzzleBox />
-          {:else if play.theme}
+          {#if play.theme}
             <p><b>Theme blitz</b></p>
             <p class="soft">Every new game starts from the same position{play.theme.change ? ", and you change sides" : ""}. New game starts it again.</p>
             <button class="btn" onclick={() => ((play.theme = null), (play.notationTab = "notation"))}>Stop Theme blitz</button>

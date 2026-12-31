@@ -19,7 +19,6 @@ import type { PlayPaceDto } from "../bindings/PlayPaceDto";
 import type { PlaySetupDto } from "../bindings/PlaySetupDto";
 import type { PlaySourceDto } from "../bindings/PlaySourceDto";
 import type { PlayStartDto } from "../bindings/PlayStartDto";
-import type { PuzzleDto } from "../bindings/PuzzleDto";
 import { knownBoardBackground, knownBoardTheme } from "../boardThemes";
 import {
   clockPace,
@@ -29,7 +28,6 @@ import {
   START_DESTS,
   START_FEN,
   toggleNag,
-  tryPuzzle,
   turnOf,
   type Side,
 } from "../play";
@@ -63,9 +61,6 @@ export type PlayLayout = "standard" | "notation" | "engine";
 export type LayoutChoice = PlayLayout | "board" | "clock" | "all";
 export type NotationTab = "notation" | "training" | "score" | "book";
 
-/** A puzzle being solved (TRN-01): `step` moves of it are on the board. */
-type Puzzle = { data: PuzzleDto; step: number; said: string; done: boolean };
-
 const arrow = (uci: string, brush: string): DrawShape => ({
   orig: uci.slice(0, 2) as Key,
   dest: uci.slice(2, 4) as Key,
@@ -95,7 +90,6 @@ class PlayStore {
   tab = $state<"play" | "practice">("play");
   /** The tab in Classic's notation pane. */
   notationTab = $state<NotationTab>("notation");
-  puzzle = $state.raw<Puzzle | null>(null);
   /** Theme blitz: every new game starts here. */
   theme = $state.raw<{ start: PlayStartDto; change: boolean } | null>(null);
   /** What the engine thinks, or thought last (see `thoughts`). */
@@ -237,11 +231,11 @@ class PlayStore {
 
   /** The setup covers the game (Modern), or there's none yet. */
   get settingUp(): boolean {
-    return !this.puzzle && (!this.game || (this.style === "modern" && this.setup));
+    return !this.game || (this.style === "modern" && this.setup);
   }
   /** The game is what's on the board. */
   get inGame(): boolean {
-    return !!this.game && !this.puzzle && !this.settingUp;
+    return !!this.game && !this.settingUp;
   }
   get mode(): PlayModeDto {
     return this.game?.mode ?? "play";
@@ -259,16 +253,12 @@ class PlayStore {
   }
   get fen(): string {
     const g = this.game;
-    const p = this.puzzle;
-    if (p) return p.data.steps[p.step]?.fen ?? p.data.end;
     if (this.settingUp || !g) return this.start?.position ?? START_FEN;
     if (g.ask && this.live) return g.ask.fen;
     return this.ply ? g.moves[this.ply - 1].fen : g.startFen;
   }
   get lastMove(): string | null {
     const g = this.game;
-    const p = this.puzzle;
-    if (p) return p.step ? p.data.steps[p.step - 1].uci : null;
     if (this.settingUp || !g) return null;
     if (g.ask && this.live) return g.ask.uci;
     return this.ply ? g.moves[this.ply - 1].uci : null;
@@ -303,16 +293,12 @@ class PlayStore {
   get canReplay(): boolean {
     return this.open && !!this.game?.canReplay;
   }
-  /** The moves that can be made: a puzzle's, the game's, or one that starts a game. */
+  /** The moves that can be made: the game's, or one that starts a game. */
   get dests(): Partial<Record<string, string[]>> {
-    const p = this.puzzle;
-    if (p) return p.done || p.step % 2 === 0 ? {} : (p.data.steps[p.step]?.dests ?? {});
     if (this.settingUp) return this.engine && !this.starting ? (this.start ? this.start.dests : START_DESTS) : {};
     return this.open && this.live ? this.game!.dests : {};
   }
   get check(): boolean {
-    const p = this.puzzle;
-    if (p) return p.data.steps[p.step]?.check ?? p.data.endCheck;
     return this.inGame && !this.game!.ask && this.ply > 0 && this.game!.moves[this.ply - 1].check;
   }
 
@@ -328,11 +314,10 @@ class PlayStore {
   who(side: Side): string {
     const g = this.game;
     if (this.inGame && g!.loaded) return g![side] || (side === "white" ? "White" : "Black");
-    return this.isMe(side) ? this.name.trim() || "You" : (this.puzzle ? "Puzzle" : this.settingUp ? this.engine?.name : g!.engine) ?? "No engine";
+    return this.isMe(side) ? this.name.trim() || "You" : (this.settingUp ? this.engine?.name : g!.engine) ?? "No engine";
   }
   /** While a colour is drawn at random, you're at the bottom. */
   isMe(side: Side): boolean {
-    if (this.puzzle) return side === this.puzzle.data.player;
     if (this.settingUp) return side === this.orientation;
     return !this.game!.loaded && side === this.game!.player;
   }
@@ -347,7 +332,7 @@ class PlayStore {
   /** What a side's clock shows now; null: the game has none. It stands while the engine analyses. */
   clock(side: Side): number | null {
     const setup = this.settingUp || !this.game;
-    if (this.puzzle || (!setup && this.game!.loaded)) return null;
+    if (!setup && this.game!.loaded) return null;
     const pace = setup ? this.pace : this.game!.pace;
     if (pace.kind !== "clock") return null;
     if (setup) return pace.stages[0]?.timeMs ?? null;
@@ -440,7 +425,6 @@ class PlayStore {
   /** Sets up a new game, from `start` if given. The one going on stays until it starts. */
   prepare(start: PlayStartDto | null = null) {
     if (this.inGame) this.#facing = this.orientation;
-    this.puzzle = null;
     this.theme = null;
     this.start = start;
     this.#startColour = "random";
@@ -457,9 +441,7 @@ class PlayStore {
     if (this.game) {
       if (!this.inGame) this.orientation = this.#facing;
       this.setup = false;
-      this.puzzle = null;
     } else {
-      this.puzzle = null;
       this.#face();
     }
   }
@@ -525,7 +507,6 @@ class PlayStore {
   /** Another game as this one, as New game does in Fritz: at once, with the other colour. Modern sets it up. */
   another() {
     const [g, theme] = [this.game, this.theme];
-    this.puzzle = null;
     if (theme) {
       const side = !g || g.loaded ? turnOf(theme.start.position) : theme.change ? other(g.player as Side) : (g.player as Side);
       return this.#begin({ ...this.#setup(side), start: theme.start });
@@ -542,7 +523,6 @@ class PlayStore {
     try {
       const start = await api.playStartOf(fen);
       if (!start) return;
-      this.puzzle = null;
       this.theme = { start, change };
       this.notationTab = "training";
       await this.#begin({ ...this.#setup(turnOf(fen)), start });
@@ -583,7 +563,6 @@ class PlayStore {
   }
 
   async move(orig: string, dest: string, promotion: string | null = null) {
-    if (this.puzzle) return this.#solve(orig, dest, promotion);
     // A move on the board of a new game starts it, for the side that made it.
     if (this.settingUp && !(await this.begin(turnOf(this.fen)))) return void this.redraw++;
     try {
@@ -628,7 +607,6 @@ class PlayStore {
   async toggleAnalysis() {
     if (this.analysing) return this.setMode(this.game!.loaded ? "off" : "play");
     if (this.settingUp && !(await this.begin(turnOf(this.fen)))) return;
-    this.puzzle = null;
     this.show("engine", true);
     await this.setMode("analysis");
   }
@@ -700,67 +678,14 @@ class PlayStore {
     this.at = to === end ? null : to;
   }
 
-  // ---- puzzles (TRN-01) --------------------------------------------------------
-
-  /** Shows the next puzzle; the game waits behind it. */
-  async nextPuzzle() {
-    try {
-      const data = await api.playPuzzle(prefs.get("playPuzzle", 0));
-      if (this.inGame) this.#facing = this.orientation;
-      this.shapes = [];
-      this.promotion = null;
-      this.dialog = null;
-      this.setup = true;
-      this.notationTab = "training";
-      this.show("notation", true);
-      this.orientation = data.player as Side;
-      const puzzle = { data, step: 0, said: "", done: false };
-      this.puzzle = puzzle;
-      this.#puzzleReply(puzzle, 700);
-    } catch (e) {
-      notices.error(e);
-    }
-  }
-  /** Out of a puzzle, to what else there is to practise. */
+  /** To what there is to practise. */
   allPractice() {
-    this.puzzle = null;
     if (this.style === "classic") return this.back();
     if (this.inGame) this.#facing = this.orientation;
     this.setup = true;
     this.tab = "practice";
     this.#face();
   }
-  /** The opponent's move, after a moment. */
-  #puzzleReply(at: Puzzle, ms: number) {
-    setTimeout(() => {
-      if (this.puzzle === at) this.puzzle = { ...at, step: at.step + 1 };
-    }, ms);
-  }
-  #solve(orig: string, dest: string, promotion: string | null) {
-    const p = this.puzzle;
-    const step = p?.data.steps[p.step];
-    if (!p || !step) return;
-    const role = promotion ? (promotion === "knight" ? "n" : promotion[0]) : "";
-    const verdict = tryPuzzle(step, orig + dest + role);
-    if (verdict === "promotion") return void (this.promotion = { orig, dest });
-    this.shapes = [];
-    if (verdict === "wrong") {
-      this.puzzle = { ...p, said: "That isn’t it. Try again." };
-      this.redraw++;
-      return;
-    }
-    const done = p.step + 1 >= p.data.steps.length || step.mates.includes(orig + dest + role);
-    const next = { ...p, step: done ? p.data.steps.length : p.step + 1, said: "Right.", done };
-    this.puzzle = next;
-    if (done) prefs.set("playPuzzle", (p.data.index + 1) % p.data.count);
-    else this.#puzzleReply(next, 450);
-  }
-  puzzleHint() {
-    const p = this.puzzle;
-    const step = p?.data.steps[p.step];
-    if (step) this.shapes = [{ orig: step.uci.slice(0, 2) as Key, brush: "green" }];
-  }
-
   // ---- what's written about the game -----------------------------------------------
 
   /** What's written about the move looked at. */
@@ -799,7 +724,7 @@ class PlayStore {
     try {
       this.#take(await api.playLoad(source, this.#setup("white")));
       this.#begun = null;
-      this.puzzle = this.theme = this.start = this.dialog = null;
+      this.theme = this.start = this.dialog = null;
       this.setup = false;
       this.orientation = "white";
     } catch (e) {

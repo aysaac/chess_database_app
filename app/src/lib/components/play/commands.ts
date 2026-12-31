@@ -237,8 +237,7 @@ export function pages(): Page[] {
       id: "training",
       label: "Training",
       groups: [
-        { label: "Games", commands: [button("swords", "Theme blitz", "Blitz games that always start from this position", opens("theme"), { off: !play.engine || !!play.puzzle })] },
-        { label: "Positions", commands: [button("puzzle", "Tactics", "Find the best move", () => play.nextPuzzle())] },
+        { label: "Games", commands: [button("swords", "Theme blitz", "Blitz games that always start from this position", opens("theme"), { off: !play.engine })] },
       ],
     },
     {

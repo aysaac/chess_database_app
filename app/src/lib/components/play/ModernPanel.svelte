@@ -10,11 +10,10 @@
   import CoachBubble from "./CoachBubble.svelte";
   import EngineLines from "./EngineLines.svelte";
   import NewGameForm from "./NewGameForm.svelte";
-  import PuzzleBox from "./PuzzleBox.svelte";
 
   const TABS = [
     { id: "play", label: "Play", icon: "swords" },
-    { id: "practice", label: "Practice", icon: "puzzle" },
+    { id: "practice", label: "Practice", icon: "repeat" },
   ] as const;
 
   const g = $derived(play.game);
@@ -61,14 +60,8 @@
   </div>
 {/snippet}
 
-<aside class="panel" aria-label={play.puzzle ? "Puzzle" : play.settingUp ? "New game" : "Game"}>
-  {#if play.puzzle}
-    <header>
-      Practice
-      {#if g}<button onclick={() => play.back()}>Back to {g.outcome || g.loaded ? "the last game" : "your game"}</button>{/if}
-    </header>
-    <div class="body"><PuzzleBox /></div>
-  {:else if play.settingUp || !g}
+<aside class="panel" aria-label={play.settingUp ? "New game" : "Game"}>
+  {#if play.settingUp || !g}
     <div class="tabs" role="tablist" aria-label="New game">
       {#each TABS as t (t.id)}
         <button role="tab" aria-selected={play.tab === t.id} onclick={() => (play.tab = t.id)}><Icon name={t.icon} size={18} />{t.label}</button>
@@ -79,9 +72,6 @@
     {/if}
     {#if play.tab === "practice"}
       <div class="body practice">
-        <button class="big" onclick={() => play.nextPuzzle()}>
-          <Icon name="puzzle" size={24} /><span><b>Tactics</b><small>Find the best move</small></span>
-        </button>
         <button class="big" disabled={!play.engine} onclick={() => (play.dialog = "theme")}>
           <Icon name="swords" size={24} /><span><b>Theme blitz</b><small>Games that always start from this position</small></span>
         </button>

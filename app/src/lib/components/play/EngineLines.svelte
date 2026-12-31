@@ -8,9 +8,7 @@
   const analysing = $derived(play.analysing);
 </script>
 
-{#if play.puzzle}
-  <p class="soft">The engine waits while you solve a puzzle.</p>
-{:else if play.inGame && play.mode === "off"}
+{#if play.inGame && play.mode === "off"}
   <p class="soft">The engine is switched off.</p>
 {:else if t?.error}
   <p role="alert">{t.error}</p>

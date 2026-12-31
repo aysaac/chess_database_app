@@ -22,8 +22,7 @@
   <div class="who">
     <div class="name">
       <b>{play.who(side)}</b>
-      {#if play.puzzle}{#if !me}<span class="soft">{play.puzzle.data.rating}</span>{/if}
-      {:else if !me && !g?.loaded}<span class="soft">{elo ?? "full strength"}</span>{/if}
+      {#if !me && !g?.loaded}<span class="soft">{elo ?? "full strength"}</span>{/if}
     </div>
     {#if took?.pieces.length && play.shows("captured")}
       <div class="took">

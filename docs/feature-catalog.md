@@ -267,7 +267,7 @@ on 2026-12-30. Its **First version** (what its scope switch shows without a
 catalog ID) is built, in both styles; `play/commands.ts` lists the ribbon's
 commands. Differences from the mockup, on purpose or for now:
 
-- **Not there:** Print and Share in the File menu and Import games… in the
+- **Not there:** Tactics (see TRN-01); Print and Share in the File menu and Import games… in the
   Openings book menu. The database app doesn't have them either (a Polyglot
   book is made in one go, from one database).
 - **Added:** Opponent and time… under Classic's New game (the mockup only
@@ -324,7 +324,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M). Built: 537 of its puzzles come with the app (`app/src-tauri/data/puzzles.csv`), one after the other from easy to hard, in the Play zone. No themes, no rating of the player and no download of the rest yet |
+| TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M). Only the back end is there: 537 of its puzzles (`app/src-tauri/data/puzzles.csv`), the `play_puzzle` command and the check of an answer (`tryPuzzle` in `play.ts`). The user took its first UI out of the Play zone (2026-12-31) to design it differently |
 | TRN-02 | Puzzles from your own mistakes (auto-extracted) | — | P3 | ANL-03 | Strong differentiator |
 | TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | The Replay training tab, see [TRN-03 replay training](#trn-03-replay-training) |
 | TRN-04 | Training-annotation quiz mode (plays GAME-10 content) | CB | P3 | GAME-10 | |
