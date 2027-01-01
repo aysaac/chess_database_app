@@ -3,6 +3,7 @@
   import { paceLabel, ratingText, SPEED_NAMES } from "../../play";
   import { play } from "../../stores/play.svelte";
   import Modal from "../Modal.svelte";
+  import OpponentPicker from "./OpponentPicker.svelte";
 
   const range = $derived(play.eloRange);
   const mine = $derived(play.myRating);
@@ -10,8 +11,9 @@
 </script>
 
 <Modal title="Rated game" onClose={() => play.closeOver()}>
+  {#if play.engine}<OpponentPicker value={null} styles={false} />{/if}
   {#if play.engine && !range}
-    <p>{play.engine.name} can’t be held to a rating, so its games can’t be rated. Choose another engine on the Engine page.</p>
+    <p>{play.engine.name} can’t be held to a rating, so its games can’t be rated. Choose another engine.</p>
   {:else}
     <dl>
       <dt>Time</dt>

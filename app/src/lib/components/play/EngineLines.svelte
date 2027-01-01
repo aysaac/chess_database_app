@@ -16,7 +16,7 @@
   <p role="alert">{t.error}</p>
 {:else}
   <div class="eng">
-    <b>{play.game?.engine ?? play.engine?.name ?? "No engine"}</b>
+    <b>{(analysing ? play.game?.helper : play.game?.engine) ?? play.engine?.name ?? "No engine"}</b>
     <span>{analysing ? "Infinite analysis" : "Playing"}</span>
     {#if t?.depth}<span>Depth {t.depth}</span>{/if}
   </div>

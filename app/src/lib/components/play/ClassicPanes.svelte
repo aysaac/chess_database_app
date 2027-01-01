@@ -179,7 +179,7 @@
   <!-- What the engine thinks would help too much. -->
   {#if play.shows("engine") && !play.calc}
     <section class="pane engine" aria-label="Engine">
-      {@render head("engine", `Engine: ${g?.engine ?? play.engine?.name ?? "none"}`)}
+      {@render head("engine", `Engine: ${(play.analysing ? g?.helper : g?.engine) ?? play.engine?.name ?? "none"}${g?.opponent && play.mode === "play" ? `, ${play.foe}` : ""}`)}
       <div class="in"><EngineLines /></div>
     </section>
   {/if}

@@ -97,7 +97,8 @@ async fn engine(
     if let Some(running) = state.trainer(&config) {
         return Ok((Some(running), None));
     }
-    let started = blocking(move || Trainer::start(&config).map(Arc::new).map_err(|e| e.to_string())).await?;
+    let started =
+        blocking(move || Trainer::start(&config, &|| false).map(Arc::new).map_err(|e| e.to_string())).await?;
     Ok(match started {
         Ok(trainer) => {
             state.share_trainer(&trainer);

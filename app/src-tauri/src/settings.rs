@@ -276,6 +276,9 @@ pub struct LichessUser {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub engines: Vec<EngineConfig>,
+    /// The highest number an engine's id has had, also of those removed:
+    /// what remembers an engine by its id must not find another (PLAY-05).
+    pub last_engine: u32,
     /// Engine used for analysis and the blunder check.
     pub default_engine: Option<String>,
     /// Database folders, most recently opened first.
@@ -417,9 +420,16 @@ impl Settings {
         if self.engines.iter().any(|e| e.path == path) {
             return false;
         }
-        let id = new_id(&self.engines);
+        let id = self.new_engine_id();
         self.engines.push(EngineConfig { id, name, path, detected, declared, options: Vec::new() });
         true
+    }
+
+    /// An id for a new engine that none has had.
+    fn new_engine_id(&mut self) -> String {
+        let used = self.engines.iter().filter_map(|e| e.id.strip_prefix("engine-")?.parse().ok());
+        self.last_engine = used.max().unwrap_or(0).max(self.last_engine).saturating_add(1);
+        format!("engine-{}", self.last_engine)
     }
 
     pub fn note_recent(&mut self, path: &Path) {
@@ -600,11 +610,6 @@ impl Settings {
     }
 }
 
-/// A short unique id for a new engine entry.
-pub fn new_id(taken: &[EngineConfig]) -> String {
-    (1..).map(|n| format!("engine-{n}")).find(|id| taken.iter().all(|e| &e.id != id)).expect("unbounded")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,8 +618,9 @@ mod tests {
     fn round_trips_and_tolerates_garbage() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Settings::default();
+        let id = s.new_engine_id();
         s.engines.push(EngineConfig {
-            id: new_id(&s.engines),
+            id,
             name: "Stockfish".into(),
             path: "/x/stockfish".into(),
             detected: true,
@@ -627,10 +633,15 @@ mod tests {
         s.ui.insert("orientation".into(), "black".into());
         s.welcome_done = true;
         s.save(dir.path()).unwrap();
-        let loaded = Settings::load(dir.path());
+        let mut loaded = Settings::load(dir.path());
         assert_eq!(loaded, s);
         assert_eq!(loaded.recent_databases, [PathBuf::from("/a.chessdb"), PathBuf::from("/b.chessdb")]);
-        assert_eq!(new_id(&loaded.engines), "engine-2");
+        assert_eq!(loaded.new_engine_id(), "engine-2");
+        // Not that of one that was removed, and settings from before count theirs.
+        loaded.engines.clear();
+        assert_eq!(loaded.new_engine_id(), "engine-3");
+        let mut old = Settings { engines: s.engines.clone(), ..Settings::default() };
+        assert_eq!(old.new_engine_id(), "engine-2");
 
         std::fs::write(dir.path().join(FILE), b"{ not json").unwrap();
         assert_eq!(Settings::load(dir.path()), Settings::default());

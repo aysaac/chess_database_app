@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_CLOCK, calcLines, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, promotes, ratingText, readPace, signed, speedOf, spentText, stepMark, stepNote, toggleNag, tryPuzzle } from "./play.ts";
+import { LEVELS, NO_CLOCK, OPPONENTS, calcLines, captured, clockDifference, clockPace, clockText, lineText, moveRows, nearestLevel, opponentOf, paceLabel, pgnDate, promotes, ratingText, readPace, signed, speedOf, spentText, stepMark, stepNote, toggleNag, tryPuzzle } from "./play.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -12,6 +12,16 @@ test("clocks show tenths when they get short", () => {
   assert.equal(clockText(40), "0:00.0");
   assert.equal(clockText(-5), "0:00");
   assert.equal(spentText(7_900), "0:07");
+});
+
+test("there are eight opponents, and a level for every rating", () => {
+  assert.equal(OPPONENTS.length, 8);
+  assert.equal(new Set(OPPONENTS.map((o) => o.id)).size, 8);
+  assert.equal(opponentOf("timid").name, "Timid");
+  for (const unknown of ["", "dragon", null, undefined]) assert.equal(opponentOf(unknown).id, null);
+  assert.equal(LEVELS[nearestLevel(1600)].name, "Club player");
+  assert.equal(LEVELS[nearestLevel(3000)].name, "Grandmaster");
+  assert.equal(LEVELS[nearestLevel(null)].elo, null);
 });
 
 test("times are named shortly", () => {

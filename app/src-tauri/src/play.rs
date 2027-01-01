@@ -8,8 +8,12 @@
 //!
 //! **Two engine processes.** The opponent's strength is limited with options
 //! of the process it runs in, so the coach (warnings, hints, threats) has a
-//! process of its own at full strength ([`Trainer`]). Each starts when it's
+//! process of its own at full strength ([`Trainer`]). It's the default engine,
+//! whichever one plays ([`Engines`]). Each starts when it's
 //! first needed, and both quit with the window.
+//!
+//! **Opponents with a style** (PLAY-05) are that same engine, asked for
+//! several lines; `chess_engine::style` chooses the move among them.
 //!
 //! **What overtakes what.** Every change to the game raises `State::change`.
 //! A search belongs to the change it was started at: once that's passed, it
@@ -48,6 +52,7 @@ use chess_core::shakmaty::{Chess, Color, Move, Position, Role, Square};
 use chess_db::{MEDALS_TAG, Medals};
 use chess_engine::play::{Ending, Outcome, Pace, PlayGame, Stage, elo_range, strength_options};
 use chess_engine::rating::{Speed, after_game};
+use chess_engine::style::{self, Style};
 use chess_engine::training::{Evals, judge};
 use chess_engine::{
     AnalysisRequest, AnalysisUpdate, Analyzer, AnalyzerEvent, Engine, EngineError, Info, Limits, Score,
@@ -58,8 +63,8 @@ use crate::dto::AnalysisDto;
 use crate::dto::medal::medal_dtos;
 use crate::dto::play::{
     PlayAnswerDto, PlayAskDto, PlayClocksDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayModeDto, PlayMoveDto,
-    PlayNoteDto, PlayOutcomeDto, PlayPaceDto, PlayRatedDto, PlayRatedGameDto, PlayScoreDto, PlaySetupDto,
-    PlayStageDto, PlayStartDto,
+    PlayNoteDto, PlayOpponentDto, PlayOutcomeDto, PlayPaceDto, PlayRatedDto, PlayRatedGameDto, PlayScoreDto,
+    PlaySetupDto, PlayStageDto, PlayStartDto,
 };
 use crate::engines::{Target, analysis_dto, eval_dto, usable_options};
 use crate::error::{AppError, AppResult, ErrorCode};
@@ -144,10 +149,13 @@ struct Ask {
 }
 
 struct Current {
+    /// The engine that analyses and advises: the default one, whoever plays.
+    helper: EngineConfig,
     id: u64,
     game: PlayGame,
     config: EngineConfig,
     elo: Option<u16>,
+    opponent: Option<PlayOpponentDto>,
     /// None: a casual game.
     rated: Option<Rated>,
     fast: bool,
@@ -250,9 +258,7 @@ impl PlayBook {
         let found = File::open(&self.path).and_then(Book::open).and_then(|mut b| b.moves(pos));
         let moves = found.map_err(|e| log::warn!("couldn't read the opening book: {e}")).ok()?;
         let total: u64 = moves.iter().map(|m| u64::from(m.weight)).sum();
-        // The clock is random enough to vary the openings.
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let mut at = u64::from(nanos / 100) % total.max(1);
+        let mut at = chance() % total.max(1);
         moves.iter().filter(|m| m.weight > 0).find_map(|m| {
             let weight = u64::from(m.weight);
             if at < weight {
@@ -323,10 +329,24 @@ impl State {
     }
 }
 
+/// The engines of a game: any can play, while the default one analyses and
+/// advises. A coach that plays at 1100 would be no help.
+pub struct Engines {
+    pub plays: EngineConfig,
+    pub helps: EngineConfig,
+}
+
+impl From<EngineConfig> for Engines {
+    fn from(config: EngineConfig) -> Engines {
+        Engines { plays: config.clone(), helps: config }
+    }
+}
+
 /// The opponent's engine, and what it's set to.
 struct Player {
     config: EngineConfig,
     elo: Option<u16>,
+    opponent: Option<PlayOpponentDto>,
     game: u64,
     engine: Engine,
 }
@@ -350,6 +370,17 @@ pub struct Zone {
     hooks: Hooks,
     /// Itself, for its threads.
     me: Weak<Zone>,
+}
+
+/// The clock, which is random enough to vary the openings.
+fn chance() -> u64 {
+    u64::from(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_micros()))
+}
+
+/// Whether the engine can show enough lines for a style to choose from (PLAY-05).
+fn shows_lines(config: &EngineConfig) -> bool {
+    let lines = style::LINES.to_string();
+    config.declared.iter().any(|o| o.name().eq_ignore_ascii_case("MultiPV") && o.validate(&lines).is_some())
 }
 
 fn no_game() -> AppError {
@@ -490,7 +521,9 @@ impl Current {
             medals: medal_dtos(self.medals),
             details: self.details.clone(),
             engine: self.config.name.clone(),
+            helper: self.helper.name.clone(),
             elo: self.elo,
+            opponent: self.opponent,
             coach: self.coach,
             checking: self.checking,
             calculations: self.calculations(),
@@ -637,7 +670,11 @@ impl Current {
         if let Some(base) = &self.base {
             return base.clone();
         }
-        let (me, engine) = (self.name.clone(), self.config.name.clone());
+        let engine = match self.opponent {
+            Some(o) => format!("{} ({})", Style::from(o).name(), self.config.name),
+            None => self.config.name.clone(),
+        };
+        let me = self.name.clone();
         let elo = self.elo;
         let my_elo = self.rated.as_ref().map(|r| r.rating);
         let base = Headers {
@@ -770,7 +807,7 @@ impl Zone {
     // ---- starting and leaving ------------------------------------------------
 
     /// Starts a new game; the one before is saved if it's worth it.
-    pub fn start(&self, config: EngineConfig, setup: &PlaySetupDto) -> AppResult<PlayDto> {
+    pub fn start(&self, engines: impl Into<Engines>, setup: &PlaySetupDto) -> AppResult<PlayDto> {
         let (from, moves) = read_start(setup.start.as_ref())?;
         let player = if setup.white { Color::White } else { Color::Black };
         let mut game = PlayGame::new(from, &moves, player, pace(&setup.pace)?);
@@ -778,28 +815,34 @@ impl Zone {
             return Err(AppError::invalid("the game is already over in that position"));
         }
         if setup.rated {
-            return self.start_rated(config, setup, game);
+            return self.start_rated(engines.into(), setup, game);
         }
         if game.has_clocks() {
             game.give_bonus(setup.bonus_ms.min(86_400_000));
         }
-        self.put(config, setup, game, |_| {})
+        self.put(engines.into(), setup, game, |_| {})
     }
 
     /// Starts a game that counts for the player's rating (PLAY-06).
-    fn start_rated(&self, config: EngineConfig, setup: &PlaySetupDto, game: PlayGame) -> AppResult<PlayDto> {
+    fn start_rated(&self, engines: Engines, setup: &PlaySetupDto, game: PlayGame) -> AppResult<PlayDto> {
         if !game.moves().is_empty() || game.positions()[0] != Chess::default() {
             return Err(AppError::invalid("a rated game starts from the usual position"));
         }
+        // It would play stronger or weaker than the rating it's held to.
+        if setup.opponent.is_some() {
+            return Err(AppError::invalid(
+                "a rated game is against the engine itself, without a playing style",
+            ));
+        }
         let speed = Speed::of(&game.pace);
         let speed = speed.ok_or_else(|| AppError::invalid("a rated game needs clocks"))?;
-        let held = setup.elo.zip(elo_range(&config.declared));
+        let held = setup.elo.zip(elo_range(&engines.plays.declared));
         let (elo, (min, max)) =
             held.ok_or_else(|| AppError::invalid("a rated game needs an opponent with a rating"))?;
         // What it really plays at.
         let elo = i64::from(elo).clamp(min, max).clamp(0, 4000) as u16;
         let (rating, games) = ratings::current(&self.rated_games()?, speed);
-        self.put(config, setup, game, |c| {
+        self.put(engines, setup, game, |c| {
             c.elo = Some(elo);
             c.coach = false;
             c.details.event = RATED_EVENT.into();
@@ -850,7 +893,7 @@ impl Zone {
     /// from `home` if it's saved. It can be played on.
     pub fn load(
         &self,
-        config: EngineConfig,
+        engines: impl Into<Engines>,
         setup: &PlaySetupDto,
         source: Game,
         medals: Medals,
@@ -869,7 +912,7 @@ impl Zone {
         let player = if setup.white { Color::White } else { Color::Black };
         let mut game = PlayGame::new(source.setup.clone(), &moves, player, pace(&setup.pace)?);
         game.stop_clocks(true, Instant::now());
-        self.put(config, setup, game, |c| {
+        self.put(engines.into(), setup, game, |c| {
             c.mode = PlayModeDto::Off;
             let h = &source.headers;
             c.details =
@@ -884,7 +927,7 @@ impl Zone {
     /// Makes `game` the current one, `with` what else is known of it.
     fn put(
         &self,
-        config: EngineConfig,
+        Engines { plays: config, helps: helper }: Engines,
         setup: &PlaySetupDto,
         game: PlayGame,
         with: impl FnOnce(&mut Current),
@@ -903,7 +946,9 @@ impl Zone {
             id,
             game,
             elo: setup.elo.filter(|_| !strength_options(&config.declared, None).is_empty()),
+            opponent: setup.opponent.filter(|_| shows_lines(&config)),
             config,
+            helper,
             rated: None,
             fast: setup.fast,
             coach: setup.coach,
@@ -963,11 +1008,13 @@ impl Zone {
             let record = state.record_unfinished();
             (state.current.take(), record)
         };
+        // Before the engines stop: one that hangs takes seconds, and the
+        // window doesn't wait that long.
+        let tried = self.save_queue();
         let player = self.player.lock().expect("player lock").take();
         let coach = self.coach.lock().expect("coach lock").take();
         drop((player, coach));
         self.end_analysis();
-        let tried = self.save_queue();
         let why = match (&tried.game, &tried.rating) {
             (None, None) => return Ok(()),
             (Some(why), _) => format!("The game couldn’t be saved to Played games: {why}"),
@@ -1231,7 +1278,7 @@ impl Zone {
                 return Ok(());
             }
             let ply = ply.unwrap_or(usize::MAX).min(c.game.moves().len());
-            (c.config.clone(), c.game.positions()[ply].clone(), c.game.search_position_at(ply))
+            (c.helper.clone(), c.game.positions()[ply].clone(), c.game.search_position_at(ply))
         };
         if slot.as_ref().is_some_and(|w| w.config != config || !w.analyzer.is_alive()) {
             *slot = None;
@@ -1243,17 +1290,27 @@ impl Zone {
                 .into_iter()
                 .filter(|(name, _)| !name.eq_ignore_ascii_case("MultiPV"))
                 .collect();
-            let analyzer = Analyzer::start(&config.path, &options, move |event| match event {
-                AnalyzerEvent::Update(update) => {
-                    let target = shared.lock().expect("watch target lock").clone();
-                    if let Some(t) = target.filter(|t| t.request == update.request) {
-                        lines(analysis_dto(&t, &update));
+            // While it loads, this holds the lock that ending it waits for.
+            let unwanted = || {
+                let state = self.lock();
+                state.current.as_ref().is_none_or(|c| c.mode != PlayModeDto::Analysis || c.helper != config)
+            };
+            let started =
+                Analyzer::start_unless(&config.path, &options, &unwanted, move |event| match event {
+                    AnalyzerEvent::Update(update) => {
+                        let target = shared.lock().expect("watch target lock").clone();
+                        if let Some(t) = target.filter(|t| t.request == update.request) {
+                            lines(analysis_dto(&t, &update));
+                        }
                     }
-                }
-                AnalyzerEvent::Failed(message) => {
-                    lines(AnalysisDto { error: Some(message), ..AnalysisDto::default() });
-                }
-            })?;
+                    AnalyzerEvent::Failed(message) => {
+                        lines(AnalysisDto { error: Some(message), ..AnalysisDto::default() });
+                    }
+                });
+            let analyzer = match started {
+                Err(EngineError::Cancelled) => return Ok(()),
+                started => started?,
+            };
             *slot = Some(Watch { config, analyzer, target });
         }
         let watch = slot.as_mut().expect("just started");
@@ -1444,8 +1501,24 @@ impl Zone {
 
     /// Searches the position; None if the game changed meanwhile.
     fn engine_move(&self, change: u64) -> Result<Option<(Move, Option<Score>)>, EngineError> {
-        let mut slot = self.player.lock().expect("player lock");
-        let found = self.search_move(&mut slot, change);
+        // Loading isn't thinking: the clock stands until the engine is ready,
+        // also while another that loads is in the way.
+        {
+            let mut state = self.lock();
+            if state.change == change
+                && let Some(c) = state.current.as_mut()
+            {
+                c.game.hold(Instant::now());
+            }
+        }
+        let free = self.player.try_lock().ok();
+        let waits = free.is_none();
+        if waits {
+            // The window's clock stands too.
+            self.tell();
+        }
+        let mut slot = free.unwrap_or_else(|| self.player.lock().expect("player lock"));
+        let found = self.search_move(&mut slot, change, waits);
         if found.is_err() {
             // The next search starts another.
             *slot = None;
@@ -1453,23 +1526,34 @@ impl Zone {
         found
     }
 
+    /// `told`: the window was told that the clock stands.
     fn search_move(
         &self,
         slot: &mut Option<Player>,
         change: u64,
+        mut told: bool,
     ) -> Result<Option<(Move, Option<Score>)>, EngineError> {
-        let (config, elo, game) = {
+        let (config, elo, opponent, game) = {
             let state = self.lock();
             let Some(c) = state.current.as_ref().filter(|_| state.change == change) else { return Ok(None) };
-            (c.config.clone(), c.elo, c.id)
+            (c.config.clone(), c.elo, c.opponent, c.id)
         };
-        if slot.as_ref().is_some_and(|p| p.config != config || p.elo != elo) {
+        if slot.as_ref().is_some_and(|p| p.config != config || p.elo != elo || p.opponent != opponent) {
             *slot = None;
         }
+        let asked = Instant::now();
+        // It goes on loading if the game only changed: the next search needs it.
+        let unwanted = || {
+            let state = self.lock();
+            let same = |c: &Current| c.config == config && c.elo == elo && c.opponent == opponent;
+            !state.current.as_ref().is_some_and(same)
+        };
         if slot.is_none() {
-            let mut engine = Engine::start(&config.path)?;
+            self.tell();
+            told = true;
+            let mut engine = Engine::start_unless(&config.path, &unwanted)?;
             for (name, value) in usable_options(&config) {
-                // One line is all it plays.
+                // One line is all it plays, unless a style chooses.
                 if !name.eq_ignore_ascii_case("MultiPV") {
                     engine.set_option(&name, &value)?;
                 }
@@ -1477,18 +1561,25 @@ impl Zone {
             for (name, value) in strength_options(&config.declared, elo) {
                 engine.set_option(&name, &value)?;
             }
-            *slot = Some(Player { config, elo, game: 0, engine });
+            if opponent.is_some() {
+                engine.set_option("MultiPV", &style::lines(elo.is_some()).to_string())?;
+            }
+            *slot = Some(Player { config: config.clone(), elo, opponent, game: 0, engine });
         }
         let player = slot.as_mut().expect("just started");
         if player.game != game {
-            player.engine.new_game()?;
+            player.engine.new_game_unless(&unwanted)?;
             player.game = game;
         }
 
         let started = Instant::now();
         let (pos, search, limits, answer_after, secret) = {
-            let state = self.lock();
-            let Some(c) = state.current.as_ref().filter(|_| state.change == change) else { return Ok(None) };
+            let mut state = self.lock();
+            if state.change != change {
+                return Ok(None);
+            }
+            let Some(c) = state.current.as_mut() else { return Ok(None) };
+            c.game.go_on(started);
             let g = &c.game;
             let mut limits = if c.hurry {
                 Limits::movetime(HURRIED.as_millis() as u64)
@@ -1504,9 +1595,16 @@ impl Zone {
             let after = if short { Duration::ZERO } else { ANSWER_AFTER };
             (g.position().clone(), g.search_position(), limits, after, c.is_rated())
         };
+        // It goes again, however short it stood.
+        if told || started.duration_since(asked) > TELL_EVERY {
+            self.tell();
+        }
         let gone = || self.lock().change != change;
         let book = self.lock().book.clone();
-        if let Some(mv) = book.and_then(|b| b.pick(&pos)) {
+        // A style's own openings come before the book.
+        let style = opponent.map(Style::from);
+        let own = style.and_then(|s| s.opening(&pos, chance()));
+        if let Some(mv) = own.or_else(|| book.and_then(|b| b.pick(&pos))) {
             while !gone() && started.elapsed() < answer_after {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -1515,8 +1613,12 @@ impl Zone {
         let mut score = None;
         let target = Target { request: 0, session: 0, fen: position::to_fen(&pos), pos: pos.clone() };
         let mut thoughts = AnalysisUpdate::default();
-        let mut told: Option<Instant> = None;
+        let mut shown: Option<Instant> = None;
         let on_info = &mut |i: &Info| {
+            // The others are for the style to choose from.
+            if i.multipv.is_some_and(|n| n > 1) {
+                return;
+            }
             score = i.score.or(score);
             thoughts.nodes = i.nodes.unwrap_or(thoughts.nodes);
             thoughts.nps = i.nps.unwrap_or(thoughts.nps);
@@ -1525,17 +1627,27 @@ impl Zone {
             }
             thoughts.depth = i.depth.unwrap_or(thoughts.depth);
             thoughts.lines = vec![i.clone()];
-            if !secret && told.is_none_or(|t| t.elapsed() > TELL_EVERY) && !gone() {
-                told = Some(Instant::now());
+            if !secret && shown.is_none_or(|t| t.elapsed() > TELL_EVERY) && !gone() {
+                shown = Some(Instant::now());
                 (self.hooks.lines)(analysis_dto(&target, &thoughts));
             }
         };
         let result = player.engine.search(&search, &limits, on_info, &gone)?;
+        let mut best = result.best.as_deref().and_then(|m| parse_uci(&pos, m));
+        if let (Some(style), Some(pick)) = (style, best) {
+            let first = |l: &Info| parse_uci(&pos, l.pv.first()?);
+            let mv = style.choose(&pos, pick, &Style::scored(&pos, &result.lines));
+            best = Some(mv);
+            // What it thinks is about the move it plays.
+            if let Some(line) = result.lines.iter().find(|l| first(l) == Some(mv)) {
+                score = line.score.or(score);
+                thoughts.lines = vec![Info { multipv: Some(1), ..line.clone() }];
+            }
+        }
         if !secret && !gone() && !thoughts.lines.is_empty() {
             thoughts.finished = true;
             (self.hooks.lines)(analysis_dto(&target, &thoughts));
         }
-        let best = result.best.as_deref().and_then(|m| parse_uci(&pos, m));
         while !gone() && started.elapsed() < answer_after {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1583,14 +1695,19 @@ impl Zone {
     fn coach(&self, id: u64, config: &EngineConfig) -> AppResult<Arc<Trainer>> {
         let mut slot = self.coach.lock().expect("coach lock");
         // The window may have closed, and then nothing would stop it.
-        if self.lock().current.as_ref().is_none_or(|c| c.id != id) {
+        let gone = || self.lock().current.as_ref().is_none_or(|c| c.id != id);
+        if gone() {
             return Err(no_game());
         }
         if let Some(t) = slot.as_ref().filter(|t| t.config == *config && t.failure().is_none()) {
             return Ok(t.clone());
         }
         *slot = None;
-        let started = Arc::new(Trainer::start(config)?);
+        let started = Trainer::start(config, &gone).map_err(|e| match e {
+            EngineError::Cancelled => no_game(),
+            e => e.into(),
+        })?;
+        let started = Arc::new(started);
         *slot = Some(started.clone());
         Ok(started)
     }
@@ -1608,7 +1725,7 @@ impl Zone {
         if after.is_checkmate() {
             return None;
         }
-        let (id, config) = self.lock().current.as_ref().map(|c| (c.id, c.config.clone()))?;
+        let (id, config) = self.lock().current.as_ref().map(|c| (c.id, c.helper.clone()))?;
         let trainer = self.coach(id, &config).map_err(|e| log::warn!("no coach: {}", e.message)).ok()?;
         let (best, best_score) = Self::best(&trainer, pos, at, CHECK_MS)?;
         if best == mv {
@@ -1642,7 +1759,7 @@ impl Zone {
         if !c.game.is_players_turn() {
             return Err(AppError::invalid("wait for your turn"));
         }
-        Ok((c.id, c.config.clone(), c.game.position().clone(), c.game.search_position()))
+        Ok((c.id, c.helper.clone(), c.game.position().clone(), c.game.search_position()))
     }
 
     /// A good move for the player (blocking).

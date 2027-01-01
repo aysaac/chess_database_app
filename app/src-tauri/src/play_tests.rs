@@ -83,6 +83,8 @@ fn setup(white: bool) -> PlaySetupDto {
         white,
         pace: PlayPaceDto::MoveTime { ms: 100 },
         elo: None,
+        engine: None,
+        opponent: None,
         bonus_ms: 0,
         coach: false,
         name: "Ana".into(),
@@ -732,6 +734,169 @@ fn a_calculation_goes_with_the_position() {
     assert_eq!(r.zone.calc_done(false).unwrap().calculations.len(), 1, "only the scored one");
 }
 
+/// PLAY-05: the same engine, whose moves the style chooses.
+#[test]
+fn an_opponent_has_its_style_its_openings_and_its_name() {
+    let r = rig();
+    let hyper = PlaySetupDto { opponent: Some(PlayOpponentDto::Hypermodern), ..setup(false) };
+    let first = r.start(hyper);
+    assert_eq!(first.opponent, Some(PlayOpponentDto::Hypermodern));
+    assert!(first.white.starts_with("Hypermodern ("), "{}", first.white);
+    let dto = r.wait("its first move", |d| d.moves.len() == 1);
+    assert!(["g1f3", "b2b3"].contains(&dto.moves[0].uci.as_str()), "{}", dto.moves[0].uci);
+
+    // The queens can be traded: the endgame player does, at the same score.
+    let fen = "3qk3/8/8/8/8/8/8/3QK2R w K - 0 1";
+    r.start(PlaySetupDto { opponent: Some(PlayOpponentDto::Endgame), ..from(fen, false) });
+    let dto = r.wait("its move", |d| d.moves.len() == 1);
+    assert!(dto.error.is_none() && dto.moves[0].eval.is_some());
+    assert_eq!(dto.moves[0].uci, "d1d8");
+    while let Ok(lines) = r.lines.try_recv() {
+        assert!(lines.lines.len() <= 1, "only its own line is shown");
+    }
+
+    // An engine that shows one line only plays as it is.
+    let mut plain = config(fake_uci(), &[]);
+    plain.declared.retain(|o| o.name() != "MultiPV");
+    let dto = r.zone.start(plain, &PlaySetupDto { opponent: Some(PlayOpponentDto::Timid), ..setup(true) });
+    assert_eq!(dto.unwrap().opponent, None);
+}
+
+/// Another engine plays, and the default one still helps.
+#[test]
+fn the_engine_that_plays_isnt_the_one_that_helps() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    // This one can be started once: as the opponent, not as the coach too.
+    let plays =
+        EngineConfig { name: "Mine".into(), ..config(scripted_fake_uci(dir.path(), "ok refuse"), &[]) };
+    let helps = EngineConfig { name: "Helper".into(), ..config(fake_uci(), &[]) };
+    let first = r.zone.start(Engines { plays, helps }, &setup(false)).unwrap();
+    assert_eq!((first.white.as_str(), first.helper.as_str()), ("Mine", "Helper"));
+    let dto = r.wait("its move", |d| d.moves.len() == 1);
+    assert!(dto.error.is_none());
+    assert!(r.zone.hint().is_ok(), "the other engine advises");
+}
+
+/// Leela takes seconds to load its network, and that isn't thinking.
+#[test]
+fn an_engine_that_loads_loses_no_time() {
+    for script in ["slow:1800", "load:1800"] {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig();
+        let stage = PlayStageDto { moves: None, time_ms: 1000, inc_ms: 0 };
+        let blitz = PlaySetupDto { pace: PlayPaceDto::Clock { stages: vec![stage] }, ..setup(true) };
+        r.zone.start(config(scripted_fake_uci(dir.path(), script), &[]), &blitz).unwrap();
+        r.play("e2e4");
+        let dto = r.wait("its move, or the end", |d| d.moves.len() == 2 || d.outcome.is_some());
+        assert!(dto.outcome.is_none(), "{script}: {:?}", dto.outcome);
+        assert!(dto.clocks.black_ms > 500, "{script}: {}", dto.clocks.black_ms);
+        assert!(dto.clocks.running, "the player's clock goes");
+    }
+}
+
+/// Nothing waits for an engine that loads once it isn't wanted any more.
+#[test]
+fn an_engine_that_loads_holds_nothing_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let loads = || {
+        let path = dir.path().join("loads");
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).unwrap();
+        config(scripted_fake_uci(&path, "load:20000"), &[])
+    };
+    let soon = |since: Instant, what: &str| assert!(since.elapsed() < Duration::from_secs(5), "{what}");
+    let wait = || std::thread::sleep(Duration::from_millis(300));
+
+    // The opponent's, when another plays instead.
+    let r = rig();
+    r.zone.start(loads(), &setup(false)).unwrap();
+    wait();
+    let since = Instant::now();
+    r.start(setup(false));
+    r.wait("the other engine's move", |d| d.moves.len() == 1);
+    soon(since, "another opponent");
+
+    // And when the window closes.
+    r.zone.start(loads(), &setup(false)).unwrap();
+    wait();
+    let since = Instant::now();
+    r.zone.close().unwrap();
+    soon(since, "closing with the opponent loading");
+
+    // The coach's and the analysis's.
+    let engines = Engines { plays: config(fake_uci(), &[]), helps: loads() };
+    r.zone.start(engines, &setup(true)).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| assert!(r.zone.hint().is_err()));
+        wait();
+        let since = Instant::now();
+        r.zone.close().unwrap();
+        soon(since, "closing with the coach loading");
+    });
+    let engines = Engines { plays: config(fake_uci(), &[]), helps: loads() };
+    r.zone.start(engines, &setup(true)).unwrap();
+    r.zone.set_mode(PlayModeDto::Analysis).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| r.zone.analyse(None).unwrap());
+        wait();
+        let since = Instant::now();
+        r.zone.set_mode(PlayModeDto::Play).unwrap();
+        soon(since, "ending an analysis that loads");
+    });
+}
+
+/// The window closes after 3 s, whatever its engines do.
+#[test]
+fn a_game_is_saved_before_its_engines_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    // It hangs before it says anything.
+    let helps = config(scripted_fake_uci(dir.path(), "slow:20000"), &[]);
+    r.zone.start(Engines { plays: config(fake_uci(), &[]), helps }, &setup(true)).unwrap();
+    for (mv, moves) in [("e2e4", 2), ("d2d4", 4), ("a2a3", 6)] {
+        r.play(mv);
+        r.wait("its answer", |d| d.moves.len() == moves);
+    }
+    std::thread::scope(|s| {
+        s.spawn(|| assert!(r.zone.hint().is_err()));
+        std::thread::sleep(Duration::from_millis(300));
+        let since = Instant::now();
+        r.zone.close().unwrap();
+        assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    });
+    assert_eq!(r.saved(), 1);
+
+    // With an engine that can't be interrupted, it's saved all the same.
+    r.start(setup(true));
+    for (mv, moves) in [("e2e4", 2), ("d2d4", 4), ("a2a3", 6)] {
+        r.play(mv);
+        r.wait("its answer", |d| d.moves.len() == moves);
+    }
+    let busy = r.zone.player.lock().unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| r.zone.close().unwrap());
+        until("the game is saved", || r.saved() == 2);
+        drop(busy);
+    });
+}
+
+/// The window counts down by itself: it must hear that the clock goes again.
+#[test]
+fn the_clock_goes_on_screen_when_the_engine_is_ready() {
+    for script in ["ok", "load:100"] {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig();
+        let stage = PlayStageDto { moves: None, time_ms: 60_000, inc_ms: 0 };
+        let blitz = PlaySetupDto { pace: PlayPaceDto::Clock { stages: vec![stage] }, ..setup(true) };
+        let plays = config(scripted_fake_uci(dir.path(), script), &[("Delay", "1000")]);
+        r.zone.start(plays, &blitz).unwrap();
+        r.play("e2e4");
+        r.wait("the clock to stand", |d| d.moves.len() == 1 && !d.clocks.running);
+        r.wait("the clock to go", |d| d.moves.len() == 1 && d.clocks.running);
+    }
+}
+
 // ---- rated games (PLAY-06) -------------------------------------------------------
 
 fn rated(white: bool) -> PlaySetupDto {
@@ -1024,4 +1189,103 @@ fn a_game_that_didnt_count_still_doesnt_when_it_ends_again() {
     assert_eq!(again.details.event, "Play zone");
     assert!(again.rated.is_none_or(|x| x.after.is_none() && !x.recorded));
     assert!(r.rated.lock().unwrap().is_empty());
+}
+
+/// A style (PLAY-05) would make the opponent's rating untrue.
+#[test]
+fn a_rated_game_is_against_the_engine_itself() {
+    let r = rig();
+    let styled = |s| PlaySetupDto { opponent: Some(PlayOpponentDto::Attacker), ..s };
+    assert!(r.zone.start(config(fake_uci(), &[]), &styled(rated(true))).is_err());
+    assert!(r.zone.view().is_none());
+
+    let engines = || Engines {
+        plays: EngineConfig { name: "Mine".into(), ..config(fake_uci(), &[]) },
+        helps: config(fake_uci(), &[]),
+    };
+    let dto = r.zone.start(engines(), &rated(true)).unwrap();
+    assert_eq!((dto.black.as_str(), dto.opponent), ("Mine", None));
+    r.play("e2e4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    // Another opponent is for after it.
+    assert!(r.zone.start(engines(), &styled(setup(true))).is_err());
+    assert_eq!(r.zone.view().unwrap().game, dto.game);
+    r.zone.resign().unwrap();
+    eventually("its rating saved", || r.rated.lock().unwrap().len() == 1);
+    assert_eq!(r.rated.lock().unwrap()[0].opponent, "Mine");
+    let next = r.zone.start(engines(), &styled(setup(true))).unwrap();
+    assert!(next.rated.is_none() && next.opponent == Some(PlayOpponentDto::Attacker));
+}
+
+#[test]
+fn an_engine_that_loads_in_a_rated_game_gives_nobody_time_or_help() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    let stages = vec![PlayStageDto { moves: None, time_ms: 1000, inc_ms: 0 }];
+    let short = PlaySetupDto { pace: PlayPaceDto::Clock { stages }, ..rated(true) };
+    r.zone.start(config(scripted_fake_uci(dir.path(), "load:1800"), &[]), &short).unwrap();
+    r.play("e2e4");
+    let dto = r.wait("its clock to stand", |d| d.moves.len() == 1 && !d.clocks.running);
+    assert!(!dto.clocks.stopped && dto.rated.unwrap().can_cancel);
+    assert!(r.zone.move_now().is_err() && r.zone.stop_clocks(true).is_err() && r.zone.hint().is_err());
+    let dto = r.wait("its move, or the end", |d| d.moves.len() == 2 || d.outcome.is_some());
+    assert!(dto.outcome.is_none() && dto.clocks.running);
+    assert!(dto.clocks.white_ms <= 1000);
+    assert!(r.lines.try_recv().is_err(), "no thoughts");
+    // The player's goes on, and the game counts now.
+    let over = r.wait("the player's flag", |d| d.outcome.is_some());
+    assert_eq!(over.outcome.unwrap().won, Some(false));
+    assert!(over.rated.unwrap().after.is_some());
+}
+
+#[test]
+fn a_rated_game_can_be_left_while_its_engine_loads_or_cant() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripted = |name: &str, script: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        config(scripted_fake_uci(&path, script), &[])
+    };
+    let soon = |since: Instant| assert!(since.elapsed() < Duration::from_secs(5), "it waited");
+    let wait = || std::thread::sleep(Duration::from_millis(300));
+    let r = rig();
+    let none = || assert!(r.rated.lock().unwrap().is_empty() && r.zone.view().is_none());
+
+    r.zone.start(scripted("cancel", "load:20000"), &rated(true)).unwrap();
+    r.play("e2e4");
+    wait();
+    let since = Instant::now();
+    r.zone.cancel().unwrap();
+    none();
+    // The engine that loaded is out of the next one's way.
+    r.start(rated(false));
+    r.wait("the next game's first move", |d| d.moves.len() == 1 && d.player == "black");
+    soon(since);
+    r.zone.cancel().unwrap();
+
+    r.zone.start(scripted("close", "load:20000"), &rated(true)).unwrap();
+    r.play("e2e4");
+    wait();
+    let since = Instant::now();
+    r.zone.close().unwrap();
+    soon(since);
+    none();
+
+    // One that fails in a game that counts, and then loads for ages.
+    r.start(rated(true));
+    r.play("e2e4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    let engine = |c| r.zone.lock().current.as_mut().unwrap().config = c;
+    engine(scripted("refuse", "refuse"));
+    r.play("d2d4");
+    let dto = r.wait("the failure", |d| d.error.is_some());
+    assert!(dto.rated.unwrap().can_cancel && !dto.clocks.running);
+    engine(scripted("again", "load:20000"));
+    r.zone.move_now().unwrap();
+    wait();
+    assert!(r.zone.view().unwrap().rated.unwrap().can_cancel);
+    let since = Instant::now();
+    r.zone.close().unwrap();
+    soon(since);
+    none();
 }

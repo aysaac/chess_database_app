@@ -125,7 +125,8 @@ fn failure_dto(session: u32, message: &str, start_failed: bool) -> ThreatDto {
 
 /// Engine binaries that can be used without asking: the bundled Stockfish
 /// next to the executable, the one `scripts/fetch-stockfish.sh` fetched (dev
-/// builds), and `stockfish` on PATH.
+/// builds), and `stockfish` and `lc0` (Leela Chess Zero) on PATH. Stockfish
+/// comes first: the first one is the default.
 pub fn detect() -> Vec<PathBuf> {
     let exe = std::env::consts::EXE_SUFFIX;
     let mut found = Vec::new();
@@ -146,7 +147,9 @@ pub fn detect() -> Vec<PathBuf> {
         found.extend(dev);
     }
     if let Some(paths) = std::env::var_os("PATH") {
-        found.extend(std::env::split_paths(&paths).map(|dir| dir.join(format!("stockfish{exe}"))));
+        for name in ["stockfish", "lc0"] {
+            found.extend(std::env::split_paths(&paths).map(|dir| dir.join(format!("{name}{exe}"))));
+        }
     }
     let mut out: Vec<PathBuf> = Vec::new();
     for p in found.into_iter().filter(|p| p.is_file()) {

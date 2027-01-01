@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use chess_engine::rating::Speed;
+use chess_engine::style::Style;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -128,6 +129,34 @@ pub struct PlayOpeningDto {
     pub moves: Vec<String>,
 }
 
+/// An opponent with a playing style (PLAY-05).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlayOpponentDto {
+    Allrounder,
+    Attacker,
+    Swindler,
+    Positional,
+    Hypermodern,
+    Timid,
+    Endgame,
+}
+
+impl From<PlayOpponentDto> for Style {
+    fn from(o: PlayOpponentDto) -> Style {
+        match o {
+            PlayOpponentDto::Allrounder => Style::Allrounder,
+            PlayOpponentDto::Attacker => Style::Attacker,
+            PlayOpponentDto::Swindler => Style::Swindler,
+            PlayOpponentDto::Positional => Style::Positional,
+            PlayOpponentDto::Hypermodern => Style::Hypermodern,
+            PlayOpponentDto::Timid => Style::Timid,
+            PlayOpponentDto::Endgame => Style::Endgame,
+        }
+    }
+}
+
 /// A new game.
 #[derive(Debug, Clone, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +168,13 @@ pub struct PlaySetupDto {
     pub pace: PlayPaceDto,
     /// The engine's rating; null: as strong as it is.
     pub elo: Option<u16>,
+    /// The engine that plays, by its id; null: the default one. One that's
+    /// gone is the default one too.
+    #[serde(default)]
+    pub engine: Option<String>,
+    /// The style it plays in; null: its own.
+    #[serde(default)]
+    pub opponent: Option<PlayOpponentDto>,
     /// More time on the player's clock ("Human bonus").
     #[serde(default)]
     #[ts(type = "number")]
@@ -150,7 +186,7 @@ pub struct PlaySetupDto {
     /// Today, as `YYYY.MM.DD`.
     pub date: String,
     /// It counts for the player's rating (PLAY-06): from the usual position,
-    /// with clocks and an opponent held to a rating, and without any help.
+    /// with clocks and an opponent held to a rating, without a playing style or any help.
     #[serde(default)]
     pub rated: bool,
     /// The engine takes less of its time.
@@ -526,7 +562,10 @@ pub struct PlayDto {
     pub medals: Vec<MedalDto>,
     pub details: PlayDetailsDto,
     pub engine: String,
+    /// The engine that analyses and advises.
+    pub helper: String,
     pub elo: Option<u16>,
+    pub opponent: Option<PlayOpponentDto>,
     pub coach: bool,
     /// The coach is looking at the move just made.
     pub checking: bool,

@@ -2,6 +2,7 @@
   // What a new game is like: in the Modern style's panel, or in Classic's dialog.
   import { clockPace, NO_CLOCK, paceLabel, ratingText, SPEED_NAMES, TIMES } from "../../play";
   import { play, type PlayColour } from "../../stores/play.svelte";
+  import OpponentPicker from "./OpponentPicker.svelte";
   import StartPicker from "./StartPicker.svelte";
 
   let { theme = false, board = false }: { /** For Theme blitz. */ theme?: boolean; /** In a dialog, with a board of its own. */ board?: boolean } = $props();
@@ -28,7 +29,9 @@
     <h3>Opponent <output>{(play.rated ? play.ratedElo : play.elo) ?? "Full strength"}</output></h3>
     {#if play.engine === null}
       <p class="soft">No engine is set up. Add one on the ribbon’s Engine page.</p>
-    {:else if range}
+    {:else}
+      {#if play.engine}<OpponentPicker bind:value={play.opponent} styles={!play.rated} />{/if}
+      {#if range}
       <input
         type="range"
         min={range.min}
@@ -44,6 +47,7 @@
       />
     {:else if play.engine}
       <p class="soft">{play.engine.name} can’t play weaker than it is.</p>
+      {/if}
     {/if}
   </section>
 

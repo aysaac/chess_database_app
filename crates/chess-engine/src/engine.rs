@@ -6,7 +6,7 @@
 //!
 //! [`Analyzer`]: crate::Analyzer
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 use crate::EngineError;
 use crate::uci::{Info, UciOption, parse_bestmove, parse_info, parse_option};
 
-/// How long an engine may take to answer `uci` and `isready`.
+/// How long an engine may take to answer `uci`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The same for `isready`. Longer: Leela loads its network before it answers the first `isready`.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an engine may take to answer `stop` with `bestmove`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -145,6 +147,11 @@ impl std::fmt::Debug for Engine {
 impl Engine {
     /// Starts the engine at `path` and performs the `uci` handshake.
     pub fn start(path: &Path) -> Result<Engine, EngineError> {
+        Self::start_unless(path, &|| false)
+    }
+
+    /// The same, but gives up with [`EngineError::Cancelled`] once `cancelled`.
+    pub fn start_unless(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Engine, EngineError> {
         let mut cmd = Command::new(path);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // Engines often look for their network files next to themselves.
@@ -169,8 +176,7 @@ impl Engine {
         std::thread::Builder::new()
             .name(format!("engine-out-{label}"))
             .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
+                for line in text_lines(stdout) {
                     log::debug!("{out_label} > {line}");
                     if tx.send(line).is_err() {
                         break;
@@ -181,7 +187,7 @@ impl Engine {
         std::thread::Builder::new()
             .name(format!("engine-err-{label}"))
             .spawn(move || {
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                for line in text_lines(stderr) {
                     log::info!("{label} (stderr): {line}");
                 }
             })
@@ -198,7 +204,7 @@ impl Engine {
         engine.send("uci")?;
         let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
         loop {
-            let line = engine.recv_until(deadline, "uci")?;
+            let line = engine.recv_unless(deadline, "uci", cancelled)?;
             let (word, rest) = split_word(&line);
             match word {
                 "id" => {
@@ -260,6 +266,24 @@ impl Engine {
         }
     }
 
+    /// [`Engine::recv_until`], given up with [`EngineError::Cancelled`] once `cancelled`.
+    fn recv_unless(
+        &mut self,
+        deadline: Instant,
+        what: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, EngineError> {
+        loop {
+            match self.recv_until(deadline.min(Instant::now() + Duration::from_millis(50)), what) {
+                Err(EngineError::Timeout(_)) if Instant::now() < deadline => {}
+                answer => return answer,
+            }
+            if cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+        }
+    }
+
     /// Sets an option (`value` is ignored for buttons). Unknown options are
     /// an error; engines silently ignore them otherwise.
     pub fn set_option(&mut self, name: &str, value: &str) -> Result<(), EngineError> {
@@ -281,18 +305,30 @@ impl Engine {
 
     /// Waits until the engine has processed everything sent so far.
     pub fn sync(&mut self) -> Result<(), EngineError> {
+        self.sync_unless(&|| false)
+    }
+
+    /// The same, but gives up with [`EngineError::Cancelled`] once
+    /// `cancelled`: it can take a minute. The engine is then to be dropped.
+    pub fn sync_unless(&mut self, cancelled: &dyn Fn() -> bool) -> Result<(), EngineError> {
         self.send("isready")?;
-        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-        loop {
-            if self.recv_until(deadline, "isready")? == "readyok" {
-                return Ok(());
+        let deadline = Instant::now() + READY_TIMEOUT;
+        while self.recv_unless(deadline, "isready", cancelled)? != "readyok" {
+            if cancelled() {
+                return Err(EngineError::Cancelled);
             }
         }
+        Ok(())
     }
 
     pub fn new_game(&mut self) -> Result<(), EngineError> {
+        self.new_game_unless(&|| false)
+    }
+
+    /// [`Engine::new_game`], given up as [`Engine::sync_unless`] is.
+    pub fn new_game_unless(&mut self, cancelled: &dyn Fn() -> bool) -> Result<(), EngineError> {
         self.send("ucinewgame")?;
-        self.sync()
+        self.sync_unless(cancelled)
     }
 
     /// Starts a search. Read the output with [`Engine::next_event`] until
@@ -429,6 +465,18 @@ impl Drop for Engine {
     }
 }
 
+/// The lines an engine writes. Not [`BufRead::lines`], which ends at the
+/// first that isn't UTF-8: an author's name or a path can be in the system's
+/// own encoding, mostly on Windows.
+fn text_lines(from: impl Read) -> impl Iterator<Item = String> {
+    BufReader::new(from).split(b'\n').map_while(Result::ok).map(|mut line| {
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        String::from_utf8_lossy(&line).into_owned()
+    })
+}
+
 fn split_word(s: &str) -> (&str, &str) {
     let s = s.trim();
     match s.split_once(char::is_whitespace) {
@@ -458,6 +506,13 @@ mod tests {
         let pos =
             SearchPosition { fen: Some("8/8/8/8/8/8/8/K6k w - - 0 1".into()), moves: vec!["a1a2".into()] };
         assert_eq!(pos.command(), "position fen 8/8/8/8/8/8/8/K6k w - - 0 1 moves a1a2");
+    }
+
+    #[test]
+    fn lines_that_arent_utf8_dont_end_the_reading() {
+        let said = b"id author Andr\xe1s\r\nuciok\nreadyok";
+        let lines: Vec<_> = text_lines(&said[..]).collect();
+        assert_eq!(lines, ["id author Andr\u{fffd}s", "uciok", "readyok"]);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
   const g = $derived(play.inGame ? play.game! : null);
   const me = $derived(play.isMe(side));
+  const opponent = $derived(g ? g.opponent : play.nextOpponent);
   const elo = $derived(g ? g.elo : play.rated ? play.ratedElo : play.elo);
   /** The player's own, in a rated game. */
   const rating = $derived(g ? g.rated : play.rated ? play.myRating : null);
@@ -20,7 +21,7 @@
 </script>
 
 <div class="player" data-side={side}>
-  <PlayerFace person={me || !!g?.loaded} />
+  <PlayerFace person={me || !!g?.loaded} {opponent} />
   <div class="who">
     <div class="name">
       <b>{play.who(side)}</b>

@@ -292,11 +292,36 @@ What the mockup settles:
   friend mode and training. The game records who had which side at each
   move, so that taking back a move restores it.
 
-Not decided: the engine behind the styles. The candidate is
+**The opponents' styles** (PLAY-05, `chess_engine::style`) are ours, on top
+of whichever engine plays: it shows several lines, and the style picks the
+move that suits it among those scoring nearly the same as the engine's own
+choice. No second engine to ship, and the rating stays the engine's
+(`UCI_Elo`). Measured with `examples/style_match.rs` against plain Stockfish
+at the same rating: 22 to 34.5 points of 60 at 1500, where plain scored 30;
+the Attacker gave 1.7 times as many checks, the Timid half as many. Held to
+a rating the engine shows 4 lines, not 10: Stockfish chooses its weaker move
+among the lines it shows, and with 10 it lost some 300 points. Hypermodern
+also has openings of its own. At full strength a style costs much more: 0 to
+3.5 points of 20 against the plain engine (a small sample). The mockup names
 [HumanFish](https://github.com/Shiva-Marshall/Chess_Fischer_Project)
-(a Stockfish fork, GPL-3.0; six styles, 1200–3000 Elo), not built or
-play-tested here yet. It has no Hypermodern style and nothing below 1200.
-The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
+(a Stockfish fork, GPL-3.0) as the engine; it isn't used: it would be a
+second 100 MB engine to compile for every system, and its opening books have
+no licence. Nothing plays below 1320 yet.
+
+**Any UCI engine can play** (ENG-01): chosen under the opponents, or added
+there (Leela Chess Zero, whose `lc0` on PATH is found by itself, or another
+program). The default engine still advises, analyses and scores. An engine
+without `UCI_Elo` plays at full strength. Its clock stands while it loads
+(Leela's network takes seconds). Rated games are without styles, see
+[PLAY-06 rated games](#play-06-rated-games).
+
+Fritz 20's engine is one too: `Fritz 20 AVX512.exe`, in
+`C:\Program Files (x86)\Common Files\ChessBase\Engines.UCI\Fritz 20\`. It has
+MultiPV, so the styles work on it, but no `UCI_Elo`. It's a Windows program:
+checked from Linux on 2026-12-31 with its UCI text passed from the Windows
+VM, as itself, the Attacker and the Hypermodern. ChessBase's older `.engine`
+files (Deep Fritz 14) are DLLs with an interface of their own, not UCI, and
+can't be added.
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
@@ -304,7 +329,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | The engine's own UCI_LimitStrength is built (Stockfish 19: 1320 to 3190); nothing plays weaker than that yet. Human-like play is undecided (Maia-style nets, HumanFish) |
 | PLAY-03 | Handicap modes: sparring (engine leaves tactics for you), friend mode (auto-adjusts), material odds | FR | P3 | PLAY-02 | |
 | PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | In the panel in Modern, in windows of its own in Classic |
-| PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | |
+| PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | Eight opponents built (2026-12-31), see above. Not yet: sliders to make one's own |
 | PLAY-06 | Personal rating per time control, history | FR | P3 | PLAY-01 | Started, see [PLAY-06 rated games](#play-06-rated-games). Not there: a graph of the rating |
 | PLAY-07 | Chess960 games | FR | P3 | CORE-05, PLAY-01 | |
 | PLAY-08 | Bullet training mode (Fritz 20) | FR | P4 | PLAY-01 | |
@@ -328,6 +353,14 @@ opens a dialog in Classic.
 - **What can be rated:** a game from the usual position, with clocks, against
   an engine held to a rating (`UCI_Elo`). Full strength has no rating, so the
   opponent's goes up to the engine's highest.
+- **Against the engine itself, without a playing style** (PLAY-05): a style
+  plays at a strength of its own (22 to 34.5 points of 60 against the plain
+  engine), so its rating wouldn't be true. Any engine with `UCI_Elo` can be
+  chosen. This is a cautious default, not a decision of the user's yet: Rust
+  refuses a style (`start_rated`), and the setup shows no styles while Rated
+  is on and keeps the one chosen for casual games.
+- **An engine that loads:** its clock stands meanwhile (PLAY-05); the player's
+  doesn't change. One that can't load has failed, see Leaving.
 - **No help:** hints, threats, the coach, takebacks, pauses, Move now, taking
   the engine's side, analysis, calculation (TRN-08) and the opening book pane
   are off. The engine's scores and thoughts are shown after the game. The

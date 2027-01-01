@@ -27,6 +27,8 @@ use crate::state::AppState;
 #[derive(Default)]
 pub struct Assist {
     asked: AtomicU64,
+    /// The last request when it was turned off.
+    stopped: AtomicU64,
     /// Held while its engine starts (seconds, for a slow one), so two
     /// requests don't start two: not for the async threads. The sessions and
     /// analysis locks are taken under it, so never take it under those.
@@ -43,6 +45,12 @@ impl Assist {
         self.asked.load(Ordering::SeqCst) == asked
     }
 
+    /// Turns it off: the scan ends, also one whose engine still starts (blocking).
+    pub fn stop(&self) {
+        self.stopped.store(self.ask(), Ordering::SeqCst);
+        drop(self.take());
+    }
+
     /// Lets the scan go if its engine is engine `id`, which was removed
     /// (blocking).
     pub fn drop_engine(&self, id: &str) {
@@ -51,7 +59,7 @@ impl Assist {
     }
 
     /// Takes the scan out, to be dropped (its engine takes a moment to quit).
-    pub fn take(&self) -> Option<MoveScan> {
+    fn take(&self) -> Option<MoveScan> {
         self.scan.lock().expect("move scan lock").take()
     }
 }
@@ -74,11 +82,16 @@ pub struct MoveScan {
 
 impl MoveScan {
     /// Starts the engine (blocking: up to the handshake timeout).
-    fn start(config: EngineConfig, events: Events) -> Result<MoveScan, EngineError> {
+    /// Given up once `unwanted`.
+    fn start(
+        config: EngineConfig,
+        events: Events,
+        unwanted: &dyn Fn() -> bool,
+    ) -> Result<MoveScan, EngineError> {
         let target: Arc<Mutex<Option<Target>>> = Arc::default();
         let shared = target.clone();
         let options = threat::engine_options(&config.declared, &usable_options(&config));
-        let analyzer = Analyzer::start(&config.path, &options, move |event| {
+        let analyzer = Analyzer::start_unless(&config.path, &options, unwanted, move |event| {
             let mut target = shared.lock().expect("move scan target lock");
             let dto = match event {
                 AnalyzerEvent::Update(update) => {
@@ -139,7 +152,18 @@ pub fn scan(state: &AppState, events: &Events, asked: u64, session: u32) -> AppR
     }
     if slot.as_ref().is_none_or(|s| s.config != config || !s.analyzer.is_alive()) {
         *slot = None;
-        *slot = Some(MoveScan::start(config, events.clone())?);
+        // Loading can take a minute, and removing the engine or turning this
+        // off waits for the lock. A newer request doesn't count: it needs the
+        // same engine.
+        let id = config.id.clone();
+        let unwanted = || {
+            state.assist.stopped.load(Ordering::SeqCst) > asked
+                || state.settings.lock().expect("settings lock").engine(&id).is_none()
+        };
+        *slot = match MoveScan::start(config, events.clone(), &unwanted) {
+            Err(EngineError::Cancelled) => return Ok(()),
+            started => Some(started?),
+        };
     }
     if let Some(s) = slot.as_mut()
         && state.assist.is_last(asked)
@@ -220,6 +244,31 @@ mod tests {
         assert!(state.assist.scan.lock().unwrap().is_some());
         state.assist.drop_engine("fake");
         assert!(state.assist.take().is_none());
+    }
+
+    #[test]
+    fn an_engine_that_loads_is_let_go_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for remove in [true, false] {
+            let state = AppState::default();
+            let path = scripted_fake_uci(dir.path(), "load:20000 load:20000");
+            state.update_settings(|s| s.engines.push(config(path, &[])));
+            let id = state.add_session(session_at(START)).expect("a session");
+            let (events, _rx) = events();
+            std::thread::scope(|s| {
+                let scanning = s.spawn(|| scan(&state, &events, state.assist.ask(), id));
+                std::thread::sleep(Duration::from_millis(500));
+                let since = Instant::now();
+                if remove {
+                    state.update_settings(|s| s.engines.clear());
+                    state.assist.drop_engine("fake");
+                } else {
+                    state.assist.stop();
+                }
+                assert!(since.elapsed() < Duration::from_secs(5), "{:?}", since.elapsed());
+                assert!(scanning.join().unwrap().is_ok(), "no error for what nobody wants");
+            });
+        }
     }
 
     #[test]

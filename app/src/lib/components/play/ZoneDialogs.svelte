@@ -15,6 +15,7 @@
   import HintDialog from "./HintDialog.svelte";
   import LevelDialog from "./LevelDialog.svelte";
   import NewGameForm from "./NewGameForm.svelte";
+  import OpponentDialog from "./OpponentDialog.svelte";
   import RatedDialog from "./RatedDialog.svelte";
   import RatingsDialog from "./RatingsDialog.svelte";
 
@@ -44,6 +45,8 @@
   </Modal>
 {:else if play.dialog === "blitz" || play.dialog === "long" || play.dialog === "time" || play.dialog === "depth"}
   {#key play.dialog}<LevelDialog kind={play.dialog} />{/key}
+{:else if play.dialog === "opponent"}
+  <OpponentDialog onClose={close} />
 {:else if play.dialog === "rated"}
   <RatedDialog />
 {:else if play.dialog === "ratings"}
@@ -121,8 +124,9 @@
     <EngineDialog
       adding={play.dialog === "add-engine"}
       onClose={() => {
-        close();
-        void play.loadEngine();
+        const added = play.dialog === "add-engine";
+        play.closeOver();
+        void play.loadEngine(added);
       }}
     />
   {/if}
@@ -136,7 +140,7 @@
     </p>
     <p>You can take either side at any moment: move the other side’s piece, or press Move now on your turn.</p>
     <p>
-      The robot is from Noto Emoji (Apache 2.0).
+      The opponents’ faces are from Noto Emoji (Apache 2.0).
     </p>
     {#snippet actions()}<button class="primary" onclick={close}>Close</button>{/snippet}
   </Modal>

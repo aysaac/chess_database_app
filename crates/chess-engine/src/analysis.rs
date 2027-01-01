@@ -73,14 +73,25 @@ impl Analyzer {
         options: &[(String, String)],
         on_event: impl Fn(AnalyzerEvent) + Send + 'static,
     ) -> Result<Analyzer, EngineError> {
-        let mut engine = Engine::start(path)?;
+        Self::start_unless(path, options, &|| false, on_event)
+    }
+
+    /// The same, but gives up with [`EngineError::Cancelled`] once
+    /// `cancelled`: an engine can take long to load.
+    pub fn start_unless(
+        path: &Path,
+        options: &[(String, String)],
+        cancelled: &dyn Fn() -> bool,
+        on_event: impl Fn(AnalyzerEvent) + Send + 'static,
+    ) -> Result<Analyzer, EngineError> {
+        let mut engine = Engine::start_unless(path, cancelled)?;
         for (name, value) in options {
             engine.set_option(name, value)?;
         }
         if engine.has_option("UCI_ShowWDL") {
             engine.set_option("UCI_ShowWDL", "true")?;
         }
-        engine.sync()?;
+        engine.sync_unless(cancelled)?;
         let id = engine.id().clone();
         let (tx, rx) = channel();
         let thread = std::thread::Builder::new()

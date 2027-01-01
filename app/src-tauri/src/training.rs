@@ -63,13 +63,13 @@ pub struct Trainer {
 }
 
 impl Trainer {
-    /// Starts the engine (blocking: up to the handshake timeout).
-    pub fn start(config: &EngineConfig) -> Result<Trainer, EngineError> {
-        let mut engine = Engine::start(&config.path)?;
+    /// Starts the engine (blocking until it has loaded, unless `cancelled`).
+    pub fn start(config: &EngineConfig, cancelled: &dyn Fn() -> bool) -> Result<Trainer, EngineError> {
+        let mut engine = Engine::start_unless(&config.path, cancelled)?;
         for (name, value) in threat::engine_options(&config.declared, &usable_options(config)) {
             engine.set_option(&name, &value)?;
         }
-        engine.new_game()?;
+        engine.new_game_unless(cancelled)?;
         Ok(Trainer {
             config: config.clone(),
             engine: Mutex::new(Some(engine)),

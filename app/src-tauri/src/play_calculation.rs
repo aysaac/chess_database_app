@@ -463,7 +463,7 @@ impl Zone {
             };
             let step = if at == 0 { Some(calc.tree.start()) } else { calc.tree.step(at).and_then(playable) };
             let pos = step.ok_or_else(|| AppError::invalid("the game is over there"))?.clone();
-            (c.id, c.config.clone(), id, at, pos, search)
+            (c.id, c.helper.clone(), id, at, pos, search)
         };
         let trainer = self.coach(game, &config)?;
         let look = look_at(&trainer, &pos, &search).ok_or_else(|| Self::silent(&trainer))?;
@@ -505,7 +505,7 @@ impl Zone {
                 }
                 return true;
             };
-            (c.id, c.config.clone(), calc.id, at, pos, search)
+            (c.id, c.helper.clone(), calc.id, at, pos, search)
         };
         let look = self
             .coach(game, &config)

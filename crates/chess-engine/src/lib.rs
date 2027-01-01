@@ -1,7 +1,9 @@
 //! UCI engine host (ENG-01): runs engines as child processes, parses the
 //! protocol, drives interactive analysis (ENG-02) and batch annotation such
 //! as the blunder check (ANL-01), works out threats (ENG-07), scores every
-//! move of a position (ENG-10), judges guessed moves (TRN-03) and keeps the rules of a game against the engine (PLAY-01).
+//! move of a position (ENG-10), judges guessed moves (TRN-03), keeps the rules
+//! of a game against the engine (PLAY-01) and gives that engine a playing
+//! style (PLAY-05).
 //!
 //! No UI dependencies: engines are plain processes, and results are plain
 //! data for the caller to present.
@@ -13,6 +15,7 @@ pub mod play;
 pub mod rating;
 pub mod review;
 pub mod scan;
+pub mod style;
 pub mod threat;
 pub mod training;
 pub mod uci;

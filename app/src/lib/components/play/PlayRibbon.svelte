@@ -281,4 +281,20 @@
     display: inline-block;
     width: 16px;
   }
+
+  /* Very narrow: Home's Levels fits beside Clipboard. In the written order it
+     takes a fifth row, and the board no longer has room. */
+  @container (max-width: 480px) {
+    .group {
+      padding-inline: 3px;
+    }
+
+    .group[aria-label="Clipboard"] {
+      order: -2;
+    }
+
+    .group[aria-label="Levels"] {
+      order: -1;
+    }
+  }
 </style>

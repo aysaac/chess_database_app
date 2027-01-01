@@ -25,10 +25,9 @@ use crate::dto::play::{
     PlayStartDto, PlayTreeDto, PlayTreeMoveDto, PlayTreeSourceDto, PuzzleDto,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::play::{Hooks, PlayBook, Zone, read_start};
+use crate::play::{Engines, Hooks, PlayBook, Zone, read_start};
 use crate::puzzles;
 use crate::ratings;
-use crate::settings::EngineConfig;
 use crate::state::{AppState, EditorGame, GameHome};
 use crate::view::dests;
 
@@ -315,20 +314,22 @@ pub async fn play_state(app: AppHandle) -> AppResult<Option<PlayDto>> {
     Ok(zone(&app).view())
 }
 
-/// Starts a new game against the default engine.
+/// Starts a new game against the engine chosen.
 #[tauri::command]
 pub async fn play_new(app: AppHandle, setup: PlaySetupDto) -> AppResult<PlayDto> {
-    let config = engine(&app)?;
-    blocking(&app, move |z| z.start(config, &setup)).await
+    let engines = engines(&app, setup.engine.as_deref())?;
+    blocking(&app, move |z| z.start(engines, &setup)).await
 }
 
-/// The default engine.
-fn engine(app: &AppHandle) -> AppResult<EngineConfig> {
+/// The engine with the id `plays`, or the default one, which also helps.
+fn engines(app: &AppHandle, plays: Option<&str>) -> AppResult<Engines> {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().expect("settings lock");
-    settings.preferred_engine().cloned().ok_or_else(|| {
+    let helps = settings.preferred_engine().cloned().ok_or_else(|| {
         AppError::new(ErrorCode::Engine, "no engine is set up: add one with Engine management first")
-    })
+    })?;
+    let plays = plays.and_then(|id| settings.engine(id)).unwrap_or(&helps).clone();
+    Ok(Engines { plays, helps })
 }
 
 /// The first game of PGN text.
@@ -370,7 +371,7 @@ fn neighbour(state: &AppState, home: Option<GameHome>, next: bool) -> AppResult<
 /// Puts a game on the board to look at and play on from.
 #[tauri::command]
 pub async fn play_load(app: AppHandle, source: PlaySourceDto, setup: PlaySetupDto) -> AppResult<PlayDto> {
-    let config = engine(&app)?;
+    let engines = engines(&app, setup.engine.as_deref())?;
     let handle = app.clone();
     blocking(&app, move |z| {
         let state = handle.state::<AppState>();
@@ -388,7 +389,7 @@ pub async fn play_load(app: AppHandle, source: PlaySourceDto, setup: PlaySetupDt
             }
         };
         let tagged = game.headers.get_extra(MEDALS_TAG).and_then(Medals::from_tag);
-        z.load(config, &setup, game, tagged.unwrap_or(medals), home)
+        z.load(engines, &setup, game, tagged.unwrap_or(medals), home)
     })
     .await
 }

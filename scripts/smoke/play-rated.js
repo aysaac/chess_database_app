@@ -72,6 +72,16 @@
     await click("Rated");
     expect(play.rated && play.pace.kind === "clock" && play.ratedElo === 3190, "a clock and a rating");
     expect($(".panel").innerText.includes("Your blitz rating: 1500?"), "the player's own");
+
+    // ---- Against the engine itself; the style of casual games stays chosen.
+    const faces = () => document.querySelectorAll("[role='radiogroup'] label").length;
+    play.opponent = "timid";
+    await wait(200);
+    expect(faces() === 0 && $(".panel").innerText.includes("against the engine itself") && $(".panel select"), "no styles, but the engines");
+    expect(play.foe.startsWith("Stockfish") && $(".player .name").innerText.includes("Stockfish"), "the plain engine: " + play.foe);
+    await click("Casual");
+    expect(faces() === 8 && play.foe === "Timid", "the style again in a casual game");
+    await click("Rated");
     fits();
     await shot("r01-setup");
     await click("No clock");
@@ -87,6 +97,7 @@
     // ---- Left before it counts.
     await click("Play rated game");
     await until(() => g()?.rated, "a rated game");
+    expect(!g().opponent && play.opponent === "timid", "no style in it, and the casual one kept");
     expect(byText("Cancel") && !byText("Resign"), "it can be cancelled");
     await click("Cancel");
     expect(!g() && play.settingUp, "the setup again");
@@ -102,6 +113,10 @@
     expect([...document.querySelectorAll(".ribbon [role='tab']")].map((t) => t.textContent).join() === "Rated game", "one ribbon page");
     play.prepare();
     expect(!play.settingUp, "no other game meanwhile");
+    const [same, clock] = [g().game, play.pace];
+    await play.beginAgainst("attacker", 1500);
+    expect(g().game === same && play.opponent === "timid" && play.elo === 1320 && play.pace === clock, "no other opponent meanwhile");
+    await refused("another opponent", () => api.playNew({ start: null, white: true, pace: play.pace, elo: 1500, engine: null, opponent: "attacker", bonusMs: 0, coach: false, name: "Ana", date: "2026.12.31", rated: false, fast: false }));
     await refused("a hint", api.playHint);
     await refused("a take back", api.playTakeBack);
     await refused("a pause", () => api.playStopClocks(true));
@@ -123,6 +138,7 @@
     play.openRated();
     await wait(300);
     expect($("[aria-modal='true']").innerText.includes(`${after}?`), "the rating in the dialog");
+    expect(faces() === 0 && $("[aria-modal='true'] select") && $("[aria-modal='true']").innerText.includes("against the engine itself"), "no styles there either");
     await shot("r04-classic-dialog");
     await click("Change…");
     expect(!byText("Start game") && !$("[aria-modal='true']").innerText.includes("Human bonus"), "only the time");
@@ -156,6 +172,9 @@
     await until(() => g().outcome, "the casual game's end");
     await play.rematch();
     expect(!play.serious && !g().rated, "a casual rematch");
+    await play.beginAgainst("endgame", 1320);
+    await play.rematch();
+    expect(g().opponent === "endgame" && !g().rated, "a casual rematch keeps the style");
 
     // ---- A clock that runs out while the window asks about closing.
     appearance.theme = "light";
