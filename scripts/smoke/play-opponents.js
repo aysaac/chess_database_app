@@ -119,6 +119,8 @@
     s.value = play.engines.find((e) => e.isDefault).id;
     s.dispatchEvent(new Event("change", { bubbles: true }));
     await until(() => play.engine.isDefault && play.eloRange, "back to Stockfish");
+    await until(() => $("fieldset :checked", dialog())?.closest("label").textContent.includes("Strong club player"), "the level last played, not full strength");
+    expect($("[role='radiogroup'] :checked", dialog()).closest("label").textContent.trim() === "Swindler", "the opponent still chosen");
     await click("Cancel", dialog());
 
     // ---- Other looks.

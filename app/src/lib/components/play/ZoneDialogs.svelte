@@ -134,7 +134,7 @@
     </p>
     <p>You can take either side at any moment: move the other side’s piece, or press Move now on your turn.</p>
     <p>
-      The robot is from Noto Emoji (Apache 2.0).
+      The opponents’ faces are from Noto Emoji (Apache 2.0).
     </p>
     {#snippet actions()}<button class="primary" onclick={close}>Close</button>{/snippet}
   </Modal>

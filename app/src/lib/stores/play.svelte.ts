@@ -645,7 +645,8 @@ class PlayStore {
   }
   /** Another game at once, against someone else: with the same colour, or as it's set up. */
   beginAgainst(opponent: PlayOpponentDto | null, elo: number | null) {
-    this.opponent = opponent;
+    // What this engine can't do stays as it was, for one that can.
+    if (this.hasStyles) this.opponent = opponent;
     if (this.eloRange) this.elo = elo;
     const g = this.inGame ? this.game! : null;
     if (!g) return this.begin();

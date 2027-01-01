@@ -7,12 +7,14 @@
 
   let { onClose }: { onClose: () => void } = $props();
   const group = $props.id();
-  let opponent = $state(play.opponent);
-  let level = $state(nearestLevel(play.elo));
+  // As last played, also when another engine is chosen here that has styles or levels and the one before didn't.
+  let opponent = $derived(play.opponent);
+  let level = $derived(nearestLevel(play.elo));
+  const style = $derived(play.hasStyles ? opponent : null);
 </script>
 
 <Modal title="Select opponent" {onClose} width="560px">
-  <OpponentPicker bind:value={opponent} large />
+  <OpponentPicker bind:value={() => style, (o) => (opponent = o)} large />
   {#if play.eloRange}
     <fieldset>
       <legend>Playing level</legend>
@@ -23,7 +25,7 @@
   {/if}
   {#snippet actions()}
     <button onclick={onClose}>Cancel</button>
-    <button class="primary" disabled={!play.engine || play.starting} onclick={() => play.beginAgainst(opponent, LEVELS[level].elo)}>Start game</button>
+    <button class="primary" disabled={!play.engine || play.starting} onclick={() => play.beginAgainst(style, LEVELS[level].elo)}>Start game</button>
   {/snippet}
 </Modal>
 
