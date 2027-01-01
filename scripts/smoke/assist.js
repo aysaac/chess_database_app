@@ -7,7 +7,7 @@
 (async () => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   while (!window.__chessdb?.training) await wait(100);
-  const { game, analysis, assist, api, appearance, invoke, panels, ribbonButton, training } = window.__chessdb;
+  const { game, analysis, assist, api, appearance, invoke, notices, panels, ribbonButton, training } = window.__chessdb;
   game.confirmDiscard = async () => true;
   const log = (m) => invoke("dev_log", { message: String(m) });
   const shot = async (name) => {
@@ -74,11 +74,27 @@
   const scanned = (n) => until(() => assist.moves.size === n, `${n} moves scored, got ${assist.moves.size}`);
 
   try {
+    // Without an engine, being on at first says nothing.
+    const listEngines = api.listEngines;
+    api.listEngines = async () => [];
+    await wait(1000);
+    analysis.engines = [];
+    notices.current = null;
+    await game.newGame();
+    await game.play("d2", "d4");
+    await wait(1000);
+    expect(!notices.current && assist.moves.size === 0, "no complaint without an engine, got " + notices.current?.text);
+    api.listEngines = listEngines;
+
     await game.newGame();
     game.orientation = "white";
     await until(() => window.__board, "the board");
     window.__board.state.trustAllEvents = true;
-    await wait(500);
+    // On at first, and off when it's turned off.
+    expect(assist.on, "assisted analysis on at first");
+    await scanned(20);
+    ribbonButton("Assisted analysis").click();
+    await until(() => !assist.on && assist.moves.size === 0, "off");
     await press("g1");
     await until(() => selected() === "g1", "the knight picked up, got " + selected());
     expect(keys() === "" && assist.moves.size === 0, "nothing coloured while it's off, got " + keys());

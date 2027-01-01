@@ -1,5 +1,5 @@
 import { api, onMoveScores } from "../api";
-import { gradeMoves, type GradedMove } from "../assist";
+import { deepest, gradeMoves, type GradedMove } from "../assist";
 import type { MoveScoresDto } from "../bindings/MoveScoresDto";
 import { analysis } from "./analysis.svelte";
 import { game } from "./game.svelte";
@@ -13,10 +13,10 @@ const REST_MS = 150;
 const SCAN_MS = 2500;
 
 /**
- * Assisted analysis (ENG-10): while it's on, the squares a picked-up piece
- * can go to are coloured by how good the move is. A short scan scores every
- * move when the board comes to rest; the running engine's lines count over
- * it. `start` runs it, in an editor window.
+ * Assisted analysis (ENG-10): while it's on, as it is at first, the squares
+ * a picked-up piece can go to are coloured by how good the move is. A short
+ * scan scores every move when the board comes to rest; the running engine's
+ * lines count over it. `start` runs it, in an editor window.
  */
 class AssistStore {
   #scan = $state.raw<MoveScoresDto | null>(null);
@@ -24,14 +24,19 @@ class AssistStore {
   #failed = $state(false);
   #askedAt = -Infinity;
 
+  /** On unless it was turned off. */
   get on(): boolean {
-    return prefs.get("assistedAnalysis", false);
+    return prefs.get("assistedAnalysis", true);
   }
 
   /** An app preference: every window follows it. */
   set on(on: boolean) {
+    this.#chosen = on;
     prefs.set("assistedAnalysis", on);
   }
+
+  /** Turned on by hand in this window, not only on at first. */
+  #chosen = false;
 
   /** On, and the board is the game's: in a training it would give the move away. */
   get #active(): boolean {
@@ -53,7 +58,11 @@ class AssistStore {
     void onMoveScores((s) => {
       if (s.session !== game.view?.session) return;
       if (s.error) this.#fail(`Assisted analysis stopped: ${s.error}. Turn it off and on to retry.`);
-      else this.#scan = s;
+      else {
+        const old = this.#scan;
+        const again = old && old.session === s.session && old.fen === s.fen;
+        this.#scan = again ? { ...s, moves: deepest(old.moves, s.moves) } : s;
+      }
     });
     // In every window, whichever it was turned off in.
     const on = $derived(this.on);
@@ -91,6 +100,9 @@ class AssistStore {
       // The first look at the engines finds the bundled one.
       if (!analysis.engines.length) await analysis.loadEngines();
       if (!this.#active || game.view?.session !== session) return;
+      // Nobody asked for it yet, so without an engine it says nothing. The
+      // next position, or piece picked up, looks for one again.
+      if (!analysis.engines.length && !this.#chosen) return;
       this.#askedAt = performance.now();
       await api.scanMoves(session);
     } catch (e) {

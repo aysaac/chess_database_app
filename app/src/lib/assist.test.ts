@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { gradeMoves, squareClasses, type ScoredMove } from "./assist.ts";
+import { deepest, gradeMoves, squareClasses, type ScoredMove } from "./assist.ts";
 
 const cp = (uci: string, cp: number): ScoredMove => ({ uci, eval: { cp, mate: null } });
 const mate = (uci: string, mate: number): ScoredMove => ({ uci, eval: { cp: null, mate } });
@@ -76,4 +76,14 @@ test("castling colours the rook's square too, for a king only", () => {
   const g = gradeMoves([cp("e1g1", 30)], [], true);
   assert.deepEqual([...squareClasses(g, "e1", ["g1", "h1"], true).keys()], ["g1", "h1"]);
   assert.deepEqual([...squareClasses(g, "e1", ["g1", "h1"], false).keys()], ["g1"]);
+});
+
+test("a scan of the same position keeps the deeper scores until it has better", () => {
+  const old = [
+    { uci: "e2e4", depth: 12, n: 1 },
+    { uci: "e2e3", depth: 12, n: 1 },
+  ];
+  assert.deepEqual(deepest(old, [{ uci: "e2e4", depth: 1, n: 2 }]), old);
+  assert.deepEqual(deepest(old, [{ uci: "e2e4", depth: 12, n: 2 }]), [{ uci: "e2e4", depth: 12, n: 2 }, old[1]]);
+  assert.deepEqual(deepest([], old), old);
 });

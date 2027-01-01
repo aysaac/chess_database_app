@@ -45,6 +45,16 @@ function bestOf(moves: readonly ScoredMove[], white: boolean): string | undefine
 }
 
 /**
+ * The deeper score of each move, the newer among equals. A position scanned
+ * again starts with a few shallow scores, which would blink the colours off.
+ */
+export function deepest<T extends { uci: string; depth: number }>(old: readonly T[], scan: readonly T[]): T[] {
+  const moves = new Map(old.map((m) => [m.uci, m]));
+  for (const m of scan) if (m.depth >= (moves.get(m.uci)?.depth ?? 0)) moves.set(m.uci, m);
+  return [...moves.values()];
+}
+
+/**
  * Grades the moves of a position by UCI notation. `lines` are the running
  * engine's (the first move of each), and count as they are whatever their
  * depth; `scan` has every move, from a short search, and fills in the rest.
