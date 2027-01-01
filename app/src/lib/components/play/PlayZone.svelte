@@ -47,6 +47,14 @@
 
   /** Why a game couldn't be saved when the window was to close. */
   let unsaved = $state<string | null>(null);
+  /** Closing would lose the rated game going on: asked first. */
+  let leaving = $state(false);
+  let leaves = false;
+  async function resignAndClose() {
+    leaves = true;
+    leaving = false;
+    await getCurrentWindow().close();
+  }
   async function closeAnyway() {
     await prefs.flush().catch((e) => console.error(e));
     await getCurrentWindow().destroy();
@@ -57,6 +65,10 @@
     // An unfinished game is saved. A save that hangs doesn't hold the window;
     // one that fails asks, as the game would be gone.
     const stopCheck = beforeClose(async () => {
+      if (play.serious && !play.game?.rated?.canCancel && !leaves) {
+        leaving = true;
+        return false;
+      }
       try {
         await Promise.race([api.playClose(), new Promise((r) => setTimeout(r, 3000))]);
         return true;
@@ -84,7 +96,7 @@
     if (g.checking) return "The coach looks at your move";
     if (play.mode !== "play") return `${g.turn === "white" ? "White" : "Black"} to move, ${play.analysing ? "infinite analysis" : "the engine is switched off"}`;
     const mine = g.turn === g.player;
-    return `${g.turn === "white" ? "White" : "Black"} to move, ${mine ? "your turn" : `${g.engine} is thinking`}. ${paceLabel(g.pace)}${g.clocks.stopped ? ", stopped" : ""}`;
+    return `${g.turn === "white" ? "White" : "Black"} to move, ${mine ? "your turn" : `${g.engine} is thinking`}. ${paceLabel(g.pace)}${g.rated ? ", rated" : ""}${g.clocks.stopped ? ", stopped" : ""}`;
   });
 
   const toMove = $derived(turnOf(play.fen));
@@ -170,7 +182,15 @@
   <div class="toast" class:error={notices.current.kind === "error"} role="status">{notices.current.text}</div>
 {/if}
 
-{#if unsaved !== null}
+{#if leaving && play.serious}
+  <Modal title="Leave the rated game?" onClose={() => (leaving = false)}>
+    <p>If you close the window now, you lose the game and it counts for your rating. The clocks go on.</p>
+    {#snippet actions()}
+      <button onclick={resignAndClose}>Resign and close</button>
+      <button class="primary" onclick={() => (leaving = false)}>Keep playing</button>
+    {/snippet}
+  </Modal>
+{:else if unsaved !== null}
   <Modal title="The game isn’t saved" onClose={() => (unsaved = null)}>
     <p>It couldn’t be saved to Played games: {unsaved}. If you close the window now, it’s lost.</p>
     {#snippet actions()}

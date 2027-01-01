@@ -21,12 +21,13 @@ use crate::commands::window::new_editor;
 use crate::dto::medal::{MedalDto, medal_set};
 use crate::dto::play::{
     EditorGameDto, EditorTaskDto, PlayAnswerDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayLineDto,
-    PlayLineMoveDto, PlayModeDto, PlayNoteDto, PlayOpeningDto, PlaySetupDto, PlaySourceDto, PlayStartDto,
-    PlayTreeDto, PlayTreeMoveDto, PlayTreeSourceDto, PuzzleDto,
+    PlayLineMoveDto, PlayModeDto, PlayNoteDto, PlayOpeningDto, PlayRatingsDto, PlaySetupDto, PlaySourceDto,
+    PlayStartDto, PlayTreeDto, PlayTreeMoveDto, PlayTreeSourceDto, PuzzleDto,
 };
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::play::{Hooks, PlayBook, Zone, read_start};
 use crate::puzzles;
+use crate::ratings;
 use crate::settings::EngineConfig;
 use crate::state::{AppState, EditorGame, GameHome};
 use crate::view::dests;
@@ -82,6 +83,7 @@ fn zone(app: &AppHandle) -> Arc<Zone> {
     let state = app.state::<AppState>();
     let make = || {
         let (changed, saving, thinking) = (app.clone(), app.clone(), app.clone());
+        let (reading, rating) = (app.clone(), app.clone());
         Zone::new(Hooks {
             changed: Box::new(move |dto| {
                 if let Err(e) = changed.emit(PLAY_EVENT, dto) {
@@ -101,6 +103,8 @@ fn zone(app: &AppHandle) -> Arc<Zone> {
                 }
                 Ok(home)
             }),
+            ratings: Box::new(move || ratings::load(&reading.state::<AppState>().data_dir()?)),
+            rate: Box::new(move |game| ratings::add(&rating.state::<AppState>().data_dir()?, game)),
         })
     };
     state.play.get_or_init(make).clone()
@@ -428,6 +432,18 @@ pub async fn play_resign(app: AppHandle) -> AppResult<PlayDto> {
     zone(&app).resign()
 }
 
+/// Leaves a rated game that hasn't really begun, without a result.
+#[tauri::command]
+pub async fn play_cancel(app: AppHandle) -> AppResult<()> {
+    blocking(&app, Zone::cancel).await
+}
+
+/// The player's ratings and last rated games (PLAY-06).
+#[tauri::command]
+pub async fn play_ratings(app: AppHandle) -> AppResult<PlayRatingsDto> {
+    blocking(&app, |z| Ok(ratings::overview(&z.rated_games()?))).await
+}
+
 /// Offers a draw; whether the engine agreed, and the game after that.
 #[tauri::command]
 pub async fn play_offer_draw(app: AppHandle) -> AppResult<(bool, PlayDto)> {
@@ -593,6 +609,8 @@ pub async fn play_open_game(
     ply: Option<u32>,
     task: Option<EditorTaskDto>,
 ) -> AppResult<()> {
+    // The database app has an engine too.
+    zone(&app).check_casual()?;
     let home = blocking(&app, Zone::save_now).await?;
     let label = state.new_editor_label();
     let game = EditorGame { uid: home.uid, ply, task };

@@ -14,6 +14,7 @@ struct Rig {
     events: Receiver<PlayDto>,
     lines: Receiver<AnalysisDto>,
     saved: Arc<Mutex<Vec<Game>>>,
+    rated: Arc<Mutex<Vec<PlayRatedGameDto>>>,
 }
 
 fn rig() -> Rig {
@@ -21,6 +22,8 @@ fn rig() -> Rig {
     let (tell, lines) = channel();
     let saved: Arc<Mutex<Vec<Game>>> = Arc::default();
     let into = saved.clone();
+    let rated: Arc<Mutex<Vec<PlayRatedGameDto>>> = Arc::default();
+    let (read, add) = (rated.clone(), rated.clone());
     let zone = Zone::new(Hooks {
         changed: Box::new(move |dto| drop(tx.send(dto))),
         lines: Arc::new(move |dto| drop(tell.send(dto))),
@@ -35,8 +38,13 @@ fn rig() -> Rig {
             let uid = chess_db::GameUid::from_bytes([at as u8; 16]);
             Ok(GameHome { path: "Played games.chessdb".into(), uid })
         }),
+        ratings: Box::new(move || Ok(read.lock().unwrap().clone())),
+        rate: Box::new(move |game| {
+            add.lock().unwrap().push(game.clone());
+            Ok(())
+        }),
     });
-    Rig { zone, events, lines, saved }
+    Rig { zone, events, lines, saved, rated }
 }
 
 impl Rig {
@@ -79,6 +87,8 @@ fn setup(white: bool) -> PlaySetupDto {
         coach: false,
         name: "Ana".into(),
         date: "2026.12.30".into(),
+        rated: false,
+        fast: false,
     }
 }
 
@@ -291,6 +301,8 @@ fn failing() -> (Arc<Zone>, Arc<AtomicBool>, Arc<Mutex<Vec<Game>>>) {
             into.lock().unwrap().push(game.clone());
             Ok(GameHome { path: "Played games.chessdb".into(), uid: chess_db::GameUid::from_bytes([7; 16]) })
         }),
+        ratings: Box::new(|| Ok(Vec::new())),
+        rate: Box::new(|_| Ok(())),
     });
     (zone, fails, saved)
 }
@@ -359,6 +371,8 @@ fn the_old_game_is_over_when_a_new_one_starts() {
             into.lock().unwrap().push(game.clone());
             Ok(GameHome { path: "Played games.chessdb".into(), uid: chess_db::GameUid::from_bytes([7; 16]) })
         }),
+        ratings: Box::new(|| Ok(Vec::new())),
+        rate: Box::new(|_| Ok(())),
     });
     zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
     for (n, (from, to)) in [(Square::E2, Square::E4), (Square::D2, Square::D4)].into_iter().enumerate() {
@@ -701,4 +715,115 @@ fn a_calculation_goes_with_the_position() {
     // An empty one isn't kept.
     r.zone.calculate(Some(0)).unwrap();
     assert_eq!(r.zone.calc_done(false).unwrap().calculations.len(), 1, "only the scored one");
+}
+
+// ---- rated games (PLAY-06) -------------------------------------------------------
+
+fn rated(white: bool) -> PlaySetupDto {
+    let stages = vec![PlayStageDto { moves: None, time_ms: 300_000, inc_ms: 0 }];
+    PlaySetupDto {
+        pace: PlayPaceDto::Clock { stages },
+        elo: Some(1600),
+        coach: true,
+        rated: true,
+        ..setup(white)
+    }
+}
+
+#[test]
+fn a_rated_game_changes_the_rating_once() {
+    let r = rig();
+    let dto = r.start(rated(true));
+    let counts = dto.rated.unwrap();
+    assert_eq!((counts.rating, counts.after, counts.can_cancel), (1500, None, true));
+    assert!(!dto.coach, "no coach");
+    r.play("e2e4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    let over = r.zone.resign().unwrap();
+    // 200 × the 36 % expected against 1600.
+    assert_eq!(over.rated.unwrap().after, Some(1428));
+    r.wait("its rating saved", |d| d.saved_in.is_some() && d.rated.is_some_and(|x| x.recorded));
+    let games = r.rated.lock().unwrap().clone();
+    assert_eq!(games.len(), 1);
+    assert_eq!((games[0].score, games[0].elo, games[0].after), (PlayScoreDto::Lost, 1600, 1428));
+    let saved = r.saved.lock().unwrap()[0].headers.clone();
+    assert_eq!(
+        (saved.white_elo, saved.black_elo, saved.event.as_str()),
+        (Some(1500), Some(1600), "Rated game")
+    );
+
+    // Taken back and lost again, it's a casual game.
+    let back = r.zone.take_back().unwrap();
+    assert!(back.rated.is_none());
+    r.zone.hint().expect("help again");
+    r.play("d2d4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    r.zone.resign().unwrap();
+    eventually("the second game saved", || r.saved() == 2);
+    assert_eq!(r.rated.lock().unwrap().len(), 1);
+
+    // The next one starts from the new rating.
+    assert_eq!(r.start(rated(false)).rated.unwrap().rating, 1428);
+}
+
+#[test]
+fn a_rated_game_allows_no_help() {
+    let r = rig();
+    r.start(rated(true));
+    r.play("e2e4");
+    let dto = r.wait("the answer", |d| d.moves.len() == 2);
+    assert!(dto.moves.iter().all(|m| m.eval.is_none()), "no scores");
+    assert!(r.lines.try_recv().is_err(), "nor thoughts");
+    let z = &r.zone;
+    assert!(z.hint().is_err() && z.threat().is_err() && z.calculate(None).is_err());
+    assert!(z.take_back().is_err() && z.move_now().is_err() && z.stop_clocks(true).is_err());
+    assert!(z.set_mode(PlayModeDto::Analysis).is_err() && z.set_coach(true).is_err());
+    assert!(z.check_casual().is_err() && z.cancel().is_err());
+    assert!(z.start(config(fake_uci(), &[]), &setup(true)).is_err(), "no other game meanwhile");
+    assert_eq!(z.view().unwrap().moves.len(), 2, "it goes on");
+    assert!(!z.view().unwrap().clocks.stopped);
+    let over = z.resign().unwrap();
+    assert!(over.moves[1].eval.is_some(), "the scores are there after it");
+}
+
+#[test]
+fn the_engines_pieces_are_its_own_in_a_rated_game() {
+    let r = rig();
+    r.zone.start(config(fake_uci(), &[("Delay", "1000")]), &rated(true)).unwrap();
+    assert!(r.play("e2e4").dests.is_empty());
+    assert!(matches!(r.zone.play(Square::E7, Square::E5, None), Ok(PlayAnswerDto::Illegal)));
+}
+
+#[test]
+fn a_rated_game_can_be_cancelled_before_it_counts() {
+    let r = rig();
+    r.zone.start(config(fake_uci(), &[("Delay", "1000")]), &rated(true)).unwrap();
+    r.play("e2e4");
+    assert!(r.zone.resign().is_err());
+    r.zone.cancel().unwrap();
+    assert!(r.zone.view().is_none());
+    assert_eq!((r.saved(), r.rated.lock().unwrap().len()), (0, 0));
+}
+
+#[test]
+fn closing_the_window_loses_a_rated_game() {
+    let r = rig();
+    r.start(rated(true));
+    r.play("e2e4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    r.zone.close().unwrap();
+    assert_eq!(r.rated.lock().unwrap()[0].score, PlayScoreDto::Lost);
+    assert_eq!(r.saved(), 1);
+}
+
+#[test]
+fn a_rated_game_needs_clocks_a_rating_and_the_usual_position() {
+    let r = rig();
+    let refused = |s: PlaySetupDto| assert!(r.zone.start(config(fake_uci(), &[]), &s).is_err());
+    refused(PlaySetupDto { pace: PlayPaceDto::MoveTime { ms: 100 }, ..rated(true) });
+    refused(PlaySetupDto { elo: None, ..rated(true) });
+    refused(PlaySetupDto { start: from(HANGS, true).start, ..rated(true) });
+    let strong = r.start(PlaySetupDto { elo: Some(3900), bonus_ms: 60_000, ..rated(true) });
+    assert_eq!(strong.elo, Some(2500), "as strong as the engine can be held to");
+    assert_eq!(strong.clocks.white_ms, 300_000, "no bonus");
 }

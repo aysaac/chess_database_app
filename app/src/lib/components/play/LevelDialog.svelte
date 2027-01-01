@@ -63,7 +63,7 @@
     <div class="fields">
       <label>Time (minutes) <input type="number" min="0.5" step="0.5" bind:value={minutes} /></label>
       <label>Gain per move (seconds) <input type="number" min="0" bind:value={gain} /></label>
-      <label>Human bonus (minutes) <input type="number" min="0" bind:value={bonus} /></label>
+      {#if !play.settingRated}<label>Human bonus (minutes) <input type="number" min="0" bind:value={bonus} /></label>{/if}
     </div>
     <fieldset class="defaults">
       <legend>Defaults</legend>
@@ -99,8 +99,8 @@
   {/if}
   {#snippet actions()}
     <button onclick={() => play.closeOver()}>Cancel</button>
-    <button class="btn" disabled={!chosen} onclick={() => use(false)}>{play.settingTheme ? "Use this time" : "More settings…"}</button>
-    {#if !play.settingTheme}
+    <button class="btn" disabled={!chosen} onclick={() => use(false)}>{play.settingTheme || play.settingRated ? "Use this time" : "More settings…"}</button>
+    {#if !play.settingTheme && !play.settingRated}
       <button class="primary" disabled={!chosen || !play.canBegin} onclick={() => use(true)}>Start game</button>
     {/if}
   {/snippet}

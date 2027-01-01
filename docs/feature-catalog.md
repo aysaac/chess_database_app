@@ -305,7 +305,7 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-03 | Handicap modes: sparring (engine leaves tactics for you), friend mode (auto-adjusts), material odds | FR | P3 | PLAY-02 | |
 | PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | In the panel in Modern, in windows of its own in Classic |
 | PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | |
-| PLAY-06 | Personal rating per time control, history | FR | P3 | PLAY-01 | |
+| PLAY-06 | Personal rating per time control, history | FR | P3 | PLAY-01 | Started, see [PLAY-06 rated games](#play-06-rated-games). Not there: a graph of the rating |
 | PLAY-07 | Chess960 games | FR | P3 | CORE-05, PLAY-01 | |
 | PLAY-08 | Bullet training mode (Fritz 20) | FR | P4 | PLAY-01 | |
 | PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 |  On a new game's board both sides' pieces move and nobody answers; the opening tree (the app's named openings, the reference database or the opening book, also searched by name) and the piece editor lead there too. Play starts the game. Theme blitz starts every new game from the position chosen |
@@ -319,6 +319,32 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-17 | Chatter: the opponent comments on the game in writing | FR | P4 | PLAY-01 | Our own lines, not Fritz's |
 | PLAY-18 | Touch-move in rated games, with J'adoube to adjust a piece | FR | P4 | PLAY-06 | |
 | PLAY-19 | Giveaway chess | FR | P5 | PLAY-01 | Other rules, and an engine that plays them |
+
+#### PLAY-06 rated games
+
+Chosen in Modern's setup (Game: Rated) or with Training › Rated game, which
+opens a dialog in Classic.
+
+- **What can be rated:** a game from the usual position, with clocks, against
+  an engine held to a rating (`UCI_Elo`). Full strength has no rating, so the
+  opponent's goes up to the engine's highest.
+- **No help:** hints, threats, the coach, takebacks, pauses, Move now, taking
+  the engine's side, analysis, calculation (TRN-08) and the opening book pane
+  are off. The engine's scores and thoughts are shown after the game. The
+  ribbon is one short page meanwhile, as in the mockup. Rust enforces this
+  (`Current::check_casual` in `play.rs`).
+- **Leaving:** Cancel leaves it without a result until both sides have moved,
+  or when the engine fails. After that, closing the window loses the game,
+  and asks first. (The mockup's Cancel worked at any time, which would spare
+  the rating every loss.) A crash leaves no result.
+- **The rating:** one each for bullet, blitz, rapid and classical, by the time
+  for 40 moves with Lichess's limits. Elo's formula from 1500, with a factor of
+  800 / (games + 4), at least 20; provisional (1500?) for ten games. In
+  `chess_engine::rating`.
+- **The opponent plays fast:** it takes a third of its usual time.
+- **Where:** the rated games are in `Play ratings.json` in the app's data
+  folder, and the ratings are worked out from them. The saved game has both
+  ratings in its headers.
 
 ### TRN — Training
 

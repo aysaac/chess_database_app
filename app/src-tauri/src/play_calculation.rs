@@ -302,6 +302,7 @@ impl Zone {
             if c.ask.is_some() || c.checking {
                 return Err(AppError::invalid("answer the coach first"));
             }
+            c.check_casual()?;
             let ply = ply.unwrap_or(usize::MAX).min(c.game.moves().len());
             let start = c.game.positions()[ply].clone();
             if start.is_game_over() {
