@@ -1,11 +1,22 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import type { UciOptionDto } from "../bindings/UciOptionDto";
   import { analysis } from "../stores/analysis.svelte";
   import { inDocuments } from "../stores/db.svelte";
   import Modal from "./Modal.svelte";
 
-  let { onClose }: { onClose: () => void } = $props();
+  let {
+    onClose,
+    adding = false,
+  }: {
+    onClose: () => void;
+    /** Starts by asking for an engine to add. */
+    adding?: boolean;
+  } = $props();
+  onMount(() => {
+    if (adding) void addEngine();
+  });
 
   // Set by the analysis pane and always on, so not offered here.
   const MANAGED = new Set(["multipv", "uci_showwdl", "uci_analysemode", "ponder"]);

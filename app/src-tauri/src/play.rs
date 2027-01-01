@@ -14,33 +14,53 @@
 //! **What overtakes what.** Every change to the game raises `State::change`.
 //! A search belongs to the change it was started at: once that's passed, it
 //! stops and what it found is dropped. Searches run outside the state lock.
-//! Lock order: `player`, `coach` or `saving` before `state`.
+//! Lock order: `player`, `coach`, `watch` or `saving` before `state`.
 //!
 //! **Saving.** A game that ends, or is left after a few moves, is put in
 //! `State::queue` in the same breath, and leaves it once it's in the
-//! database. One that couldn't be saved is tried again with the next.
+//! database. One that couldn't be saved is tried again with the next. The
+//! player can also save it at any time: `Current::home` then says where, and
+//! its end replaces it there. Notes made after that are saved at once.
+//!
+//! **Looking at a game** (`Zone::load`): it's the current game with the engine
+//! off. While its moves are untouched, `Current::source` is the game as it
+//! was, so saving it keeps its variations. Having the engine play makes it a
+//! new game of the player's.
 
+use std::collections::{BTreeMap, HashSet};
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use chess_core::game::{Game, GameResult, Headers};
+use chess_core::game::{Game, GameResult, Headers, Nag, NodeId};
 use chess_core::notation::{san, uci};
+use chess_core::polyglot::Book;
 use chess_core::position::{self, find_move, parse_uci};
 use chess_core::shakmaty::{Chess, Color, Move, Position, Role, Square};
+use chess_db::{MEDALS_TAG, Medals};
 use chess_engine::play::{Ending, Outcome, Pace, PlayGame, Stage, strength_options};
 use chess_engine::training::{Evals, judge};
-use chess_engine::{Engine, EngineError, Limits, Score, SearchPosition, threat};
-
-use crate::dto::play::{
-    PlayAnswerDto, PlayAskDto, PlayClocksDto, PlayDto, PlayHintDto, PlayMoveDto, PlayOutcomeDto, PlayPaceDto,
-    PlaySetupDto, PlayStageDto, PlayStartDto,
+use chess_engine::{
+    AnalysisRequest, AnalysisUpdate, Analyzer, AnalyzerEvent, Engine, EngineError, Info, Limits, Score,
+    SearchPosition, threat,
 };
-use crate::engines::usable_options;
+
+use crate::dto::AnalysisDto;
+use crate::dto::medal::medal_dtos;
+use crate::dto::play::{
+    PlayAnswerDto, PlayAskDto, PlayClocksDto, PlayDetailsDto, PlayDto, PlayHintDto, PlayModeDto, PlayMoveDto,
+    PlayNoteDto, PlayOutcomeDto, PlayPaceDto, PlaySetupDto, PlayStageDto, PlayStartDto,
+};
+use crate::engines::{Target, analysis_dto, eval_dto, usable_options};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::settings::EngineConfig;
 use crate::state::GameHome;
 use crate::training::Trainer;
 use crate::view::{color_name, dests};
+
+#[path = "play_calculation.rs"]
+mod calculation;
 
 /// The engine doesn't answer faster than this, so its move can be seen,
 /// unless its clock is short of time.
@@ -56,14 +76,20 @@ const WORTH_SAVING: usize = 4;
 /// The engine agrees to a draw from this move on, if it isn't better.
 const DRAW_FROM_MOVE: u32 = 30;
 const NOT_BETTER_CP: i32 = 10;
+/// Lines of an infinite analysis.
+const ANALYSIS_LINES: u32 = 3;
+/// How often the opponent's thoughts are shown.
+const TELL_EVERY: Duration = Duration::from_millis(200);
 
-/// Saves a game and answers where.
-type SaveGame = dyn Fn(&Game) -> AppResult<GameHome> + Send + Sync;
+/// Saves a game and answers where: over the one it's given, or as another.
+type SaveGame = dyn Fn(&Game, Option<&GameHome>) -> AppResult<GameHome> + Send + Sync;
 
 /// What the zone needs from the app.
 pub struct Hooks {
     /// The game changed by itself.
     pub changed: Box<dyn Fn(PlayDto) + Send + Sync>,
+    /// What the engine thinks: the opponent's of its move, or an analysis.
+    pub lines: Arc<dyn Fn(AnalysisDto) + Send + Sync>,
     pub save: Box<SaveGame>,
 }
 
@@ -82,12 +108,35 @@ struct Current {
     config: EngineConfig,
     elo: Option<u16>,
     coach: bool,
+    mode: PlayModeDto,
+    details: PlayDetailsDto,
+    /// By ply; 0 is before the first move. Those of moves taken back stay,
+    /// for a replay.
+    notes: BTreeMap<usize, PlayNoteDto>,
+    medals: Medals,
+    /// Notes, medals or details no saved game has.
+    renoted: bool,
+    /// The headers of a game that was loaded.
+    base: Option<Headers>,
+    /// That game, while no other move is played.
+    source: Option<Game>,
+    /// Where the unfinished (or loaded) game is saved.
+    home: Option<GameHome>,
+    /// It was opened in the database app, which edits it from then on.
+    handed_over: bool,
     checking: bool,
     ask: Option<Ask>,
+    /// The lines the player calculated (TRN-08), the last of their numbers,
+    /// and the one being entered.
+    calcs: Vec<calculation::Calc>,
+    calculated: u32,
+    calculating: Option<u32>,
     /// The engine is to move at once.
     hurry: bool,
     /// Its last score, from its side.
     score: Option<Score>,
+    /// Its scores after the moves it made, by ply, from White's side.
+    evals: Vec<(usize, Score)>,
     name: String,
     date: String,
     /// Moves that no saved or queued game has.
@@ -112,6 +161,8 @@ struct Ended {
 struct Unsaved {
     record: u64,
     game: Game,
+    /// Where it's to replace an earlier state of itself.
+    update: Option<GameHome>,
 }
 
 #[derive(Default)]
@@ -122,15 +173,46 @@ struct State {
     current: Option<Current>,
     records: u64,
     queue: Vec<Unsaved>,
+    book: Option<PlayBook>,
+}
+
+/// The opening book the engine plays from (IO-06), up to a move number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayBook {
+    pub path: PathBuf,
+    pub until: u32,
+}
+
+impl PlayBook {
+    /// One of the book's moves, the heavier the likelier.
+    fn pick(&self, pos: &Chess) -> Option<Move> {
+        if pos.fullmoves().get() > self.until {
+            return None;
+        }
+        let found = File::open(&self.path).and_then(Book::open).and_then(|mut b| b.moves(pos));
+        let moves = found.map_err(|e| log::warn!("couldn't read the opening book: {e}")).ok()?;
+        let total: u64 = moves.iter().map(|m| u64::from(m.weight)).sum();
+        // The clock is random enough to vary the openings.
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let mut at = u64::from(nanos / 100) % total.max(1);
+        moves.iter().filter(|m| m.weight > 0).find_map(|m| {
+            let weight = u64::from(m.weight);
+            if at < weight {
+                return Some(m.mv);
+            }
+            at -= weight;
+            None
+        })
+    }
 }
 
 impl State {
     /// Queues the game to be saved; its number.
-    fn enqueue(&mut self) -> Option<u64> {
+    fn enqueue(&mut self, update: Option<GameHome>) -> Option<u64> {
         let c = self.current.as_mut()?;
         self.records += 1;
-        c.unsaved = false;
-        self.queue.push(Unsaved { record: self.records, game: c.game.to_game(c.headers()) });
+        (c.unsaved, c.renoted) = (false, false);
+        self.queue.push(Unsaved { record: self.records, game: c.record(), update });
         Some(self.records)
     }
 
@@ -148,7 +230,8 @@ impl State {
             return;
         }
         c.saved = None;
-        if let Some(record) = self.enqueue()
+        let update = c.home.take();
+        if let Some(record) = self.enqueue(update)
             && let Some(c) = self.current.as_mut()
         {
             c.ending = Some(Ended { moves, outcome, player, record });
@@ -158,8 +241,12 @@ impl State {
     /// Queues an unfinished game that's about to go, if it's worth it.
     fn record_unfinished(&mut self) -> Option<u64> {
         let c = self.current.as_ref()?;
-        let worth = c.unsaved && !c.game.is_over() && c.game.played() >= WORTH_SAVING;
-        worth.then(|| self.enqueue())?
+        let home = c.saved_at();
+        let long = c.game.played() >= WORTH_SAVING || home.is_some();
+        let moved = c.unsaved && !c.game.is_over() && long;
+        // An over game that isn't saved yet is in the queue already.
+        let noted = c.renoted && (home.is_some() || c.source.is_some());
+        (moved || noted).then(|| self.enqueue(home))?
     }
 }
 
@@ -171,12 +258,22 @@ struct Player {
     engine: Engine,
 }
 
+/// The engine of an infinite analysis, and the position it's on.
+struct Watch {
+    config: EngineConfig,
+    analyzer: Analyzer,
+    target: Arc<Mutex<Option<Target>>>,
+}
+
 pub struct Zone {
     state: Mutex<State>,
     player: Mutex<Option<Player>>,
     coach: Mutex<Option<Arc<Trainer>>>,
+    watch: Mutex<Option<Watch>>,
     /// Held while a game is saved, so it isn't saved twice.
     saving: Mutex<()>,
+    /// Held while calculations are scored, one after the other.
+    scoring: Mutex<()>,
     hooks: Hooks,
     /// Itself, for its threads.
     me: Weak<Zone>,
@@ -234,7 +331,7 @@ fn pace_dto(pace: &Pace) -> PlayPaceDto {
 }
 
 /// The set-up position (None: the usual one) and moves of a start.
-fn read_start(start: Option<&PlayStartDto>) -> AppResult<(Option<Chess>, Vec<Move>)> {
+pub fn read_start(start: Option<&PlayStartDto>) -> AppResult<(Option<Chess>, Vec<Move>)> {
     let Some(start) = start else { return Ok((None, Vec::new())) };
     let setup = match &start.fen {
         Some(fen) => Some(
@@ -271,16 +368,22 @@ impl Current {
         let now = Instant::now();
         let g = &self.game;
         let start = &g.positions()[0];
-        let moves = g.moves().iter().zip(g.positions().windows(2)).map(|(m, around)| PlayMoveDto {
+        let eval = |ply| self.evals.iter().find(|e| e.0 == ply).map(|e| eval_dto(e.1));
+        let steps = g.moves().iter().zip(g.positions().windows(2)).enumerate();
+        let moves = steps.map(|(i, (m, around))| PlayMoveDto {
             uci: uci(m.mv),
             san: san(&around[0], m.mv),
             fen: position::to_fen(&around[1]),
             check: around[1].is_check(),
+            eval: eval(i + 1),
+            note: self.notes.get(&(i + 1)).cloned().unwrap_or_default(),
         });
-        let result = |r| match r {
+        let result = |r: GameResult| match r {
             GameResult::Draw => "½-½".to_owned(),
             r => GameResult::as_str(r).to_owned(),
         };
+        let headers = self.headers();
+        let shown = g.outcome.map(|o| o.result).or(self.base.as_ref().map(|h| h.result));
         PlayDto {
             seq,
             game: self.id,
@@ -299,10 +402,19 @@ impl Current {
                 running: g.is_running(),
                 stopped: g.is_stopped(),
             },
+            mode: self.mode,
+            white: headers.white,
+            black: headers.black,
+            loaded: self.base.is_some(),
+            result: shown.filter(|&r| r != GameResult::Unknown).map(result),
+            intro: self.notes.get(&0).map(|n| n.text.clone()).unwrap_or_default(),
+            medals: medal_dtos(self.medals),
+            details: self.details.clone(),
             engine: self.config.name.clone(),
             elo: self.elo,
             coach: self.coach,
             checking: self.checking,
+            calculations: self.calculations(),
             ask: self.ask.as_ref().map(|a| a.dto.clone()),
             outcome: g.outcome.map(|o| PlayOutcomeDto {
                 result: result(o.result),
@@ -327,12 +439,73 @@ impl Current {
         self.score = self.score.map(Score::flip);
     }
 
+    /// Where this very game is saved, if it is.
+    fn saved_at(&self) -> Option<GameHome> {
+        if self.source.as_ref().is_some_and(|g| g.mainline_len() != self.game.moves().len()) {
+            return None;
+        }
+        if self.game.is_over() { self.saved.clone() } else { self.home.clone() }
+    }
+
+    /// Plays a move, which ends what was written about others there.
+    fn play(&mut self, mv: Move, now: Instant) {
+        let ply = self.game.moves().len() + 1;
+        self.notes.split_off(&ply);
+        self.evals.retain(|e| e.0 < ply);
+        self.drop_calculations(ply);
+        // No longer the game that was loaded.
+        if self.source.take().is_some() {
+            (self.home, self.saved) = (None, None);
+        }
+        self.game.play(mv, now);
+    }
+
+    /// The game as it's saved and copied.
+    fn record(&self) -> Game {
+        let plies = self.game.moves().len();
+        let mut game = match &self.source {
+            Some(g) if g.mainline_len() == plies => g.clone(),
+            _ => self.game.to_game(self.headers()),
+        };
+        game.headers.event.clone_from(&self.details.event);
+        game.headers.site.clone_from(&self.details.site);
+        game.headers.round.clone_from(&self.details.round);
+        game.headers.extra.retain(|(name, _)| name != MEDALS_TAG);
+        if self.medals != Medals::default() {
+            game.headers.set(MEDALS_TAG, &self.medals.to_tag());
+        }
+        let mut at = NodeId::ROOT;
+        let mut main = vec![at];
+        for ply in 0..=plies {
+            let note = self.notes.get(&ply).cloned().unwrap_or_default();
+            let node = game.node_mut(at);
+            node.comment_after = note.text;
+            node.nags = note.nags.into_iter().map(Nag).collect();
+            match node.children.first() {
+                Some(&next) => at = next,
+                None => break,
+            }
+            main.push(at);
+        }
+        let on_main: HashSet<NodeId> = main.iter().copied().collect();
+        for calc in &self.calcs {
+            if let Some(&node) = main.get(calc.ply) {
+                calc.write(&mut game, node, &on_main);
+            }
+        }
+        game
+    }
+
     fn headers(&self) -> Headers {
+        if let Some(base) = &self.base {
+            return base.clone();
+        }
         let (me, engine) = (self.name.clone(), self.config.name.clone());
         let elo = self.elo;
         let base = Headers {
-            event: "Play zone".into(),
-            site: "Chess Database".into(),
+            event: self.details.event.clone(),
+            site: self.details.site.clone(),
+            round: self.details.round.clone(),
             date: self.date.clone(),
             ..Headers::default()
         };
@@ -354,6 +527,23 @@ impl Current {
         }
         Ok(())
     }
+
+    /// The same, and the engine plays.
+    fn check_playing(&self) -> AppResult<()> {
+        self.check_open()?;
+        if self.mode != PlayModeDto::Play {
+            return Err(AppError::invalid("the engine isn't playing"));
+        }
+        Ok(())
+    }
+
+    /// After moves were taken back or replayed.
+    fn moves_changed(&mut self) {
+        let n = self.game.moves().len();
+        self.evals.retain(|e| e.0 <= n);
+        self.score = None;
+        self.stop_calculating_if_gone();
+    }
 }
 
 impl Zone {
@@ -362,7 +552,9 @@ impl Zone {
             state: Mutex::default(),
             player: Mutex::default(),
             coach: Mutex::default(),
+            watch: Mutex::default(),
             saving: Mutex::default(),
+            scoring: Mutex::default(),
             hooks,
             me: me.clone(),
         })
@@ -393,13 +585,20 @@ impl Zone {
         let (seq, change) = (state.seq, state.change);
         let queued = !state.queue.is_empty();
         let current = state.current.as_mut().expect("a changed game is there");
-        let waits = current.ask.is_some() || current.checking || current.game.is_stopped();
+        let waits = current.ask.is_some()
+            || current.checking
+            || current.game.is_stopped()
+            || current.mode != PlayModeDto::Play;
         let (over, thinks) = (current.game.is_over(), current.game.is_engines_turn() && !waits);
         if thinks {
             current.error = None;
         }
+        let score = over && current.want_scores();
         let dto = current.dto(seq);
         drop(state);
+        if score {
+            self.score_soon();
+        }
         if over && queued {
             self.save_soon();
         } else if thinks {
@@ -422,10 +621,11 @@ impl Zone {
         }
     }
 
-    /// Whether a game is going on: a batch analysis waits meanwhile.
+    /// Whether the engine is at work: a batch analysis waits meanwhile.
     pub fn is_playing(&self) -> bool {
         self.lock().current.as_ref().is_some_and(|c| {
-            !c.game.is_over() && c.game.played() > 0 && !c.game.is_stopped() && c.error.is_none()
+            c.mode == PlayModeDto::Analysis
+                || !c.game.is_over() && c.game.played() > 0 && !c.game.is_stopped() && c.error.is_none()
         })
     }
 
@@ -433,13 +633,61 @@ impl Zone {
 
     /// Starts a new game; the one before is saved if it's worth it.
     pub fn start(&self, config: EngineConfig, setup: &PlaySetupDto) -> AppResult<PlayDto> {
-        let pace = pace(&setup.pace)?;
         let (from, moves) = read_start(setup.start.as_ref())?;
         let player = if setup.white { Color::White } else { Color::Black };
-        let game = PlayGame::new(from, &moves, player, pace);
+        let mut game = PlayGame::new(from, &moves, player, pace(&setup.pace)?);
         if game.is_over() {
             return Err(AppError::invalid("the game is already over in that position"));
         }
+        if game.has_clocks() {
+            game.give_bonus(setup.bonus_ms.min(86_400_000));
+        }
+        self.put(config, setup, game, |_| {})
+    }
+
+    /// Puts a game on the board to look at, with the engine off: `source`,
+    /// from `home` if it's saved. It can be played on.
+    pub fn load(
+        &self,
+        config: EngineConfig,
+        setup: &PlaySetupDto,
+        source: Game,
+        medals: Medals,
+        home: Option<GameHome>,
+    ) -> AppResult<PlayDto> {
+        let line = source.path(source.line_end(NodeId::ROOT));
+        let moves: Vec<Move> = line.iter().map(|&n| source.node(n).mv.expect("a move")).collect();
+        let mut notes = BTreeMap::new();
+        for (ply, &id) in std::iter::once(&NodeId::ROOT).chain(&line).enumerate() {
+            let node = source.node(id);
+            if !node.comment_after.is_empty() || !node.nags.is_empty() {
+                let nags = node.nags.iter().map(|n| n.0).collect();
+                notes.insert(ply, PlayNoteDto { text: node.comment_after.clone(), nags });
+            }
+        }
+        let player = if setup.white { Color::White } else { Color::Black };
+        let mut game = PlayGame::new(source.setup.clone(), &moves, player, pace(&setup.pace)?);
+        game.stop_clocks(true, Instant::now());
+        self.put(config, setup, game, |c| {
+            c.mode = PlayModeDto::Off;
+            let h = &source.headers;
+            c.details =
+                PlayDetailsDto { event: h.event.clone(), site: h.site.clone(), round: h.round.clone() };
+            c.base = Some(h.clone());
+            (c.notes, c.medals) = (notes, medals);
+            (c.saved, c.home) = (home.clone(), home);
+            c.source = Some(source);
+        })
+    }
+
+    /// Makes `game` the current one, `with` what else is known of it.
+    fn put(
+        &self,
+        config: EngineConfig,
+        setup: &PlaySetupDto,
+        game: PlayGame,
+        with: impl FnOnce(&mut Current),
+    ) -> AppResult<PlayDto> {
         let mut state = self.lock();
         state.record_unfinished();
         let queued = !state.queue.is_empty();
@@ -447,16 +695,33 @@ impl Zone {
         state.change += 1;
         let id = state.games;
         let name = setup.name.trim();
-        state.current = Some(Current {
+        let mut current = Current {
             id,
             game,
             elo: setup.elo.filter(|_| !strength_options(&config.declared, None).is_empty()),
             config,
             coach: setup.coach,
+            mode: PlayModeDto::Play,
+            details: PlayDetailsDto {
+                event: "Play zone".into(),
+                site: "Chess Database".into(),
+                round: String::new(),
+            },
+            notes: BTreeMap::new(),
+            medals: Medals::default(),
+            renoted: false,
+            base: None,
+            source: None,
+            home: None,
+            handed_over: false,
             checking: false,
             ask: None,
+            calcs: Vec::new(),
+            calculated: 0,
+            calculating: None,
             hurry: false,
             score: None,
+            evals: Vec::new(),
             name: if name.is_empty() { "You".into() } else { name.into() },
             date: setup.date.clone(),
             unsaved: false,
@@ -464,8 +729,11 @@ impl Zone {
             saved: None,
             save_error: None,
             error: None,
-        });
+        };
+        with(&mut current);
+        state.current = Some(current);
         let dto = self.follow_up(state);
+        self.end_analysis();
         self.watch_clocks(id);
         if queued {
             self.save_soon();
@@ -487,6 +755,7 @@ impl Zone {
         let player = self.player.lock().expect("player lock").take();
         let coach = self.coach.lock().expect("coach lock").take();
         drop((player, coach));
+        self.end_analysis();
         let Some(why) = self.save_queue() else { return Ok(()) };
         if let Some(mut c) = left {
             let mut state = self.lock();
@@ -495,7 +764,8 @@ impl Zone {
                 // It may go on, so this isn't its last state.
                 if let Some(at) = state.queue.iter().position(|u| Some(u.record) == record) {
                     state.queue.remove(at);
-                    c.unsaved = true;
+                    c.unsaved |= !c.game.is_over();
+                    c.renoted = true;
                 }
                 if !c.game.is_over() {
                     c.game.stop_clocks(true, Instant::now());
@@ -506,6 +776,8 @@ impl Zone {
                 state.current = Some(c);
                 drop(state);
                 self.watch_clocks(id);
+                // Scoring stopped when the game was gone.
+                self.score_soon();
                 self.tell();
             }
         }
@@ -559,7 +831,10 @@ impl Zone {
             let Some(mv) = find_move(&pos, from, to, promotion) else { return Ok(PlayAnswerDto::Illegal) };
             let (now, player) = (Instant::now(), c.game.player);
             // It may have run out while the move was on its way.
-            if !c.game.check_flag(now) {
+            if c.mode != PlayModeDto::Play {
+                // Nobody answers, and the clocks stand.
+                c.play(mv, now);
+            } else if !c.game.check_flag(now) {
                 // A move lets stopped clocks go again.
                 c.game.stop_clocks(false, now);
                 if player != pos.turn() {
@@ -568,7 +843,7 @@ impl Zone {
                 c.hurry = false;
                 c.error = None;
                 if !c.coach {
-                    c.game.play(mv, now);
+                    c.play(mv, now);
                 } else {
                     c.game.hold(now);
                     c.checking = true;
@@ -597,7 +872,7 @@ impl Zone {
         c.checking = false;
         match ask {
             Some(dto) => c.ask = Some(Ask { mv, player, dto }),
-            None => c.game.play(mv, Instant::now()),
+            None => c.play(mv, Instant::now()),
         }
         state.change += 1;
         Ok(PlayAnswerDto::Played { state: Box::new(self.follow_up(state)) })
@@ -608,7 +883,7 @@ impl Zone {
         self.change(|c, now| {
             let ask = c.ask.take().ok_or_else(|| AppError::invalid("the coach asked nothing"))?;
             if keep {
-                c.game.play(ask.mv, now);
+                c.play(ask.mv, now);
             } else {
                 if c.game.player != ask.player {
                     c.take_over();
@@ -627,10 +902,15 @@ impl Zone {
             // A finished game stays saved as it was; what's played from
             // here on is another.
             let finished = c.game.is_over();
-            if c.game.take_back(now) && finished {
+            let one = c.mode != PlayModeDto::Play;
+            if (if one { c.game.take_back_one(now) } else { c.game.take_back(now) }) && finished {
                 c.unsaved = false;
+                if c.source.is_none() {
+                    c.home = None;
+                }
             }
-            (c.hurry, c.error, c.score) = (false, None, None);
+            (c.hurry, c.error) = (false, None);
+            c.moves_changed();
             Ok(())
         })
     }
@@ -638,15 +918,16 @@ impl Zone {
     pub fn replay(&self) -> AppResult<PlayDto> {
         self.change(|c, now| {
             c.check_open()?;
-            c.unsaved |= c.game.replay(now);
-            c.score = None;
+            let one = c.mode != PlayModeDto::Play;
+            c.unsaved |= if one { c.game.replay_one(now) } else { c.game.replay(now) };
+            c.moves_changed();
             Ok(())
         })
     }
 
     pub fn resign(&self) -> AppResult<PlayDto> {
         self.change(|c, now| {
-            c.check_open()?;
+            c.check_playing()?;
             c.game.resign(now);
             c.unsaved = true;
             Ok(())
@@ -655,10 +936,162 @@ impl Zone {
 
     pub fn stop_clocks(&self, stop: bool) -> AppResult<PlayDto> {
         self.change(|c, now| {
-            c.check_open()?;
+            c.check_playing()?;
             c.game.stop_clocks(stop, now);
             Ok(())
         })
+    }
+
+    /// Has the engine play, not answer, or analyse without end. Going back
+    /// from an analysis, the player has the side to move.
+    pub fn set_mode(&self, mode: PlayModeDto) -> AppResult<PlayDto> {
+        let dto = self.change(|c, now| {
+            if c.ask.is_some() || c.checking {
+                c.check_open()?;
+            }
+            let before = std::mem::replace(&mut c.mode, mode);
+            (c.hurry, c.error) = (false, None);
+            if !c.game.is_over() {
+                // From here on it's the player's game, not the one loaded.
+                if mode == PlayModeDto::Play && c.base.take().is_some() {
+                    c.source = None;
+                    (c.home, c.saved) = (None, None);
+                    c.game.player = c.game.turn();
+                }
+                if mode == PlayModeDto::Play && before == PlayModeDto::Analysis {
+                    c.game.player = c.game.turn();
+                    c.score = None;
+                }
+                c.game.stop_clocks(mode != PlayModeDto::Play, now);
+            }
+            Ok(())
+        })?;
+        if mode != PlayModeDto::Analysis {
+            self.end_analysis();
+        }
+        Ok(dto)
+    }
+
+    /// Analyses the position after `ply` moves (None: the last) until
+    /// another is asked for or the mode changes (blocking).
+    pub fn analyse(&self, ply: Option<usize>) -> AppResult<()> {
+        let mut slot = self.watch.lock().expect("watch lock");
+        let (config, pos, at) = {
+            let state = self.lock();
+            let c = state.current.as_ref().ok_or_else(no_game)?;
+            // It ended while this was on its way.
+            if c.mode != PlayModeDto::Analysis {
+                return Ok(());
+            }
+            let ply = ply.unwrap_or(usize::MAX).min(c.game.moves().len());
+            (c.config.clone(), c.game.positions()[ply].clone(), c.game.search_position_at(ply))
+        };
+        if slot.as_ref().is_some_and(|w| w.config != config || !w.analyzer.is_alive()) {
+            *slot = None;
+        }
+        if slot.is_none() {
+            let target: Arc<Mutex<Option<Target>>> = Arc::default();
+            let (shared, lines) = (target.clone(), self.hooks.lines.clone());
+            let options: Vec<_> = usable_options(&config)
+                .into_iter()
+                .filter(|(name, _)| !name.eq_ignore_ascii_case("MultiPV"))
+                .collect();
+            let analyzer = Analyzer::start(&config.path, &options, move |event| match event {
+                AnalyzerEvent::Update(update) => {
+                    let target = shared.lock().expect("watch target lock").clone();
+                    if let Some(t) = target.filter(|t| t.request == update.request) {
+                        lines(analysis_dto(&t, &update));
+                    }
+                }
+                AnalyzerEvent::Failed(message) => {
+                    lines(AnalysisDto { error: Some(message), ..AnalysisDto::default() });
+                }
+            })?;
+            *slot = Some(Watch { config, analyzer, target });
+        }
+        let watch = slot.as_mut().expect("just started");
+        let mut target = watch.target.lock().expect("watch target lock");
+        if pos.is_game_over() {
+            *target = None;
+            watch.analyzer.stop();
+            return Ok(());
+        }
+        let request = AnalysisRequest { position: at, multipv: ANALYSIS_LINES, limits: Limits::default() };
+        let request = watch.analyzer.analyze(request);
+        *target = Some(Target { request, session: 0, fen: position::to_fen(&pos), pos });
+        Ok(())
+    }
+
+    fn end_analysis(&self) {
+        let watch = self.watch.lock().expect("watch lock").take();
+        // Waits for its engine to quit.
+        drop(watch);
+    }
+
+    /// Changes what's written with the game, and saves it if it's saved.
+    fn annotate(&self, f: impl FnOnce(&mut Current) -> AppResult<()>) -> AppResult<PlayDto> {
+        let mut state = self.lock();
+        state.seq += 1;
+        let seq = state.seq;
+        let c = state.current.as_mut().ok_or_else(no_game)?;
+        if c.handed_over {
+            return Err(AppError::invalid("the game is open in the database app: change it there"));
+        }
+        f(c)?;
+        c.renoted = true;
+        let saves = c.saved_at().is_some();
+        let dto = c.dto(seq);
+        drop(state);
+        if saves {
+            self.save_soon();
+        }
+        Ok(dto)
+    }
+
+    /// Changes the event, site and round.
+    pub fn set_details(&self, details: PlayDetailsDto) -> AppResult<PlayDto> {
+        self.annotate(|c| {
+            if let Some(base) = &mut c.base {
+                base.event.clone_from(&details.event);
+                base.site.clone_from(&details.site);
+                base.round.clone_from(&details.round);
+            }
+            c.details = details;
+            Ok(())
+        })
+    }
+
+    /// Writes about the move at `ply`; 0: before the first.
+    pub fn set_note(&self, ply: usize, note: PlayNoteDto) -> AppResult<PlayDto> {
+        self.annotate(|c| {
+            if ply > c.game.moves().len() {
+                return Err(AppError::invalid("that move isn't in the game any more"));
+            }
+            let text = note.text.trim().to_owned();
+            if text.is_empty() && note.nags.is_empty() {
+                c.notes.remove(&ply);
+            } else {
+                c.notes.insert(ply, PlayNoteDto { text, ..note });
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_medals(&self, medals: Medals) -> AppResult<PlayDto> {
+        self.annotate(|c| {
+            c.medals = medals;
+            Ok(())
+        })
+    }
+
+    /// The game so far, to copy.
+    pub fn game(&self) -> AppResult<Game> {
+        self.lock().current.as_ref().map(Current::record).ok_or_else(no_game)
+    }
+
+    /// The book the engine plays from, from its next move on.
+    pub fn set_book(&self, book: Option<PlayBook>) {
+        self.lock().book = book;
     }
 
     pub fn set_coach(&self, on: bool) -> AppResult<PlayDto> {
@@ -676,7 +1109,7 @@ impl Zone {
         let mut agreed = false;
         let mut state = self.lock();
         let c = state.current.as_mut().ok_or_else(no_game)?;
-        c.check_open()?;
+        c.check_playing()?;
         let level = c.score.is_some_and(|s| s.sort_key() <= Score::Cp(NOT_BETTER_CP).sort_key());
         if level && c.game.position().fullmoves().get() >= DRAW_FROM_MOVE {
             c.game.agree_draw(Instant::now());
@@ -695,7 +1128,7 @@ impl Zone {
     pub fn move_now(&self) -> AppResult<PlayDto> {
         let mut state = self.lock();
         let c = state.current.as_mut().ok_or_else(no_game)?;
-        c.check_open()?;
+        c.check_playing()?;
         if c.game.is_stopped() {
             c.game.stop_clocks(false, Instant::now());
         }
@@ -790,15 +1223,48 @@ impl Zone {
             let state = self.lock();
             let Some(c) = state.current.as_ref().filter(|_| state.change == change) else { return Ok(None) };
             let g = &c.game;
-            let limits =
-                if c.hurry { Limits::movetime(HURRIED.as_millis() as u64) } else { g.limits(started) };
+            let limits = if c.hurry {
+                Limits::movetime(HURRIED.as_millis() as u64)
+            } else if elo.is_some() {
+                g.limits_held_back(started)
+            } else {
+                g.limits(started)
+            };
             let short = g.has_clocks() && g.time_left(g.turn(), started) < SHORT_OF_TIME_MS;
             let after = if short { Duration::ZERO } else { ANSWER_AFTER };
             (g.position().clone(), g.search_position(), limits, after)
         };
         let gone = || self.lock().change != change;
+        let book = self.lock().book.clone();
+        if let Some(mv) = book.and_then(|b| b.pick(&pos)) {
+            while !gone() && started.elapsed() < answer_after {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            return Ok((!gone()).then_some((mv, None)));
+        }
         let mut score = None;
-        let result = player.engine.search(&search, &limits, &mut |i| score = i.score.or(score), &gone)?;
+        let target = Target { request: 0, session: 0, fen: position::to_fen(&pos), pos: pos.clone() };
+        let mut thoughts = AnalysisUpdate::default();
+        let mut told: Option<Instant> = None;
+        let on_info = &mut |i: &Info| {
+            score = i.score.or(score);
+            thoughts.nodes = i.nodes.unwrap_or(thoughts.nodes);
+            thoughts.nps = i.nps.unwrap_or(thoughts.nps);
+            if i.score.is_none() || i.pv.is_empty() {
+                return;
+            }
+            thoughts.depth = i.depth.unwrap_or(thoughts.depth);
+            thoughts.lines = vec![i.clone()];
+            if told.is_none_or(|t| t.elapsed() > TELL_EVERY) && !gone() {
+                told = Some(Instant::now());
+                (self.hooks.lines)(analysis_dto(&target, &thoughts));
+            }
+        };
+        let result = player.engine.search(&search, &limits, on_info, &gone)?;
+        if !gone() && !thoughts.lines.is_empty() {
+            thoughts.finished = true;
+            (self.hooks.lines)(analysis_dto(&target, &thoughts));
+        }
         let best = result.best.as_deref().and_then(|m| parse_uci(&pos, m));
         while !gone() && started.elapsed() < answer_after {
             std::thread::sleep(Duration::from_millis(20));
@@ -821,7 +1287,9 @@ impl Zone {
             let Some(c) = state.current.as_mut() else { return };
             let now = Instant::now();
             if !c.game.check_flag(now) {
-                c.game.play(mv, now);
+                let white = c.game.turn() == Color::White;
+                c.play(mv, now);
+                c.evals.extend(score.map(|s| (c.game.moves().len(), s.for_white(white))));
                 // Of the side the engine has from now on.
                 c.score = if for_player { score.map(Score::flip) } else { score };
                 if for_player && !c.game.is_over() {
@@ -896,7 +1364,7 @@ impl Zone {
     fn to_advise(&self) -> AppResult<(u64, EngineConfig, Chess, SearchPosition)> {
         let state = self.lock();
         let c = state.current.as_ref().ok_or_else(no_game)?;
-        c.check_open()?;
+        c.check_playing()?;
         if !c.game.is_players_turn() {
             return Err(AppError::invalid("wait for your turn"));
         }
@@ -944,10 +1412,14 @@ impl Zone {
         let mut failed = None;
         let mut last = 0;
         loop {
-            let next = self.lock().queue.iter().find(|u| u.record > last).map(|u| (u.record, u.game.clone()));
-            let Some((record, game)) = next else { return failed };
+            let next = {
+                let state = self.lock();
+                let next = state.queue.iter().find(|u| u.record > last);
+                next.map(|u| (u.record, u.game.clone(), u.update.clone()))
+            };
+            let Some((record, game, update)) = next else { break };
             last = record;
-            let saved = (self.hooks.save)(&game);
+            let saved = (self.hooks.save)(&game, update.as_ref());
             let mut state = self.lock();
             if saved.is_ok() {
                 state.queue.retain(|u| u.record != record);
@@ -979,11 +1451,93 @@ impl Zone {
                 }
             }
         }
+        if failed.is_none() {
+            failed = self.save_notes();
+        }
+        failed
     }
 
-    /// Where the game was saved, for the database app to open.
+    /// Saves what was written about a saved game; why it couldn't be.
+    fn save_notes(&self) -> Option<String> {
+        let (id, game, home) = {
+            let mut state = self.lock();
+            let c = state.current.as_mut().filter(|c| c.renoted && !c.unsaved)?;
+            let home = c.saved_at()?;
+            c.renoted = false;
+            (c.id, c.record(), home)
+        };
+        let saved = (self.hooks.save)(&game, Some(&home));
+        let mut state = self.lock();
+        let current = state.current.as_mut().filter(|c| c.id == id);
+        let why = saved.err().map(|e| e.message);
+        if let Some(c) = current {
+            c.renoted |= why.is_some();
+            c.save_error.clone_from(&why);
+        }
+        why
+    }
+
+    /// Saves the game as it stands, over what's saved of it; where
+    /// (blocking).
+    pub fn save_now(&self) -> AppResult<GameHome> {
+        if let Some(why) = self.save_queue() {
+            return Err(AppError::new(ErrorCode::Io, why));
+        }
+        let _saving = self.saving.lock().expect("saving lock");
+        let (id, plies, game, home) = {
+            let mut state = self.lock();
+            let c = state.current.as_mut().ok_or_else(no_game)?;
+            let plies = c.game.moves().len();
+            if plies == 0 && c.notes.is_empty() {
+                return Err(AppError::invalid("there are no moves to save yet"));
+            }
+            let home = c.saved_at();
+            if let Some(home) = home.clone().filter(|_| !c.unsaved && !c.renoted) {
+                return Ok(home);
+            }
+            c.renoted = false;
+            (c.id, plies, c.record(), home)
+        };
+        let saved = (self.hooks.save)(&game, home.as_ref());
+        {
+            let mut state = self.lock();
+            if let Some(c) = state.current.as_mut().filter(|c| c.id == id) {
+                match &saved {
+                    Ok(home) => {
+                        c.save_error = None;
+                        if c.game.is_over() && plies == c.game.moves().len() {
+                            c.saved = Some(home.clone());
+                        }
+                        c.home = Some(home.clone());
+                        // It may have moved on meanwhile.
+                        if plies == c.game.moves().len() {
+                            c.unsaved = false;
+                        }
+                    }
+                    Err(_) => c.renoted = true,
+                }
+            }
+        }
+        self.tell();
+        saved
+    }
+
+    /// Where this game is saved.
     pub fn saved(&self) -> Option<GameHome> {
-        self.lock().current.as_ref().filter(|c| c.game.is_over())?.saved.clone()
+        self.lock().current.as_ref()?.saved_at()
+    }
+
+    /// The database app has the saved game now: nothing is written over it
+    /// any more. An unfinished one goes on here as another.
+    pub fn hand_over(&self) {
+        let mut state = self.lock();
+        let Some(c) = state.current.as_mut() else { return };
+        if c.game.is_over() || c.source.is_some() {
+            c.handed_over = true;
+        } else {
+            c.home = None;
+            c.unsaved = c.game.played() > 0;
+        }
     }
 }
 

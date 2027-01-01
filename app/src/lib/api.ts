@@ -20,8 +20,19 @@ import type { SyncWayDto } from "./bindings/SyncWayDto";
 import type { OutgoingDto } from "./bindings/OutgoingDto";
 import type { PlayAnswerDto } from "./bindings/PlayAnswerDto";
 import type { PlayDto } from "./bindings/PlayDto";
+import type { PlayModeDto } from "./bindings/PlayModeDto";
+import type { PlayDetailsDto } from "./bindings/PlayDetailsDto";
+import type { PlayNoteDto } from "./bindings/PlayNoteDto";
+import type { PlaySourceDto } from "./bindings/PlaySourceDto";
+import type { PuzzleDto } from "./bindings/PuzzleDto";
+import type { EditorTaskDto } from "./bindings/EditorTaskDto";
+import type { EditorGameDto } from "./bindings/EditorGameDto";
 import type { PlayHintDto } from "./bindings/PlayHintDto";
 import type { PlaySetupDto } from "./bindings/PlaySetupDto";
+import type { PlayLineDto } from "./bindings/PlayLineDto";
+import type { PlayOpeningDto } from "./bindings/PlayOpeningDto";
+import type { PlayTreeDto } from "./bindings/PlayTreeDto";
+import type { PlayTreeSourceDto } from "./bindings/PlayTreeSourceDto";
 import type { PlayStartDto } from "./bindings/PlayStartDto";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -533,6 +544,12 @@ export const api = {
   takePlayStart: () => invoke<PlayStartDto | null>("take_play_start"),
   /** The position in pasted text; null if there's no FEN in it. */
   playStartOf: (text: string) => invoke<PlayStartDto | null>("play_start_of", { text }),
+  /** The start after `moves` from `fen` (null: the usual position), for the new game's board. */
+  playLine: (fen: string | null, moves: string[]) => invoke<PlayLineDto>("play_line", { fen, moves }),
+  /** An opening tree's moves at a position, the most played first. */
+  playTree: (fen: string, source: PlayTreeSourceDto) => invoke<PlayTreeDto>("play_tree", { fen, source }),
+  /** The openings with these words in their name or ECO code. */
+  playOpenings: (text: string) => invoke<PlayOpeningDto[]>("play_openings", { text }),
   playState: () => invoke<PlayDto | null>("play_state"),
   playNew: (setup: PlaySetupDto) => invoke<PlayDto>("play_new", { setup }),
   playZoneMove: (orig: string, dest: string, promotion: string | null) =>
@@ -547,19 +564,57 @@ export const api = {
   playOfferDraw: () => invoke<[boolean, PlayDto]>("play_offer_draw"),
   playStopClocks: (stop: boolean) => invoke<PlayDto>("play_stop_clocks", { stop }),
   playCoach: (on: boolean) => invoke<PlayDto>("play_coach", { on }),
+  // Assisted calculation (TRN-08): lines entered while the pieces stand still.
+  /** At the position after `ply` moves; null: the last. */
+  playCalculate: (ply: number | null) => invoke<PlayDto>("play_calculate", { ply }),
+  /** Any move is taken, legal or not: the score tells. */
+  playCalcMove: (orig: string, dest: string, promotion: string | null) =>
+    invoke<PlayAnswerDto>("play_calc_move", { orig, dest, promotion }),
+  playCalcGoto: (step: number) => invoke<PlayDto>("play_calc_goto", { step }),
+  playCalcUndo: () => invoke<PlayDto>("play_calc_undo"),
+  playCalcPeek: () => invoke<PlayDto>("play_calc_peek"),
+  /** Keeps it with the game; scored once that gives nothing away, or put away unscored to go on with later. */
+  playCalcDone: (minimize: boolean) => invoke<PlayDto>("play_calc_done", { minimize }),
+  playCalcScore: (id: number) => invoke<PlayDto>("play_calc_score", { id }),
+  playCalcDelete: (id: number) => invoke<PlayDto>("play_calc_delete", { id }),
+  /** A good move that isn't entered there yet; null: all are. */
+  playCalcHint: () => invoke<PlayHintDto | null>("play_calc_hint"),
   playHint: () => invoke<PlayHintDto>("play_hint"),
   playThreat: () => invoke<PlayHintDto | null>("play_threat"),
   /** Saves an unfinished game and stops the engines, before the window closes. Throws if a game couldn't be saved. */
   playClose: () => invoke<void>("play_close"),
-  /** Opens the finished game in an editor window. */
-  playOpenGame: () => invoke<void>("play_open_game"),
+  playMode: (mode: PlayModeDto) => invoke<PlayDto>("play_mode", { mode }),
+  /** Has the infinite analysis look at the position after `ply` moves (`onPlayLines`). */
+  playAnalyse: (ply: number | null) => invoke<void>("play_analyse", { ply }),
+  playDetails: (details: PlayDetailsDto) => invoke<PlayDto>("play_details", { details }),
+  /** Writes about the move at `ply`; 0: before the first. */
+  playNote: (ply: number, note: PlayNoteDto) => invoke<PlayDto>("play_note", { ply, note }),
+  playMedals: (medals: MedalDto[]) => invoke<PlayDto>("play_medals", { medals }),
+  playPgn: () => invoke<string>("play_pgn"),
+  /** Puts a game on the board to look at, with the engine off. */
+  playLoad: (source: PlaySourceDto, setup: PlaySetupDto) => invoke<PlayDto>("play_load", { source, setup }),
+  /** Saves the game as it stands; the database's name. */
+  playSave: () => invoke<string>("play_save"),
+  playExport: (path: string) => invoke<void>("play_export", { path }),
+  /** The opening book the engine plays from, up to move `until`; null: none. */
+  playBook: (path: string | null, until: number) => invoke<void>("play_book", { path, until }),
+  bookMovesAt: (path: string, fen: string) => invoke<BookDto>("book_moves_at", { path, fen }),
+  /** Tactics puzzle `index`, counted round (TRN-01). */
+  playPuzzle: (index: number) => invoke<PuzzleDto>("play_puzzle", { index }),
+  /** Opens the game in an editor window after `ply` moves, saving it first if need be. */
+  playOpenGame: (ply: number | null, task: EditorTaskDto | null) => invoke<void>("play_open_game", { ply, task }),
   /** The game this editor window is to open from its database, once. */
-  takeEditorGame: (label: string, handle: number) => invoke<number | null>("take_editor_game", { label, handle }),
+  takeEditorGame: (label: string, handle: number) => invoke<EditorGameDto | null>("take_editor_game", { label, handle }),
 };
 
 /** The game in the Play zone changed by itself: the engine moved, or a clock ran out. */
 export function onPlay(cb: (state: PlayDto) => void): Promise<UnlistenFn> {
   return listen<PlayDto>("play", (e) => cb(e.payload));
+}
+
+/** What the engine thinks: the opponent's of its move, or an infinite analysis. */
+export function onPlayLines(cb: (lines: AnalysisDto) => void): Promise<UnlistenFn> {
+  return listen<AnalysisDto>("play-lines", (e) => cb(e.payload));
 }
 
 /** A game was added to the database at `path`, from outside its windows (PLAY-11). */

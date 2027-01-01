@@ -263,7 +263,22 @@ Two sides of one program:
 
 These go in a separate window, the **Play zone** (name not final), not in
 the database window. The user approved its [mockup](https://claude.ai/artifact/EskhVvdE5n46JPnQcyK8VS)
-on 2026-12-30; nothing is built yet. What it settles:
+on 2026-12-30. Its **First version** (what its scope switch shows without a
+catalog ID) is built, in both styles; `play/commands.ts` lists the ribbon's
+commands. Differences from the mockup, on purpose or for now:
+
+- **Not there:** Tactics (see TRN-01); Print and Share in the File menu and Import games… in the
+  Openings book menu. The database app doesn't have them either (a Polyglot
+  book is made in one go, from one database).
+- **Added:** Opponent and time… under Classic's New game (the mockup only
+  sets the opponent's rating in Modern), every board theme and background
+  in the galleries, Legal moves, Last move and Light or dark.
+- **A game that's opened** (pasted, from a PGN file, the next or previous
+  one played) has the engine off until Play on or Infinite analysis.
+- **A saved game that's open in the database app** isn't changed from the
+  Play zone any more; a game still going on is then saved as another.
+
+What the mockup settles:
 
 - **Two styles** over the same game and commands, switched in View › Style:
   Modern (like Chess.com and Lichess, the default) and Classic (Fritz's
@@ -288,18 +303,18 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 | PLAY-01 | Play vs engine with clocks: increment, delay, multi-stage classical, hourglass | FR | P2 | ENG-01, UI-01 | Increment, stages, fixed time and fixed depth are built; delay and hourglass aren't |
 | PLAY-02 | Strength limiting by Elo; human-like weakening | FR | P2 | PLAY-01 | The engine's own UCI_LimitStrength is built (Stockfish 19: 1320 to 3190); nothing plays weaker than that yet. Human-like play is undecided (Maia-style nets, HumanFish) |
 | PLAY-03 | Handicap modes: sparring (engine leaves tactics for you), friend mode (auto-adjusts), material odds | FR | P3 | PLAY-02 | |
-| PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | |
+| PLAY-04 | Coach: hints, threat warnings, "coach is watching" blunder alerts, takeback | FR | P2 | PLAY-01, ENG-07 | In the panel in Modern, in windows of its own in Classic |
 | PLAY-05 | Personalities/styles (Fritz 20: Tal, Fischer, Karpov, Hypermodern, Romantic; configurable via style sliders) | FR | P4 | PLAY-02, ANL-08 | |
 | PLAY-06 | Personal rating per time control, history | FR | P3 | PLAY-01 | |
 | PLAY-07 | Chess960 games | FR | P3 | CORE-05, PLAY-01 | |
 | PLAY-08 | Bullet training mode (Fritz 20) | FR | P4 | PLAY-01 | |
-| PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 | |
+| PLAY-09 | Play from any position / take over from a DB game / play out from opening | FR | P2 | PLAY-01 |  On a new game's board both sides' pieces move and nobody answers; the opening tree (the app's named openings, the reference database or the opening book, also searched by name) and the piece editor lead there too. Play starts the game. Theme blitz starts every new game from the position chosen |
 | PLAY-10 | Blindfold / hidden-pieces modes | FR | P4 | PLAY-01 | |
 | PLAY-11 | Auto-save played games to a "My games" DB | FR | P2 | PLAY-01, DB-06 | "Played games" in the app's data folder, so it isn't mixed up with the user's own; unfinished games are kept from four moves on |
 | PLAY-12 | Human-like engine time management | FR | P4 | PLAY-01 | |
 | PLAY-13 | The Play zone: a window of its own for playing and training, in a Modern (default) or a Classic style | FR | P2 | UI-01 | See the mockup above. Modern has the clocks at the board; Classic has them there or in their own pane |
 | PLAY-14 | Move now for either side, and taking over either side at any moment | FR | P2 | PLAY-01 | Rules above. Off in rated games, friend mode and training |
-| PLAY-15 | Clock faces: digital, double digital (with the time for this move), analog; the difference between the clocks | FR | P4 | PLAY-01 | |
+| PLAY-15 | Clock faces: digital, double digital (with the time for this move), analog; the difference between the clocks | FR | P4 | PLAY-01 | All but analog are built |
 | PLAY-16 | Dynamic hints: arrows for what attacks and defends the square under the mouse | FR | P3 | UI-01 | Attacks and defences in different colours; needs no engine |
 | PLAY-17 | Chatter: the opponent comments on the game in writing | FR | P4 | PLAY-01 | Our own lines, not Fritz's |
 | PLAY-18 | Touch-move in rated games, with J'adoube to adjust a piece | FR | P4 | PLAY-06 | |
@@ -309,15 +324,47 @@ The fallback is [Rodent IV](https://github.com/nescitus/rodent-iv) (GPL-3.0).
 
 | ID | Feature | Src | Tier | Depends on | Notes |
 |---|---|---|---|---|---|
-| TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M) |
+| TRN-01 | Tactics trainer: rated puzzles by theme | CB+FR | P2 | UI-01 | Lichess puzzle DB (CC0, ~5M). Only the back end is there: 537 of its puzzles (`app/src-tauri/data/puzzles.csv`), the `play_puzzle` command and the check of an answer (`tryPuzzle` in `play.ts`). The user took its first UI out of the Play zone (2026-12-31) to design it differently |
 | TRN-02 | Puzzles from your own mistakes (auto-extracted) | — | P3 | ANL-03 | Strong differentiator |
 | TRN-03 | Guess-the-move / replay training vs master games, scored | CB+FR | P3 | GAME-01 | The Replay training tab, see [TRN-03 replay training](#trn-03-replay-training) |
 | TRN-04 | Training-annotation quiz mode (plays GAME-10 content) | CB | P3 | GAME-10 | |
 | TRN-05 | Endgame trainer: play out positions vs tablebase | FR | P3 | ENG-08 | |
 | TRN-06 | Opening drills (= OPEN-08) | CB | P2 | OPEN-08 | |
 | TRN-07 | Video courses synced to board (ChessBase media format) | CB+FR | P5 | GAME-13 | Content ecosystem. A course's texts, games, databases and positions are read (`docs/courses.md`); its videos and exercises are left to ChessBase |
-| TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | |
+| TRN-08 | Calculation/visualization drills | FR | P4 | UI-01 | Assisted calculation in the Play zone, see [TRN-08 assisted calculation](#trn-08-assisted-calculation) |
 | TRN-09 | Unified spaced-repetition scheduler for all training types | — | P3 | TRN-01, OPEN-08 | |
+
+#### TRN-08 assisted calculation
+
+In the Play zone (Calculate in Modern's panel, and the ribbon's Training page),
+at any position of a game, during it too. Drills with set positions aren't built.
+
+- **The pieces stand still.** Moves of both sides are entered by their two
+  squares, clicked or dragged over; clicking an earlier move and entering
+  another branches off. The last one is an arrow on the board. Until it's
+  scored a move is written as its squares (e2e4), as notation would tell which
+  piece stands there. The game goes on: the clocks run.
+- **Look:** holding the right mouse button (or the Look button) shows the
+  position the line leads to. How often is counted.
+- **Illegal moves are taken without a word** and marked when it's scored;
+  what follows one in its line isn't judged.
+- **Kept** with the game, and saved in it as variations with ?!, ? and !
+  marks, the points and the illegal moves in comments.
+- **Points** as in Fritz 21's Rated Calculation, by what a move loses: the
+  best move 3 (0.10 of tolerance), up to 0.40 → 2, 0.80 → 1, 1.50 → −1, more
+  → −2; a point more for the best answer to a blunder. The good first moves
+  that weren't looked at are listed. In a game against the engine it's
+  scored when the game is over, or on Score now, as it shows the best moves.
+  Starting another game or closing the window while it's being scored keeps
+  the lines but not the score.
+- **Hint:** a good move that isn't entered yet, first the piece.
+- **Minimize** puts a calculation away unscored, to go on with later. It's
+  scored only when the player asks.
+- **Options**, folded behind a button in the panel, both on at first: whether
+  the position can be looked at (right button and Look), and whether Score now
+  is offered before the game is over.
+- **Not there:** judging the final position, and the best move of a piece
+  under the mouse wheel.
 
 #### TRN-03 replay training
 

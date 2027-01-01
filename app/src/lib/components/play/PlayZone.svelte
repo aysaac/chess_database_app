@@ -6,34 +6,42 @@
   import { onMount } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, errorMessage } from "../../api";
-  import { other, paceLabel } from "../../play";
+  import type { IconName } from "../../icons/lucide";
+  import { other, paceLabel, turnOf } from "../../play";
+  import { whiteChance } from "../../stores/analysis.svelte";
   import { notices } from "../../stores/notify.svelte";
   import { play } from "../../stores/play.svelte";
   import { prefs } from "../../stores/prefs.svelte";
   import { beforeClose } from "../../windowClose";
+  import Icon from "../Icon.svelte";
   import Modal from "../Modal.svelte";
   import ClassicPanes from "./ClassicPanes.svelte";
-  import LevelDialog from "./LevelDialog.svelte";
+  import CoachDialog from "./CoachDialog.svelte";
   import ModernPanel from "./ModernPanel.svelte";
-  import NewGameForm from "./NewGameForm.svelte";
   import PlayBoard from "./PlayBoard.svelte";
   import PlayerBar from "./PlayerBar.svelte";
   import PlayRibbon from "./PlayRibbon.svelte";
+  import ZoneDialogs from "./ZoneDialogs.svelte";
 
   const classic = $derived(play.style === "classic");
-  const panes = $derived((play.shows("clocks") && !play.clocksAtBoard) || play.shows("notation") || play.game !== null);
+  // The calculation's panel is one of them, whatever the layout.
+  const panes = $derived(
+    !!play.calc || (play.shows("clocks") && !play.clocksAtBoard) || play.shows("notation") || play.shows("engine") || play.shows("profile"),
+  );
   const bars = $derived(!classic || play.clocksAtBoard);
 
   // The board: the largest square between the player bars (keep in step
   // with the CSS below and PlayerBar's height).
-  const PAD = 12;
-  const BAR = 52 + 6;
+  const PAD = 14;
+  const BAR = 56 + 6;
+  /** Beside the board: the evaluation in Modern, the lamp in Classic. */
+  const SIDE = 26;
   let court: HTMLElement;
   let width = $state(0);
   let height = $state(0);
   let dpr = $state(window.devicePixelRatio || 1);
   const size = $derived.by(() => {
-    const fit = Math.min(width - 2 * PAD, height - 2 * PAD - (bars ? 2 * BAR : 0));
+    const fit = Math.min(width - 2 * SIDE, height - 2 * PAD - (bars ? 2 * BAR : 0));
     // Whole squares in device pixels, as chessground draws them (fitBoard() in App.svelte).
     return Math.max(160, (Math.floor((fit * dpr) / 8) * 8 + 0.5) / dpr);
   });
@@ -75,9 +83,14 @@
     if (play.settingUp || !g) return play.engine ? `New game against ${play.engine.name}` : "New game";
     if (g.outcome) return `Game over: ${g.outcome.result}`;
     if (g.checking) return "The coach looks at your move";
+    if (play.mode !== "play") return `${g.turn === "white" ? "White" : "Black"} to move, ${play.analysing ? "infinite analysis" : "the engine is switched off"}`;
     const mine = g.turn === g.player;
     return `${g.turn === "white" ? "White" : "Black"} to move, ${mine ? "your turn" : `${g.engine} is thinking`}. ${paceLabel(g.pace)}${g.clocks.stopped ? ", stopped" : ""}`;
   });
+
+  const toMove = $derived(turnOf(play.fen));
+  const bar = $derived(!classic && play.analysing && play.shows("bar"));
+  const chance = $derived(play.thoughts?.lines[0] ? whiteChance(play.thoughts.lines[0].eval) : 0.5);
 
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement | null;
@@ -90,15 +103,18 @@
     const actions: Record<string, () => unknown> =
       e.ctrlKey || e.metaKey
         ? {
-            n: () => play.prepare(),
+            n: () => play.another(),
+            s: () => play.inGame && play.game?.moves.length && play.save(),
             f: () => play.flip(),
-            z: () => !play.settingUp && !play.held && play.game?.moves.length && play.takeBack(),
-            y: () => play.open && play.game?.canReplay && play.replay(),
+            z: () => (play.calc ? play.calcUndo() : play.settingUp ? play.stepBack() : play.canTakeBack && play.takeBack()),
+            y: () => play.canReplay && play.replay(),
             f1: () => (play.ribbonOpen = !play.ribbonOpen),
           }
         : {
-            arrowleft: () => play.goTo(play.ply - 1),
-            arrowright: () => play.goTo(play.ply + 1),
+            f3: () => (play.dialog = "engines"),
+            backspace: () => play.calc && play.calcUndo(),
+            arrowleft: () => (play.calc ? play.calcStep(-1) : play.settingUp ? play.stepBack() : play.goTo(play.ply - 1)),
+            arrowright: () => (play.calc ? play.calcStep(1) : play.goTo(play.ply + 1)),
             home: () => play.goTo(0),
             end: () => play.goTo(Infinity),
           };
@@ -111,12 +127,35 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet quick(icon: IconName, label: string, off: boolean, act: () => unknown)}
+  <button aria-label={label} title={label} disabled={off} onclick={act}><Icon name={icon} size={16} /></button>
+{/snippet}
+
 <div class="zone" class:classic style:--board="{size}px">
+  {#if classic}
+    <div class="caption" role="toolbar" aria-label="Quick access">
+      {@render quick("save", "Save (Ctrl+S)", !play.inGame || !play.game?.moves.length, () => play.save())}
+      {@render quick("undo-2", "Take back (Ctrl+Z)", !play.canTakeBack, () => play.takeBack())}
+      {@render quick("redo-2", "Replay move (Ctrl+Y)", !play.canReplay, () => play.replay())}
+      {@render quick("arrow-up-down", "Flip board (Ctrl+F)", false, () => play.flip())}
+      <span>{play.inGame ? `${play.title}${play.game!.loaded ? "" : `, ${paceLabel(play.game!.pace)}`} · ` : ""}Play zone</span>
+    </div>
+  {/if}
   <PlayRibbon />
-  <main class:alone={classic && !panes}>
-    <section class="court board-background" aria-label="Board" bind:this={court}>
+  <main class="layout-{play.layout}" class:alone={classic && !panes}>
+    <section class="court board-background" data-board-background={play.table} data-board-theme={play.squares} aria-label="Board" bind:this={court}>
       {#if bars}<PlayerBar side={other(play.orientation)} clock={play.shows("clocks")} />{/if}
-      <div class="square"><PlayBoard /></div>
+      <div class="square">
+        <PlayBoard />
+        {#if bar}
+          <div class="bar" class:flipped={play.orientation === "black"} role="meter" aria-label="Evaluation" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(chance * 100)}>
+            <i style:height="{chance * 100}%"></i>
+          </div>
+        {/if}
+        {#if classic && !bars}
+          <i class="lamp {toMove}" class:top={toMove !== play.orientation} title="{toMove === 'white' ? 'White' : 'Black'} to move"></i>
+        {/if}
+      </div>
       {#if bars}<PlayerBar side={play.orientation} clock={play.shows("clocks")} />{/if}
     </section>
     {#if !classic}
@@ -140,30 +179,10 @@
       <button class="primary" onclick={() => (unsaved = null)}>Keep the window open</button>
     {/snippet}
   </Modal>
-{:else if play.dialog === "new"}
-  <Modal title="New game" onClose={() => play.back()}>
-    <NewGameForm />
-    {#snippet actions()}
-      <button onclick={() => play.back()}>Cancel</button>
-      <button class="primary" disabled={play.starting || !play.engine} onclick={() => play.begin()}>Start game</button>
-    {/snippet}
-  </Modal>
-{:else if play.dialog === "resign"}
-  <Modal title="Resign" onClose={() => (play.dialog = null)}>
-    <p>Give up this game?</p>
-    {#snippet actions()}
-      <button onclick={() => (play.dialog = null)}>Keep playing</button>
-      <button
-        class="primary"
-        onclick={() => {
-          play.dialog = null;
-          void play.resign();
-        }}>Resign</button
-      >
-    {/snippet}
-  </Modal>
+{:else if classic && play.inGame && play.game?.ask}
+  <CoachDialog />
 {:else if play.dialog}
-  {#key play.dialog}<LevelDialog kind={play.dialog} />{/key}
+  <ZoneDialogs />
 {/if}
 
 <style>
@@ -183,14 +202,92 @@
     min-height: 0;
   }
 
+  .zone.classic {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
   .classic main {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0;
     padding: 0;
   }
 
+  /* The panes get more room than the board. */
+  .classic main.layout-notation,
+  .classic main.layout-engine {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
   .classic main.alone {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .caption {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 8px;
+    background: var(--panel);
+  }
+
+  .caption button {
+    display: flex;
+    padding: 4px 6px;
+  }
+
+  .caption span {
+    flex: 1;
+    overflow: hidden;
+    color: var(--ink-soft);
+    font-size: 13px;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -20px;
+    width: 12px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--eval-black);
+  }
+
+  .bar i {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    background: var(--eval-white);
+    transition: height 0.2s;
+  }
+
+  .bar.flipped i {
+    top: 0;
+    bottom: auto;
+  }
+
+  /* Fritz's lamp: by the side to move. */
+  .lamp {
+    position: absolute;
+    right: -20px;
+    bottom: 0;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--eval-black-ink);
+    background: var(--eval-white);
+  }
+
+  .lamp.top {
+    top: 0;
+    bottom: auto;
+  }
+
+  .lamp.black {
+    background: var(--eval-black);
   }
 
   .court {
@@ -245,12 +342,15 @@
   /* Narrow windows: the panel goes under the board. */
   @container (max-width: 760px) {
     main,
-    .classic main {
+    .classic main,
+    .classic main.layout-notation,
+    .classic main.layout-engine {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 6fr) minmax(0, 5fr);
     }
 
     .classic main.alone {
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr);
     }
   }
