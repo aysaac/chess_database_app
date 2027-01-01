@@ -142,6 +142,9 @@ async function exposeStores() {
     return button;
   };
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { ribbon, ribbonButton });
+  // Assisted analysis (ENG-10).
+  const { assist } = await import("./lib/stores/assist.svelte");
+  Object.assign((window as unknown as { __chessdb: object }).__chessdb, { assist });
   // The Play zone (PLAY-*).
   const { play } = await import("./lib/stores/play.svelte");
   Object.assign((window as unknown as { __chessdb: object }).__chessdb, { play });

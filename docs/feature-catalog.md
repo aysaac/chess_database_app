@@ -221,7 +221,7 @@ Two sides of one program:
 | ENG-07 | Threat display (null-move "what does opponent threaten") | CB+FR | P2 | ENG-01 | Done: "Show threat" in the engine pane (remembered): the opponent's best line after a pass, with its eval, and a dashed arrow on the board; a note instead in check, after mate, or when the opponent would have no move. A threat engine that fails or can't start says so in the pane until "Show threat" is turned off and on. A second engine process, capped (see stack.md) |
 | ENG-08 | Tablebases: local Syzygy probing, online lookup, tablebase panel with DTZ/WDL per move | CB+FR | P2 | CORE-01, NET-07 | |
 | ENG-09 | Bundled engine (Stockfish), auto-download/update | FR | P1 | ENG-01 | Fritz ships its own engine. We ship Stockfish (GPL, run as separate process) |
-| ENG-10 | Assisted analysis: color target squares by eval while dragging a piece | CB | P3 | ENG-02 | Distinctive CB feature |
+| ENG-10 | Assisted analysis: color target squares by eval while dragging a piece | CB | P3 | ENG-02 | First stage done: "Assisted analysis" on the ribbon's Analysis page (on at first, remembered; without an engine it does nothing). The squares of the piece in hand have a rounded outline, as in ChessBase, coloured by what the move loses in winning chances against the best one (-1 to 1, the blunder check's scale): light green under 0.04, yellow-green under 0.1, amber under 0.2, orange under 0.3, red from there; the position's best move is strong green with a thicker line, a mating one black. A short scan scores every move, with or without the engine running; while it runs, its lines count at whatever depth they are, and no other move is put above the last of them. Not in a replay training, nor in the Play zone. Still to do: a deeper search of the piece in hand, the opponent's best reply on the right button, book moves in blue |
 | ENG-11 | Neural engines (Lc0): backend/GPU config, WDL display | CB+FR | P3 | ENG-01 | Mostly falls out of UCI |
 | ENG-12 | Engine vs engine matches & tournaments: pairings, time controls, openings from book/EPD, crosstable, Elo estimate | FR | P3 | ENG-01, IO-07, OPEN-03 | Fritz feature, cutechess-like |
 | ENG-13 | Remote engines (engine over network/SSH; CB "Engine Cloud") | CB | P3 | ENG-01 | |
@@ -429,8 +429,9 @@ the main board, for White, Black or both. The rules are in
   leaves them out. A line that goes on where the game ends becomes a comment,
   so it isn't one more move to guess. Unlike ChessBase it keeps the game's
   own comments, and Undo takes it out.
-- **Not built:** Talk (spoken comments; the user doesn't want it) and
-  Assisted analysis (coloured squares, a feature of its own in ChessBase).
+- **Not built:** Talk (spoken comments; the user doesn't want it).
+  Assisted analysis (ENG-10) is off while a game is trained: it would give
+  the move away.
   A training lasts until its game is closed; it isn't saved.
 
 ### UI — Board & windows

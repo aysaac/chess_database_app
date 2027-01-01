@@ -117,7 +117,7 @@
         "Reference,Plan explorer,Opening tree,White’s dossier,Black’s dossier,Cross-table",
       ],
       analysis: [
-        "Engine,This game,This position,In the background",
+        "Engine,This game,This position,In the background,While you work",
         "Analyze,Show threat,Engines…,Blunder check…,Tablebase,Opening book,Analyse games…",
       ],
       training: ["Play,This game,Hints", "Play zone,Play from here,Replay training,Get a hint,Always give hints"],
