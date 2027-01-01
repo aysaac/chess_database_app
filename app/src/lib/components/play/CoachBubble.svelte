@@ -1,5 +1,6 @@
 <script lang="ts">
   // What the coach asks or says, and how the game ended: the same in both styles.
+  import { signed, SPEED_NAMES } from "../../play";
   import { play } from "../../stores/play.svelte";
 
   const g = $derived(play.game!);
@@ -30,6 +31,12 @@
       {g.outcome.result}, {g.outcome.how}.
       {#if g.savedIn}Saved to {g.savedIn}.{:else if g.saveError}Not saved: {g.saveError}{:else}Saving…{/if}
     </p>
+    {#if g.rated && g.rated.after !== null}
+      <p>Your {SPEED_NAMES[g.rated.speed].toLowerCase()} rating: <b>{g.rated.after}</b> ({signed(g.rated.after - g.rated.rating)})</p>
+      {#if g.rated.error}<p role="alert">It isn’t saved yet: {g.rated.error}. It’s tried again with your next game.</p>{/if}
+    {:else if g.rated}
+      <p>It didn’t count for your rating: both sides have to move first.</p>
+    {/if}
     <div class="actions">
       <button class="primary" onclick={() => play.analyse()}>Analyse in the database app</button>
       {#if play.theme}

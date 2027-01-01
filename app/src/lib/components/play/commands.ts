@@ -70,13 +70,36 @@ function switchTheme() {
 export function fileMenu(): MenuItem[] {
   const none = !play.inGame || !play.game!.moves.length;
   return [
-    { icon: "file-plus", label: "New", run: () => play.another() },
-    { icon: "folder-open", label: "Open…", run: () => play.openFile() },
+    { icon: "file-plus", label: "New", off: play.serious, run: () => play.another() },
+    { icon: "folder-open", label: "Open…", off: play.serious, run: () => play.openFile() },
     { icon: "save", label: "Save", off: none, run: () => play.save() },
     { icon: "save-plus", label: "Save game as…", off: none, run: () => play.saveAs() },
-    { icon: "database", label: "Go to the database app", run: () => play.analyse() },
+    { icon: "database", label: "Go to the database app", off: play.serious, run: () => play.analyse() },
     { icon: "settings-2", label: "Options…", run: opens("options") },
     { icon: "circle-slash", label: "Close", run: () => getCurrentWindow().close() },
+  ];
+}
+
+/** While a rated game goes on there's only this page, as in Fritz (PLAY-06). */
+function ratedPage(): Page[] {
+  const g = play.game!;
+  return [
+    {
+      id: "home",
+      label: "Rated game",
+      groups: [
+        {
+          label: "Game",
+          commands: [
+            g.rated!.canCancel
+              ? button("circle-slash", "Cancel", "Leave the game without a result: it doesn’t count yet", () => play.cancel())
+              : { kind: "resign", label: "Resign" },
+            button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.canOfferDraw }),
+          ],
+        },
+        { label: "Board", commands: [button("arrow-up-down", "Flip board", "Flip board (Ctrl+F)", () => play.flip())] },
+      ],
+    },
   ];
 }
 
@@ -86,7 +109,8 @@ export function pages(): Page[] {
   const inGame = play.inGame;
   const { nags } = play.note;
   const noMove = !inGame || !play.ply;
-  const noHelp = !play.myTurn || play.asking;
+  const noHelp = !play.canAsk;
+  if (play.serious) return ratedPage();
   return [
     {
       id: "home",
@@ -111,7 +135,7 @@ export function pages(): Page[] {
             button("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", () => play.moveNow(), { off: !play.canMoveNow }),
             [
               { kind: "resign", label: "Resign" },
-              button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.against || !g?.started }),
+              button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.canOfferDraw }),
               check("Stop clocks", "Pause the game; a move lets the clocks go on", inGame && !!g?.clocks.stopped, (on) => play.stopClocks(on), !play.against),
             ],
           ],
@@ -238,6 +262,13 @@ export function pages(): Page[] {
       id: "training",
       label: "Training",
       groups: [
+        {
+          label: "Training levels",
+          commands: [
+            button("medal", "Rated game", "A serious game that counts for your rating", () => play.openRated(), { off: !play.canRate }),
+            button("trophy", "Your ratings", "Your rating at each time control, and the games it’s from", opens("ratings")),
+          ],
+        },
         {
           label: "Calculation",
           commands: [button("brain", "Assisted calculation", "Work out lines while the pieces stand still; they’re kept and scored", () => play.calculate(), { off: !play.canCalculate })],

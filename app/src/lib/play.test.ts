@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_CLOCK, calcLines, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, promotes, readPace, spentText, stepMark, stepNote, toggleNag, tryPuzzle } from "./play.ts";
+import { NO_CLOCK, calcLines, captured, clockDifference, clockPace, clockText, lineText, moveRows, paceLabel, pgnDate, promotes, ratingText, readPace, signed, speedOf, spentText, stepMark, stepNote, toggleNag, tryPuzzle } from "./play.ts";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -97,4 +97,19 @@ test("one mark and one evaluation a move", () => {
   assert.deepEqual(toggleNag([1, 14], 2), [2, 14]);
   assert.deepEqual(toggleNag([2, 14], 14), [2]);
   assert.deepEqual(toggleNag([], 18), [18]);
+});
+
+test("a game counts for the time control Rust says (PLAY-06)", () => {
+  const of = (min: number, inc: number) => speedOf(clockPace(min, inc));
+  assert.deepEqual([of(1, 0), of(2, 1), of(3, 0), of(5, 3)], ["bullet", "bullet", "blitz", "blitz"]);
+  assert.deepEqual([of(10, 0), of(15, 10), of(25, 0), of(15, 15)], ["rapid", "rapid", "classical", "classical"]);
+  assert.equal(speedOf(NO_CLOCK), null);
+  const stage = (moves: number | null, min: number) => ({ moves, timeMs: min * 60_000, incMs: 0 });
+  assert.equal(speedOf({ kind: "clock", stages: [stage(20, 2), stage(null, 2)] }), "blitz");
+  assert.equal(speedOf({ kind: "clock", stages: [stage(40, 5), stage(null, 60)] }), "blitz");
+});
+
+test("ratings and what a game did to them", () => {
+  assert.deepEqual([ratingText(1480, false), ratingText(1500, true)], ["1480", "1500?"]);
+  assert.deepEqual([signed(12), signed(-7), signed(0)], ["+12", "−7", "0"]);
 });

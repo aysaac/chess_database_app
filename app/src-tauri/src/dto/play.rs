@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use chess_engine::rating::Speed;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -148,6 +149,112 @@ pub struct PlaySetupDto {
     pub name: String,
     /// Today, as `YYYY.MM.DD`.
     pub date: String,
+    /// It counts for the player's rating (PLAY-06): from the usual position,
+    /// with clocks and an opponent held to a rating, and without any help.
+    #[serde(default)]
+    pub rated: bool,
+    /// The engine takes less of its time.
+    #[serde(default)]
+    pub fast: bool,
+}
+
+/// A time control with a rating of its own (PLAY-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlaySpeedDto {
+    Bullet,
+    Blitz,
+    Rapid,
+    Classical,
+}
+
+impl From<Speed> for PlaySpeedDto {
+    fn from(s: Speed) -> PlaySpeedDto {
+        match s {
+            Speed::Bullet => PlaySpeedDto::Bullet,
+            Speed::Blitz => PlaySpeedDto::Blitz,
+            Speed::Rapid => PlaySpeedDto::Rapid,
+            Speed::Classical => PlaySpeedDto::Classical,
+        }
+    }
+}
+
+/// How a game went for the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PlayScoreDto {
+    Won,
+    Drawn,
+    Lost,
+}
+
+/// A rated game that's over. The file of rated games (`ratings.rs`) is made
+/// of these too, so a new field needs a default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayRatedGameDto {
+    /// `YYYY.MM.DD`.
+    pub date: String,
+    pub speed: PlaySpeedDto,
+    /// As PGN's `TimeControl` has it: "300+3".
+    pub time: String,
+    /// The player had White.
+    pub white: bool,
+    pub opponent: String,
+    pub elo: u16,
+    pub score: PlayScoreDto,
+    /// "by checkmate".
+    pub how: String,
+    /// The player's rating before and after it.
+    pub before: u16,
+    pub after: u16,
+}
+
+/// The player's rating at a time control.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayRatingDto {
+    pub speed: PlaySpeedDto,
+    pub rating: u16,
+    /// From too few games to say much.
+    pub provisional: bool,
+    pub games: u32,
+    pub won: u32,
+    pub drawn: u32,
+    pub lost: u32,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayRatingsDto {
+    /// Every time control, the fastest first.
+    pub speeds: Vec<PlayRatingDto>,
+    /// The last games, the newest first.
+    pub games: Vec<PlayRatedGameDto>,
+}
+
+/// The game on the board counts, or counted, for the player's rating.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayRatedDto {
+    pub speed: PlaySpeedDto,
+    /// The player's rating before it.
+    pub rating: u16,
+    pub provisional: bool,
+    /// The one after it, once it's over; none if it ended before it counted.
+    pub after: Option<u16>,
+    /// That's saved.
+    pub recorded: bool,
+    /// Why it isn't; it's tried again.
+    pub error: Option<String>,
+    /// It can still be left without a result.
+    pub can_cancel: bool,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -403,7 +510,7 @@ pub struct PlayDto {
     pub player: String,
     pub turn: String,
     /// The moves of the side to move, either side's: the player can take
-    /// over the engine's (PLAY-14).
+    /// over the engine's (PLAY-14), but not in a rated game.
     pub dests: HashMap<String, Vec<String>>,
     pub pace: PlayPaceDto,
     pub clocks: PlayClocksDto,
@@ -426,6 +533,8 @@ pub struct PlayDto {
     pub ask: Option<PlayAskDto>,
     pub calculations: Vec<PlayCalculationDto>,
     pub outcome: Option<PlayOutcomeDto>,
+    /// Null: a casual game.
+    pub rated: Option<PlayRatedDto>,
     /// Moves were played here, not only given.
     pub started: bool,
     pub can_replay: bool,

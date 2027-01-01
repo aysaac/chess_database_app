@@ -1,6 +1,6 @@
 //! A deterministic toy UCI engine for tests: a 2-ply material search.
 //!
-//! Options: `MultiPV`, `Hash` (ignored), `UCI_ShowWDL`, `Delay` (ms between
+//! Options: `MultiPV`, `Hash`, `UCI_LimitStrength` and `UCI_Elo` (ignored), `UCI_ShowWDL`, `Delay` (ms between
 //! depths; searches without limits run until `stop`), `CrashOnGo` (exit
 //! without answering).
 //!
@@ -246,6 +246,8 @@ fn main() {
                 out("option name UCI_ShowWDL type check default false");
                 out("option name Delay type spin default 5 min 0 max 100000");
                 out("option name CrashOnGo type check default false");
+                out("option name UCI_LimitStrength type check default false");
+                out("option name UCI_Elo type spin default 1500 min 1000 max 2500");
                 out("option name Clear Hash type button");
                 out("uciok");
             }

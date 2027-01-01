@@ -11,6 +11,7 @@ mod explorer;
 mod lichess;
 mod play;
 mod puzzles;
+mod ratings;
 mod server_login;
 mod settings;
 mod state;
@@ -355,6 +356,8 @@ pub fn run() {
             commands::play::play_replay,
             commands::play::play_move_now,
             commands::play::play_resign,
+            commands::play::play_cancel,
+            commands::play::play_ratings,
             commands::play::play_offer_draw,
             commands::play::play_stop_clocks,
             commands::play::play_coach,

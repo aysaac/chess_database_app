@@ -26,7 +26,7 @@
     {/each}
   </div>
 {:else}
-  <p>The profile fills in as the engine moves.</p>
+  <p>{play.serious ? "Shown once the rated game is over." : "The profile fills in as the engine moves."}</p>
 {/if}
 
 <style>
