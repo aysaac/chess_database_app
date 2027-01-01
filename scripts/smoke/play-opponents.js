@@ -99,6 +99,8 @@
     await play.loadEngine();
     await api.addEngine("__ROOT__/target/debug/fake-uci");
     await play.loadEngine(true);
+    // As if it had no ratings, like Leela and Fritz.
+    play.engines = play.engines.map((e) => (e.isDefault ? e : { ...e, declared: e.declared.filter((o) => o.name !== "UCI_Elo") }));
     expect(play.engine.path.endsWith("fake-uci") && !play.engine.isDefault, "the new engine chosen, not made the default");
     expect(play.eloRange === null && play.hasStyles, "it has no ratings, but several lines");
     await play.beginAgainst(null, null);

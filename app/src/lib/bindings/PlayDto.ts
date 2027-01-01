@@ -9,6 +9,7 @@ import type { PlayMoveDto } from "./PlayMoveDto";
 import type { PlayOpponentDto } from "./PlayOpponentDto";
 import type { PlayOutcomeDto } from "./PlayOutcomeDto";
 import type { PlayPaceDto } from "./PlayPaceDto";
+import type { PlayRatedDto } from "./PlayRatedDto";
 
 /**
  * The game in the Play zone as it stands.
@@ -32,7 +33,7 @@ whiteFirst: boolean, firstNumber: number, moves: Array<PlayMoveDto>,
 player: string, turn: string, 
 /**
  * The moves of the side to move, either side's: the player can take
- * over the engine's (PLAY-14).
+ * over the engine's (PLAY-14), but not in a rated game.
  */
 dests: { [key in string]: Array<string> }, pace: PlayPaceDto, clocks: PlayClocksDto, mode: PlayModeDto, 
 /**
@@ -55,6 +56,10 @@ helper: string, elo: number | null, opponent: PlayOpponentDto | null, coach: boo
  * The coach is looking at the move just made.
  */
 checking: boolean, ask: PlayAskDto | null, calculations: Array<PlayCalculationDto>, outcome: PlayOutcomeDto | null, 
+/**
+ * Null: a casual game.
+ */
+rated: PlayRatedDto | null, 
 /**
  * Moves were played here, not only given.
  */

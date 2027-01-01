@@ -87,14 +87,14 @@
     {:else}
       <div class="body"><NewGameForm /></div>
       <div class="foot">
-        <button class="go" disabled={!play.canBegin} onclick={() => play.begin()}>
-          {play.starting ? "Starting…" : "Play"}
+        <button class="go" disabled={!play.canBegin} onclick={() => (play.rated ? play.beginRated() : play.begin())}>
+          {play.starting ? "Starting…" : play.rated ? "Play rated game" : "Play"}
         </button>
       </div>
     {/if}
   {:else}
     <header>
-      <span>{play.analysing ? "Analysis" : g.loaded ? `${play.title}${g.result ? ` ${g.result}` : ""}` : g.outcome ? "Game over" : play.theme ? "Theme blitz" : paceLabel(g.pace)}</span>
+      <span>{play.analysing ? "Analysis" : g.loaded ? `${play.title}${g.result ? ` ${g.result}` : ""}` : g.outcome ? "Game over" : play.theme ? "Theme blitz" : `${paceLabel(g.pace)}${g.rated ? ", rated" : ""}`}</span>
       {#if play.theme}<button title="Another position or opening, time or side" onclick={() => play.openTheme()}>Change…</button>{/if}
       <MedalMarks medals={g.medals} />
     </header>
@@ -125,13 +125,24 @@
         {@render command("brain", "Calculate", "Work out lines while the pieces stand still", play.canCalculate, () => play.calculate())}
         {@render command("database", "Database app", "Open the game in the database app", true, () => play.analyse())}
       </div>
+    {:else if play.serious}
+      <div class="commands">
+        {@render command("scale", "Draw", "Offer a draw", play.canOfferDraw, () => play.offerDraw())}
+        {#if g.rated?.canCancel}
+          {@render command("circle-slash", "Cancel", "Leave the game without a result: it doesn’t count yet", true, () => play.cancel())}
+        {:else}
+          <ResignButton>
+            {#snippet children(on, ask)}{@render command("flag", "Resign", "Give up this game", on, ask)}{/snippet}
+          </ResignButton>
+        {/if}
+      </div>
     {:else if !g.outcome}
       <div class="commands">
-        {@render command("lightbulb", "Hint", "A piece to look at, then the move", play.myTurn && !play.asking, () => play.hint())}
+        {@render command("lightbulb", "Hint", "A piece to look at, then the move", play.canAsk, () => play.hint())}
         {@render command("brain", "Calculate", "Work out lines while the pieces stand still; the game goes on", play.canCalculate, () => play.calculate())}
         {@render command("undo-2", "Take back", "Take back your last move (Ctrl+Z)", play.canTakeBack, play.takeBack)}
         {@render command("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", play.canMoveNow, () => play.moveNow())}
-        {@render command("scale", "Draw", "Offer a draw", play.against && g.started, () => play.offerDraw())}
+        {@render command("scale", "Draw", "Offer a draw", play.canOfferDraw, () => play.offerDraw())}
         <ResignButton>
           {#snippet children(on, ask)}{@render command("flag", "Resign", "Give up this game", on, ask)}{/snippet}
         </ResignButton>

@@ -48,7 +48,7 @@
   let bookError = $state("");
   $effect(() => {
     const [path, fen] = [play.book, play.fen];
-    if (tab !== "book" || !path) return;
+    if (tab !== "book" || !path || play.serious) return;
     let gone = false;
     api.bookMovesAt(path, fen).then(
       (b) => !gone && ((found = b), (bookError = "")),
@@ -121,7 +121,9 @@
             <p class="soft">Choose something on the Training page.</p>
           {/if}
         {:else if tab === "book"}
-          {#if !play.book}
+          {#if play.serious}
+            <p class="soft">The book is closed during a rated game.</p>
+          {:else if !play.book}
             <p class="soft">No opening book is open.</p>
             <button class="btn" onclick={() => book.openDialog()}>Load book…</button>
           {:else if bookError}
@@ -161,7 +163,7 @@
           </table>
         {:else}
           <div class="title">{play.title}{g.result ? ` ${g.result}` : ""} <MedalMarks medals={g.medals} /></div>
-          <div class="sub">{g.loaded ? [g.details.event, g.details.site].filter((x) => x && x !== "?").join(", ") : paceLabel(g.pace)}</div>
+          <div class="sub">{g.loaded ? [g.details.event, g.details.site].filter((x) => x && x !== "?").join(", ") : `${paceLabel(g.pace)}${g.rated ? ", rated" : ""}`}</div>
           <div class="moves">
             {#if g.intro}<span class="text">{g.intro}{" "}</span>{/if}
             {#each rows as r (r.number)}

@@ -16,6 +16,8 @@
   import LevelDialog from "./LevelDialog.svelte";
   import NewGameForm from "./NewGameForm.svelte";
   import OpponentDialog from "./OpponentDialog.svelte";
+  import RatedDialog from "./RatedDialog.svelte";
+  import RatingsDialog from "./RatingsDialog.svelte";
 
   const close = () => (play.dialog = null);
   let details = $state({ event: "", site: "", round: "" });
@@ -38,13 +40,17 @@
     <NewGameForm board />
     {#snippet actions()}
       <button onclick={() => play.back()}>Cancel</button>
-      <button class="primary" disabled={!play.canBegin} onclick={() => play.begin()}>Start game</button>
+      <button class="primary" disabled={!play.canBegin} onclick={() => (play.rated ? play.beginRated() : play.begin())}>{play.rated ? "Start rated game" : "Start game"}</button>
     {/snippet}
   </Modal>
 {:else if play.dialog === "blitz" || play.dialog === "long" || play.dialog === "time" || play.dialog === "depth"}
   {#key play.dialog}<LevelDialog kind={play.dialog} />{/key}
 {:else if play.dialog === "opponent"}
   <OpponentDialog onClose={close} />
+{:else if play.dialog === "rated"}
+  <RatedDialog />
+{:else if play.dialog === "ratings"}
+  <RatingsDialog />
 {:else if play.dialog === "hint"}
   <HintDialog onClose={close} />
 {:else if play.dialog === "position"}

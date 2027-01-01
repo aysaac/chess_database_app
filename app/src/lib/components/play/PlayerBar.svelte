@@ -1,6 +1,6 @@
 <script lang="ts">
   // A player above or below the board: the name, what they took and their clock.
-  import { captured, clockDifference, clockText, spentText, type Side } from "../../play";
+  import { captured, clockDifference, clockText, ratingText, spentText, type Side } from "../../play";
   import { play } from "../../stores/play.svelte";
   import PlayerFace from "./PlayerFace.svelte";
 
@@ -8,8 +8,10 @@
 
   const g = $derived(play.inGame ? play.game! : null);
   const me = $derived(play.isMe(side));
-  const opponent = $derived(g ? g.opponent : play.opponent);
-  const elo = $derived(g ? g.elo : play.elo);
+  const opponent = $derived(g ? g.opponent : play.nextOpponent);
+  const elo = $derived(g ? g.elo : play.rated ? play.ratedElo : play.elo);
+  /** The player's own, in a rated game. */
+  const rating = $derived(g ? g.rated : play.rated ? play.myRating : null);
   const took = $derived(g ? captured(g.startFen, play.fen, side) : null);
   const ms = $derived(clock && !(play.inGame && play.analysing) ? play.clock(side) : null);
   const on = $derived(!!g && play.playing && g.turn === side);
@@ -23,7 +25,7 @@
   <div class="who">
     <div class="name">
       <b>{play.who(side)}</b>
-      {#if !me && !g?.loaded}<span class="soft">{elo ?? "full strength"}</span>{/if}
+      {#if me && rating}<span class="soft">{ratingText(rating.rating, rating.provisional)}</span>{:else if !me && !g?.loaded}<span class="soft">{elo ?? "full strength"}</span>{/if}
     </div>
     {#if took?.pieces.length && play.shows("captured")}
       <div class="took">

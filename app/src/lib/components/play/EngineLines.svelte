@@ -8,7 +8,9 @@
   const analysing = $derived(play.analysing);
 </script>
 
-{#if play.inGame && play.mode === "off"}
+{#if play.serious}
+  <p class="soft">What the engine thinks is hidden until the rated game is over.</p>
+{:else if play.inGame && play.mode === "off"}
   <p class="soft">The engine is switched off.</p>
 {:else if t?.error}
   <p role="alert">{t.error}</p>

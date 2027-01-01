@@ -5,22 +5,30 @@
   import { play } from "../../stores/play.svelte";
   import PlayerFace from "./PlayerFace.svelte";
 
-  let { value = $bindable(), large = false }: { value: PlayOpponentDto | null; large?: boolean } = $props();
+  let {
+    value = $bindable(),
+    large = false,
+    styles = true,
+  }: { value: PlayOpponentDto | null; large?: boolean; /** Not for a rated game (PLAY-06), only the engine. */ styles?: boolean } = $props();
   const group = $props.id();
   /** The engine without a style: "Stockfish", "Lc0". */
   const plain = $derived(play.engine?.name.split(" ")[0] || opponentOf(null).name);
 </script>
 
-<div class="grid" class:large role="radiogroup" aria-label="Opponent">
-  {#each OPPONENTS as o (o.id)}
-    <label title={o.id && !play.hasStyles ? `${play.engine?.name ?? "The engine"} can’t show the lines a style chooses from` : o.says}>
-      <input type="radio" name={group} checked={value === o.id} disabled={!!o.id && !play.hasStyles} onchange={() => (value = o.id)} />
-      <PlayerFace opponent={o.id} size={large ? 60 : 34} />
-      <span>{o.id ? o.name : plain}</span>
-    </label>
-  {/each}
-</div>
-<p class:large>{opponentOf(value).says}</p>
+{#if styles}
+  <div class="grid" class:large role="radiogroup" aria-label="Opponent">
+    {#each OPPONENTS as o (o.id)}
+      <label title={o.id && !play.hasStyles ? `${play.engine?.name ?? "The engine"} can’t show the lines a style chooses from` : o.says}>
+        <input type="radio" name={group} checked={value === o.id} disabled={!!o.id && !play.hasStyles} onchange={() => (value = o.id)} />
+        <PlayerFace opponent={o.id} size={large ? 60 : 34} />
+        <span>{o.id ? o.name : plain}</span>
+      </label>
+    {/each}
+  </div>
+  <p class:large>{opponentOf(value).says}</p>
+{:else}
+  <p>A rated game is against the engine itself: a playing style would change its strength.</p>
+{/if}
 <div class="engine">
   <label for="{group}-engine">Engine</label>
   <select

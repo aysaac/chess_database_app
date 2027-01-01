@@ -18,6 +18,8 @@ import type { PlayModeDto } from "../bindings/PlayModeDto";
 import type { PlayNoteDto } from "../bindings/PlayNoteDto";
 import type { PlayOpponentDto } from "../bindings/PlayOpponentDto";
 import type { PlayPaceDto } from "../bindings/PlayPaceDto";
+import type { PlayRatingDto } from "../bindings/PlayRatingDto";
+import type { PlayRatingsDto } from "../bindings/PlayRatingsDto";
 import type { PlaySetupDto } from "../bindings/PlaySetupDto";
 import type { PlaySourceDto } from "../bindings/PlaySourceDto";
 import type { PlayStartDto } from "../bindings/PlayStartDto";
@@ -29,6 +31,7 @@ import {
   pgnDate,
   promotes,
   readPace,
+  speedOf,
   START_DESTS,
   START_FEN,
   toggleNag,
@@ -43,7 +46,8 @@ export type PlayStyle = "modern" | "classic";
 export type PlayColour = Side | "random";
 export type PlayDialog =
   | "new" | "opponent" | "blitz" | "long" | "time" | "depth" | "hint" | "position" | "theme" | "details" | "book"
-  | "text-before" | "text-after" | "engines" | "add-engine" | "options" | "about" | "build-book";
+  | "text-before" | "text-after" | "engines" | "add-engine" | "options" | "about" | "build-book"
+  | "rated" | "ratings";
 /** Dialogs that belong to the game going on: its clocks don't wait for them. */
 const IN_GAME: PlayDialog[] = ["hint"];
 
@@ -119,6 +123,12 @@ class PlayStore {
   chooseEngine(id: string | null) {
     prefs.set("playEngine", id ?? "");
   }
+
+  /** The player's ratings (PLAY-06); null until they're read. */
+  ratings = $state.raw<PlayRatingsDto | null>(null);
+  ratingsError = $state("");
+  /** The game that was cancelled: an event about it can still be on its way. */
+  #gone: number | null = null;
 
   /** When `game` came, by the page's clock, and that clock now. */
   #came = 0;
@@ -241,6 +251,10 @@ class PlayStore {
   set opponent(o: PlayOpponentDto | null) {
     prefs.set("playOpponent", o ?? "");
   }
+  /** Who the game set up is against: a rated one is against the engine itself. */
+  get nextOpponent(): PlayOpponentDto | null {
+    return this.rated ? null : this.opponent;
+  }
   /** Whether the engine shows enough lines for a style to choose from, as `shows_lines` in play.rs. */
   get hasStyles(): boolean {
     const lines = this.engine?.declared.find((o) => o.name.toLowerCase() === "multipv");
@@ -249,9 +263,99 @@ class PlayStore {
   /** Who the engine plays as in this game or the one set up: "Attacker", "Stockfish 19". */
   get foe(): string {
     const g = this.settingUp ? null : this.game;
-    const style = g ? g.opponent : this.opponent;
+    const style = g ? g.opponent : this.nextOpponent;
     return style ? opponentOf(style).name : ((g ? g.engine : this.engine?.name) ?? "No engine");
   }
+  // ---- rated games (PLAY-06) ---------------------------------------------------
+
+  /** The engine can be held to a rating, so a game against it can be rated. */
+  get canRate(): boolean {
+    return !!this.eloRange;
+  }
+  /** The next game counts: it needs clocks and the usual position, and isn't for practice. */
+  get rated(): boolean {
+    // Classic's own New game is casual: there it's chosen in the dialog.
+    const asked = this.style === "modern" ? this.settingUp : this.dialog === "new" || this.#under === "new";
+    return asked && prefs.get("playRated", false) && this.canRate && !this.start && this.pace.kind === "clock" && !this.settingTheme;
+  }
+  set rated(on: boolean) {
+    prefs.set("playRated", on);
+    if (!on) return;
+    if (this.start) this.resetStart();
+    this.#needClock();
+  }
+  /** The times being chosen are a rated game's. */
+  get settingRated(): boolean {
+    return this.rated || this.#under === "rated";
+  }
+  #needClock() {
+    if (this.pace.kind !== "clock") this.pace = clockPace(5, 0);
+  }
+  /** The opponent's rating in a rated game, which full strength isn't. */
+  get ratedElo(): number | null {
+    return this.elo ?? this.eloRange?.max ?? null;
+  }
+  /** In a rated game, the engine takes less of its time. */
+  get fast(): boolean {
+    return prefs.get("playFast", true);
+  }
+  set fast(on: boolean) {
+    prefs.set("playFast", on);
+  }
+  /** The player's rating at the time set. */
+  get myRating(): PlayRatingDto | null {
+    const speed = speedOf(this.pace);
+    return this.ratings?.speeds.find((s) => s.speed === speed) ?? null;
+  }
+  /** A rated game is going on: no help, and nothing else until it's over. */
+  get serious(): boolean {
+    return !!this.game?.rated && !this.game.outcome;
+  }
+  /** Says so, when something would leave it. */
+  #finishFirst(): boolean {
+    if (this.serious) notices.show("Finish your rated game first, or resign it.", "error");
+    return this.serious;
+  }
+  async loadRatings() {
+    try {
+      this.ratings = await api.playRatings();
+      this.ratingsError = "";
+    } catch (e) {
+      this.ratingsError = errorMessage(e);
+    }
+  }
+  /** The Rated game command: Classic's dialog, or Modern's setup with Rated chosen. */
+  openRated() {
+    if (this.#finishFirst()) return;
+    if (this.style === "modern") {
+      this.prepare();
+      this.rated = true;
+    } else {
+      this.#needClock();
+      this.dialog = "rated";
+    }
+  }
+  async beginRated(colour: PlayColour = this.colour) {
+    const mine = colour !== "random" ? colour : Math.random() < 0.5 ? "white" : "black";
+    const setup = { ...this.#setup(mine), elo: this.ratedElo, opponent: null, coach: false, rated: true, fast: this.fast };
+    if (await this.#begin(setup)) this.theme = null;
+  }
+  /** Leaves a rated game that doesn't count yet. */
+  async cancel() {
+    const g = this.game;
+    if (!g) return;
+    try {
+      await api.playCancel();
+    } catch (e) {
+      return notices.error(e);
+    }
+    this.#gone = g.game;
+    this.game = this.at = this.dialog = null;
+    this.setup = true;
+    this.tab = "play";
+    this.#face();
+  }
+
   get coach(): boolean {
     return prefs.get("playCoach", true);
   }
@@ -328,10 +432,10 @@ class PlayStore {
     return this.against && this.game?.turn === this.game?.player;
   }
   get canMoveNow(): boolean {
-    return this.settingUp ? this.canBegin && !this.dialog : this.against;
+    return this.settingUp ? this.canBegin && !this.dialog && !this.rated : this.against && !this.serious;
   }
   get canTakeBack(): boolean {
-    return this.inGame && !this.held && !this.calc && !!this.game?.moves.length;
+    return this.inGame && !this.held && !this.calc && !this.serious && !!this.game?.moves.length;
   }
   /** The lines being calculated (TRN-08). */
   get calc(): PlayCalculationDto | null {
@@ -352,7 +456,11 @@ class PlayStore {
     prefs.set("playCalcScoreInGame", on);
   }
   get canCalculate(): boolean {
-    return this.inGame && !this.held && !this.calc && !!this.engine;
+    return this.inGame && !this.held && !this.calc && !this.serious && !!this.engine;
+  }
+  /** A hint, a suggestion or the threat can be asked for. */
+  get canAsk(): boolean {
+    return this.myTurn && !this.asking && !this.serious;
   }
   get canReplay(): boolean {
     return this.open && !!this.game?.canReplay;
@@ -451,7 +559,7 @@ class PlayStore {
       $effect(() => {
         const g = this.game;
         if (!g || g.outcome || this.starting) return;
-        if (g.mode !== "play") return;
+        if (g.mode !== "play" || g.rated) return; // a rated game waits for nobody
         const covered = !this.inGame || (!!this.dialog && !IN_GAME.includes(this.dialog));
         if (covered && g.clocks.running && !this.held) {
           this.#paused = g.game;
@@ -480,6 +588,7 @@ class PlayStore {
         this.orientation = g.player as Side;
         this.setup = false;
       }
+      void this.loadRatings();
       await this.#takeStart();
       await this.loadEngine();
     })();
@@ -510,6 +619,7 @@ class PlayStore {
 
   /** Sets up a new game, from `start` if given. The one going on stays until it starts. */
   prepare(start: PlayStartDto | null = null) {
+    if (this.#finishFirst()) return;
     if (this.inGame) this.#facing = this.orientation;
     this.theme = null;
     this.start = start;
@@ -599,7 +709,8 @@ class PlayStore {
   #take(g: PlayDto) {
     const old = this.game;
     // Answers and events can overtake each other.
-    if (old && g.seq < old.seq) return;
+    if (g.game === this.#gone || (old && g.seq < old.seq)) return;
+    if (g.rated?.recorded && !(old?.game === g.game && old.rated?.recorded)) void this.loadRatings();
     if (g.game !== old?.game || g.loaded || old.loaded || g.mode !== "play") this.#side = g.player;
     else if (g.player !== this.#side && !g.ask && !g.checking) {
       this.#side = g.player;
@@ -641,10 +752,11 @@ class PlayStore {
     return true;
   }
   #setup(mine: Side): PlaySetupDto {
-    return { start: null, white: mine === "white", pace: this.pace, elo: this.elo, engine: this.engine?.id ?? null, opponent: this.opponent, bonusMs: 0, ...this.#about() };
+    return { start: null, white: mine === "white", pace: this.pace, elo: this.elo, engine: this.engine?.id ?? null, opponent: this.opponent, bonusMs: 0, rated: false, fast: false, ...this.#about() };
   }
   /** Another game at once, against someone else: with the same colour, or as it's set up. */
   beginAgainst(opponent: PlayOpponentDto | null, elo: number | null) {
+    if (this.#finishFirst()) return;
     // What this engine can't do stays as it was, for one that can.
     if (this.hasStyles) this.opponent = opponent;
     if (this.eloRange) this.elo = elo;
@@ -655,6 +767,7 @@ class PlayStore {
   }
   /** Another game as this one, as New game does in Fritz: at once, with the other colour. Modern sets it up. */
   another() {
+    if (this.#finishFirst()) return;
     const [g, theme] = [this.game, this.theme];
     if (theme) {
       const side = !g || g.loaded ? turnOf(theme.start.position) : theme.change ? other(g.player as Side) : (g.player as Side);
@@ -670,6 +783,7 @@ class PlayStore {
   }
   /** Theme blitz's setup, from its own start, the position shown or the start being chosen. */
   openTheme() {
+    if (this.#finishFirst()) return;
     const g = this.inGame ? this.game! : null;
     if (g) this.#facing = this.orientation;
     const start = this.theme?.start ?? (g ? null : this.start);
@@ -707,8 +821,10 @@ class PlayStore {
     if (!g) return;
     // After a reload of the page, how it began is read off the game.
     const start = g.startFen === START_FEN ? null : { fen: g.startFen, moves: [], position: g.startFen, title: "", dests: {} };
-    const same = this.#begun ?? { start, pace: g.pace, elo: g.elo, engine: this.engine?.id ?? null, opponent: g.opponent, bonusMs: 0 };
-    return this.#begin({ ...same, white: g.player !== "white", ...this.#about() });
+    const same = this.#begun ?? { start, pace: g.pace, elo: g.elo, engine: this.engine?.id ?? null, opponent: g.opponent, bonusMs: 0, rated: !!g.rated, fast: !!g.rated && this.fast };
+    // A rated game that was taken back went on as a casual one.
+    const rated = !!g.rated;
+    return this.#begin({ ...same, rated, fast: rated && same.fast, opponent: rated ? null : same.opponent, white: g.player !== "white", ...this.#about() });
   }
   #about() {
     return { coach: this.coach, name: this.name.trim() || "You", date: pgnDate(new Date()) };
@@ -755,7 +871,17 @@ class PlayStore {
     else this.redraw++;
   }
   answer = (keep: boolean) => this.#do(() => api.playAnswer(keep));
-  takeBack = () => this.#do(api.playTakeBack);
+  takeBack = async () => {
+    const rated = !!this.game?.rated;
+    await this.#do(api.playTakeBack);
+    // What's played on from a rated game is casual, so the coach is back.
+    if (rated && this.game && !this.game.rated && this.coach) await this.#do(() => api.playCoach(true));
+  };
+  /** In a rated game only on the player's turn. */
+  get canOfferDraw(): boolean {
+    const g = this.game;
+    return this.against && !!g?.started && (!this.serious || g.turn === g.player);
+  }
   replay = () => this.#do(api.playReplay);
   resign = () => this.#do(api.playResign);
   stopClocks = (stop: boolean) => this.#do(() => api.playStopClocks(stop));
@@ -973,6 +1099,7 @@ class PlayStore {
 
   /** Puts a game on the board to look at. */
   async load(source: PlaySourceDto) {
+    if (this.#finishFirst()) return;
     if (this.starting) return;
     this.starting = true;
     try {
@@ -1035,6 +1162,7 @@ class PlayStore {
   }
   /** A new game from a position that was set up: the one being set up, or another. */
   async useFen(fen: string) {
+    if (this.#finishFirst()) return;
     try {
       const { start } = await api.playLine(fen, []);
       if (!this.dialog && !(this.style === "modern" && this.settingUp)) return this.prepare(start.fen ? start : null);
@@ -1067,6 +1195,7 @@ class PlayStore {
   }
   /** To the database app: with the game, if there is one, at the move looked at. */
   async analyse(task: EditorTaskDto | null = null) {
+    if (this.#finishFirst()) return;
     try {
       const g = this.inGame ? this.game : null;
       if (g?.moves.length) await api.playOpenGame(task === "blunderCheck" ? null : this.ply, task);

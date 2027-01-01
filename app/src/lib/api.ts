@@ -28,6 +28,7 @@ import type { PuzzleDto } from "./bindings/PuzzleDto";
 import type { EditorTaskDto } from "./bindings/EditorTaskDto";
 import type { EditorGameDto } from "./bindings/EditorGameDto";
 import type { PlayHintDto } from "./bindings/PlayHintDto";
+import type { PlayRatingsDto } from "./bindings/PlayRatingsDto";
 import type { PlaySetupDto } from "./bindings/PlaySetupDto";
 import type { PlayLineDto } from "./bindings/PlayLineDto";
 import type { PlayOpeningDto } from "./bindings/PlayOpeningDto";
@@ -560,6 +561,10 @@ export const api = {
   playReplay: () => invoke<PlayDto>("play_replay"),
   playMoveNow: () => invoke<PlayDto>("play_move_now"),
   playResign: () => invoke<PlayDto>("play_resign"),
+  /** Leaves a rated game that doesn't count yet, without a result. */
+  playCancel: () => invoke<void>("play_cancel"),
+  /** The player's ratings and last rated games (PLAY-06). */
+  playRatings: () => invoke<PlayRatingsDto>("play_ratings"),
   /** Whether the engine agreed, and the game after that. */
   playOfferDraw: () => invoke<[boolean, PlayDto]>("play_offer_draw"),
   playStopClocks: (stop: boolean) => invoke<PlayDto>("play_stop_clocks", { stop }),

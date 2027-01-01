@@ -3,6 +3,7 @@ import type { PlayOpponentDto } from "./bindings/PlayOpponentDto";
 import type { PlayMoveDto } from "./bindings/PlayMoveDto";
 import type { PlayStepDto } from "./bindings/PlayStepDto";
 import type { PlayPaceDto } from "./bindings/PlayPaceDto";
+import type { PlaySpeedDto } from "./bindings/PlaySpeedDto";
 
 export type Side = "white" | "black";
 export const other = (side: Side): Side => (side === "white" ? "black" : "white");
@@ -88,6 +89,27 @@ export function paceLabel(pace: PlayPaceDto): string {
     .join(" + ");
 }
 const NO_CLOCK_MS = 1000;
+
+export const SPEED_NAMES: Record<PlaySpeedDto, string> = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical" };
+
+/** The time control a game counts for (PLAY-06), by the time for 40 moves; `Speed::of` in Rust decides. */
+export function speedOf(pace: PlayPaceDto): PlaySpeedDto | null {
+  if (pace.kind !== "clock") return null;
+  let [ms, left] = [0, 40];
+  for (const s of pace.stages) {
+    const moves = Math.min(s.moves ?? left, left);
+    ms += s.timeMs + moves * s.incMs;
+    left -= moves;
+    if (!left) break;
+  }
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 180 ? "bullet" : seconds < 480 ? "blitz" : seconds < 1500 ? "rapid" : "classical";
+}
+
+/** "1480", or "1480?" from few games. */
+export const ratingText = (rating: number, provisional: boolean) => `${rating}${provisional ? "?" : ""}`;
+/** "+12", "−7" or "0". */
+export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 
 /** What a clock shows: "1:05:09", "4:59", and tenths under ten seconds. */
 export function clockText(ms: number): string {

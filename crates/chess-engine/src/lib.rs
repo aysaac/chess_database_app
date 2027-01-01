@@ -11,6 +11,7 @@ mod analysis;
 pub mod calculation;
 mod engine;
 pub mod play;
+pub mod rating;
 pub mod review;
 pub mod style;
 pub mod threat;

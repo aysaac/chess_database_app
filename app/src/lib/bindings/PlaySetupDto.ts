@@ -39,4 +39,13 @@ name: string,
 /**
  * Today, as `YYYY.MM.DD`.
  */
-date: string, };
+date: string, 
+/**
+ * It counts for the player's rating (PLAY-06): from the usual position,
+ * with clocks and an opponent held to a rating, without a playing style or any help.
+ */
+rated: boolean, 
+/**
+ * The engine takes less of its time.
+ */
+fast: boolean, };
