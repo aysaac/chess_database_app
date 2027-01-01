@@ -155,7 +155,13 @@ impl Calc {
             let mv = match s.validity {
                 Validity::Legal(mv) => mv,
                 Validity::Illegal => {
-                    add_comment(game, node, &format!("Calculated, but illegal: {}", meant(s)));
+                    // Only the score tells.
+                    let text = if self.stage == Stage::Scored {
+                        format!("Calculated, but illegal: {}", meant(s))
+                    } else {
+                        format!("Calculated: {}", squares(s))
+                    };
+                    add_comment(game, node, &text);
                     continue;
                 }
                 Validity::Unknown => continue,
@@ -201,8 +207,12 @@ impl Calc {
                     (false, 0) => format!("{number}..."),
                     (false, _) => String::new(),
                 };
-                let illegal = self.tree.step(id).is_some_and(|s| s.validity == Validity::Illegal);
-                format!("{number}{}{}", self.tree.text(id, true), if illegal { " (illegal)" } else { "" })
+                let step = self.tree.step(id).expect("a step of the line");
+                if self.stage != Stage::Scored {
+                    return format!("{number}{}", squares(step));
+                }
+                let illegal = if step.validity == Validity::Illegal { " (illegal)" } else { "" };
+                format!("{number}{}{illegal}", self.tree.text(id, true))
             });
             let line = words.collect::<Vec<_>>().join(" ");
             (!line.is_empty()).then_some(line)
@@ -345,6 +355,8 @@ impl Zone {
             if from != to {
                 calc.at = calc.tree.enter(calc.at, from, to, promotion);
                 calc.error = None;
+                // So it's saved if the game goes before it's done.
+                c.note_calculations();
             }
             Ok(false)
         })?;
@@ -375,6 +387,7 @@ impl Zone {
                 calc.tree.delete(calc.at);
                 calc.at = parent;
                 calc.error = None;
+                c.note_calculations();
             }
             Ok(())
         })?;
@@ -504,8 +517,12 @@ impl Zone {
             Ok(look) => calc.tree.looked(at, look),
             Err(e) => {
                 (calc.stage, calc.error) = (Stage::Stored, Some(e.message));
+                let save = state.current.as_ref().is_some_and(|c| c.renoted && c.saved_at().is_some());
                 drop(state);
                 self.tell();
+                if save {
+                    self.save_soon();
+                }
             }
         }
         true

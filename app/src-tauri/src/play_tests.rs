@@ -647,6 +647,11 @@ fn calculations_are_kept_scored_and_saved() {
     let done = r.zone.calc_done(false).unwrap();
     let c = &done.calculations[0];
     assert!(!c.open && !c.scoring && !c.scored && c.peeks == 1, "it waits for the end");
+    let pgn = chess_core::pgn::write_game(&r.zone.game().unwrap());
+    assert!(
+        pgn.contains("d5d8") && !pgn.contains("illegal") && !pgn.contains("Qd5"),
+        "nor in its PGN: {pgn}"
+    );
     // Played, and the game given up: now it's scored.
     r.play("d1d2");
     r.zone.resign().unwrap();
@@ -668,6 +673,16 @@ fn calculations_are_kept_scored_and_saved() {
     assert!(line.contains("( { Calculated: ") || line.contains("({Calculated: "), "{line}");
     assert!(line.contains("1. Qd2") && line.contains("exd5") && line.contains("but illegal: d8"), "{line}");
     assert_eq!(r.saved(), 1);
+    // Entered after that, and the game left without Done: kept too.
+    r.zone.calculate(Some(1)).unwrap();
+    calc("h1h8");
+    r.start(slow(setup(true)));
+    let until = Instant::now() + Duration::from_secs(10);
+    let kept = || chess_core::pgn::write_game(r.saved.lock().unwrap().last().unwrap()).contains("h1h8");
+    while !kept() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(kept());
 }
 
 #[test]

@@ -937,6 +937,8 @@ impl Zone {
                 state.current = Some(c);
                 drop(state);
                 self.watch_clocks(id);
+                // Scoring stopped when the game was gone.
+                self.score_soon();
                 self.tell();
             }
         }

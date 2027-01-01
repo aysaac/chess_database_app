@@ -24,8 +24,9 @@
   import ZoneDialogs from "./ZoneDialogs.svelte";
 
   const classic = $derived(play.style === "classic");
+  // The calculation's panel is one of them, whatever the layout.
   const panes = $derived(
-    (play.shows("clocks") && !play.clocksAtBoard) || play.shows("notation") || play.shows("engine") || play.shows("profile"),
+    !!play.calc || (play.shows("clocks") && !play.clocksAtBoard) || play.shows("notation") || play.shows("engine") || play.shows("profile"),
   );
   const bars = $derived(!classic || play.clocksAtBoard);
 

@@ -19,6 +19,8 @@
     cg = Chessground(el, {
       animation: { enabled: true, duration: 160 },
       premovable: { enabled: false },
+      // Or a board redrawn while calculating, which doesn't draw, has the webview's menu.
+      disableContextMenu: true,
       movable: { free: false, events: { after: (orig, dest) => void play.move(orig, dest) } },
     });
     const resize = new ResizeObserver(() => cg?.redrawAll());

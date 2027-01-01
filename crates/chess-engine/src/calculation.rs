@@ -12,7 +12,7 @@
 
 use chess_core::notation::{san, uci};
 use chess_core::position::find_move;
-use chess_core::shakmaty::{Board, Chess, Move, Piece, Position, Role, Square};
+use chess_core::shakmaty::{Board, Chess, File, Move, Piece, Position, Rank, Role, Square};
 
 use crate::Score;
 
@@ -208,6 +208,12 @@ impl Calculation {
         let parent = &self.steps[at];
         let text = imagined(&parent.board, from, to, promotion);
         let legal = parent.position.as_ref().and_then(|p| find_move(p, from, to, promotion));
+        // Castling has two ways to be entered: to the king's square and the rook's.
+        if let Some(mv) = legal
+            && let Some((id, _)) = self.children(at).find(|(_, s)| s.validity == Validity::Legal(mv))
+        {
+            return id;
+        }
         let (validity, position, board) = match (&parent.position, legal) {
             (Some(pos), Some(mv)) => {
                 let mut after = pos.clone();
@@ -216,11 +222,7 @@ impl Calculation {
                 (Validity::Legal(mv), Some(after), board)
             }
             (known, _) => {
-                let mut board = parent.board.clone();
-                if let Some(piece) = board.remove_piece_at(from) {
-                    let role = promotion.unwrap_or(piece.role);
-                    board.set_piece_at(to, Piece { role, ..piece });
-                }
+                let board = imagine(&parent.board, from, to, promotion);
                 (if known.is_some() { Validity::Illegal } else { Validity::Unknown }, None, board)
             }
         };
@@ -364,6 +366,35 @@ fn imagined(board: &Board, from: Square, to: Square, promotion: Option<Role>) ->
     }
 }
 
+/// The pieces after a move that isn't known to be legal. Castling and en
+/// passant are carried out as in a legal line, or the board would tell.
+fn imagine(board: &Board, from: Square, to: Square, promotion: Option<Role>) -> Board {
+    let mut board = board.clone();
+    let Some(piece) = board.remove_piece_at(from) else { return board };
+    let files = i32::from(to.file()) - i32::from(from.file());
+    let same_rank = from.rank() == to.rank();
+    if piece.role == Role::King && files.abs() == 2 && same_rank {
+        let (corner, beside) = if files > 0 { (File::H, File::F) } else { (File::A, File::D) };
+        let corner = Square::from_coords(corner, from.rank());
+        let rook = Piece { role: Role::Rook, color: piece.color };
+        if from.file() == File::E && board.piece_at(corner) == Some(rook) {
+            board.discard_piece_at(corner);
+            board.set_piece_at(Square::from_coords(beside, from.rank()), rook);
+        }
+    }
+    if piece.role == Role::Pawn && files.abs() == 1 && board.piece_at(to).is_none() {
+        let passed = Square::from_coords(to.file(), from.rank());
+        let fifth = if piece.color.is_white() { Rank::Fifth } else { Rank::Fourth };
+        if from.rank() == fifth
+            && board.piece_at(passed) == Some(Piece { role: Role::Pawn, color: !piece.color })
+        {
+            board.discard_piece_at(passed);
+        }
+    }
+    board.set_piece_at(to, Piece { role: promotion.unwrap_or(piece.role), ..piece });
+    board
+}
+
 /// The move's squares, which say nothing about what stands there: "e2e4".
 pub fn squares(step: &Step) -> String {
     let promotion = step.promotion.map(|r| r.char().to_string()).unwrap_or_default();
@@ -419,6 +450,19 @@ mod tests {
         assert_eq!(enter(&mut c, 0, "e2e4"), e4, "the same move again");
         c.delete(e5);
         assert_eq!(c.steps().map(|(id, _)| id).collect::<Vec<_>>(), [e4, gone, twice]);
+    }
+
+    #[test]
+    fn castling_and_en_passant_are_imagined_whole() {
+        let fen = "r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq d6 0 1";
+        let mut c = Calculation::new(position::from_fen(fen).unwrap());
+        assert_eq!(enter(&mut c, 0, "e1g1"), enter(&mut c, 0, "e1h1"), "one castling");
+        let illegal = enter(&mut c, 0, "a1b8");
+        let castled = enter(&mut c, illegal, "e8c8");
+        assert_eq!(c.step(castled).unwrap().validity, Validity::Unknown);
+        assert_eq!(c.placement(castled), "1Rkr3r/8/8/3pP3/8/8/8/4K2R");
+        let taken = enter(&mut c, castled, "e5d6");
+        assert_eq!(c.placement(taken), "1Rkr3r/8/3P4/8/8/8/8/4K2R");
     }
 
     #[test]

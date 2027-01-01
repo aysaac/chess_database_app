@@ -29,6 +29,10 @@
       class="yes"
       aria-label="Yes, resign"
       title="Yes, resign"
+      onkeydown={(e) => {
+        // Enter still held from Resign isn't an answer.
+        if (e.repeat) e.preventDefault();
+      }}
       {@attach (b) => b.focus({ preventScroll: true })}
       onclick={() => {
         asked = null;
