@@ -231,7 +231,25 @@
     await shot("p04j-calc-minimized");
     await click("Continue");
     await until(() => play.calc?.steps.length === 3, "gone on with");
+    // Its options: folded at first, both on.
+    const box = (t) => $(`.calc [role='checkbox'][aria-label='${t}']`);
+    expect(!box("Look at the position") && byText("Look", $(".calc")), "the options folded, Look there");
+    await click("Calculation options");
+    expect(box("Look at the position").ariaChecked === "true" && box("Score during the game").ariaChecked === "true", "both on");
+    box("Look at the position").click();
+    box("Score during the game").click();
+    await wait(200);
+    expect(play.calc.at && !byText("Look", $(".calc")), "no Look");
+    pointer("pointerdown", "e4", 2);
+    await wait(300);
+    expect(!play.peeking && drawn() === calcAt && play.calc.peeks === 1, "nor by the right button");
+    pointer("pointerup", "e4", 2);
+    square();
+    await shot("p04j-calc-options");
     await click("Done");
+    expect($(".results") && !byText("Score now"), "no score during the game");
+    play.calcLook = play.calcScoreInGame = true;
+    await wait(200);
     expect(!play.calc && g().calculations.length === 1 && !g().calculations[0].scored, "kept, and not scored during the game");
     expect($(".results").innerText.includes("Not scored yet"), "which it says");
     square();

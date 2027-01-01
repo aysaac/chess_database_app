@@ -2,10 +2,12 @@
   // Calculating (TRN-08): the pieces stand still, the moves come here.
   import { play } from "../../stores/play.svelte";
   import Icon from "../Icon.svelte";
+  import RibbonCheck from "../RibbonCheck.svelte";
   import CalcLines from "./CalcLines.svelte";
 
   const calc = $derived(play.calc!);
   let list = $state<HTMLElement>();
+  let options = $state(false);
   $effect(() => {
     void calc.at;
     list?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
@@ -21,14 +23,21 @@
   <h2>
     <Icon name="brain" size={18} /><span>Assisted calculation</span>
     <button class="small" title="Put it away without scoring it, to go on with later" onclick={() => play.calcDone(true)}>Minimize</button>
+    <button class="small gear" aria-label="Calculation options" title="Options" aria-expanded={options} onclick={() => (options = !options)}><Icon name="settings-2" size={16} /></button>
   </h2>
+  {#if options}
+    <div class="options" role="group" aria-label="Calculation options">
+      <RibbonCheck label="Look at the position" title="Hold the right mouse button, or Look, to see the position your line leads to" checked={play.calcLook} onchange={(on) => (play.calcLook = on)} />
+      <RibbonCheck label="Score during the game" title="Offer Score now before the game is over; it shows the best moves" checked={play.calcScoreInGame} onchange={(on) => (play.calcScoreInGame = on)} />
+    </div>
+  {/if}
   <p>
     {#if calc.steps.length}
       Enter the next move, or click a move to branch off from it.
     {:else}
       The pieces stand still. Enter moves for both sides by their two squares.
     {/if}
-    Hold the right mouse button to see the position.
+    {#if play.calcLook}Hold the right mouse button to see the position.{/if}
   </p>
   <div class="scroll" bind:this={list}>
     {#if calc.steps.length}
@@ -40,16 +49,18 @@
   <div class="actions">
     <button disabled={!calc.at} title="Take this move out, with what follows it (Backspace)" onclick={() => play.calcUndo()}>Undo</button>
     <button disabled={play.asking} title="A good move you haven't entered here: first the piece, then the move" onclick={() => play.calcHint()}>Hint</button>
-    <button
-      disabled={!calc.at}
-      title="Hold to see the position your line leads to (or the right mouse button on the board)"
-      onpointerdown={() => play.peek(true)}
-      onpointerup={() => play.peek(false)}
-      onpointerleave={() => play.peek(false)}
-      onkeydown={(e) => hold(e, true)}
-      onkeyup={(e) => hold(e, false)}
-      onblur={() => play.peek(false)}>Look</button
-    >
+    {#if play.calcLook}
+      <button
+        disabled={!calc.at}
+        title="Hold to see the position your line leads to (or the right mouse button on the board)"
+        onpointerdown={() => play.peek(true)}
+        onpointerup={() => play.peek(false)}
+        onpointerleave={() => play.peek(false)}
+        onkeydown={(e) => hold(e, true)}
+        onkeyup={(e) => hold(e, false)}
+        onblur={() => play.peek(false)}>Look</button
+      >
+    {/if}
     <button class="primary" title="Keep these lines with the game" onclick={() => play.calcDone()}>Done</button>
   </div>
 </section>
@@ -87,6 +98,24 @@
     font-weight: 400;
   }
 
+  .gear {
+    display: grid;
+    place-items: center;
+    padding: 3px 6px;
+  }
+
+  .gear[aria-expanded="true"] {
+    background: var(--felt-soft);
+  }
+
+  .options {
+    display: grid;
+    justify-items: start;
+    padding: 4px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+  }
+
   p {
     color: var(--ink-soft);
     font-size: 13px;
@@ -121,7 +150,8 @@
 
   .actions {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
     gap: 6px;
   }
 

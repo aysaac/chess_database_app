@@ -40,7 +40,7 @@
           {/if}
           <div class="actions">
             {#if c.minimized}<button disabled={!play.canCalculate} onclick={() => play.calcResume(c.ply)}>Continue</button>{/if}
-            {#if !c.scored && !c.scoring}<button onclick={() => play.calcScore(c.id)}>Score now</button>{/if}
+            {#if !c.scored && !c.scoring && (!live || play.calcScoreInGame)}<button onclick={() => play.calcScore(c.id)}>Score now</button>{/if}
             <button onclick={() => play.calcDelete(c.id)}>Delete</button>
           </div>
         </div>

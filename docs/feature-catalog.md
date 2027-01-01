@@ -358,6 +358,9 @@ at any position of a game, during it too. Drills with set positions aren't built
 - **Hint:** a good move that isn't entered yet, first the piece.
 - **Minimize** puts a calculation away unscored, to go on with later. It's
   scored only when the player asks.
+- **Options**, folded behind a button in the panel, both on at first: whether
+  the position can be looked at (right button and Look), and whether Score now
+  is offered before the game is over.
 - **Not there:** judging the final position, and the best move of a piece
   under the mouse wheel.
 

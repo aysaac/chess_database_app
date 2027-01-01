@@ -308,6 +308,20 @@ class PlayStore {
   get calc(): PlayCalculationDto | null {
     return (this.inGame && this.game!.calculations.find((c) => c.open)) || null;
   }
+  /** Its options: a look at the position, and Score now before the game is over. */
+  get calcLook(): boolean {
+    return prefs.get("playCalcLook", true);
+  }
+  set calcLook(on: boolean) {
+    if (!on) this.peeking = false;
+    prefs.set("playCalcLook", on);
+  }
+  get calcScoreInGame(): boolean {
+    return prefs.get("playCalcScoreInGame", true);
+  }
+  set calcScoreInGame(on: boolean) {
+    prefs.set("playCalcScoreInGame", on);
+  }
   get canCalculate(): boolean {
     return this.inGame && !this.held && !this.calc && !!this.engine;
   }
@@ -856,7 +870,7 @@ class PlayStore {
   calcDelete = (id: number) => this.#do(() => api.playCalcDelete(id));
   /** Shows the position the line leads to, for as long as it's held. */
   peek(on: boolean) {
-    const looks = on && !!this.calc?.at;
+    const looks = on && this.calcLook && !!this.calc?.at;
     if (looks && !this.peeking) void this.#do(api.playCalcPeek);
     this.peeking = looks;
   }
