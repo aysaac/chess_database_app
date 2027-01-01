@@ -578,7 +578,9 @@ class PlayStore {
       this.message = "";
       this.#hint = null;
       this.at = null;
-      this.promotion = null;
+      // A calculated promotion is still to be chosen when the engine moves.
+      const calc = g.game === old?.game ? this.calc?.id : undefined;
+      if (!g.calculations.some((c) => c.open && c.id === calc)) this.promotion = null;
     }
     if (g.game !== old?.game || g.mode !== old.mode) this.#lines = null;
     this.#came = this.#now = performance.now();

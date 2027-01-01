@@ -248,6 +248,14 @@
     await shot("p04j-calc-options");
     await click("Done");
     expect($(".results") && !byText("Score now"), "no score during the game");
+    // Its row folds the lines, and opens them with the board at their position.
+    play.goTo(1);
+    $(".results .row").click();
+    await wait(200);
+    expect(!$(".results .body") && play.ply === 1, "folded, the board left alone");
+    $(".results .row").click();
+    await wait(200);
+    expect($(".results .body") && play.ply === g().calculations[0].ply, "opened at its position");
     play.calcLook = play.calcScoreInGame = true;
     await wait(200);
     expect(!play.calc && g().calculations.length === 1 && !g().calculations[0].scored, "kept, and not scored during the game");
@@ -268,6 +276,12 @@
     await until(() => $(".panes .calc") && play.calc.ply === 1, "Classic's panel, at an earlier move");
     await play.calcMove("a7", "a6");
     await shot("p04l-calc-classic");
+    const layout = ["clocks", "notation", "engine", "profile"].map((p) => [p, play.shows(p)]);
+    for (const [p] of layout) play.show(p, false);
+    await wait(300);
+    expect($(".calc") && byText("Done", $(".calc")), "the calculation's panel with every pane closed");
+    for (const [p, on] of layout) play.show(p, on);
+    await wait(200);
     await click("Done");
     await shot("p04m-calc-classic-kept");
     await play.calcDelete(g().calculations.at(-1).id);

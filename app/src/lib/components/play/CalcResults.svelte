@@ -13,6 +13,12 @@
     const ply = c.ply + (g.whiteFirst ? 0 : 1);
     return `Move ${g.firstNumber + Math.floor(ply / 2)}, ${ply % 2 ? "Black" : "White"}`;
   }
+  /** Opens its lines, with the board at their position, or folds them. */
+  function toggle(c: PlayCalculationDto) {
+    const opening = shown !== c.id;
+    chosen = opening ? c.id : -1;
+    if (opening) play.goTo(c.ply);
+  }
   const live = $derived(!g.outcome && play.mode === "play");
 </script>
 
@@ -20,7 +26,7 @@
   <section class="results" aria-label="Calculations">
     <h3>Calculations</h3>
     {#each kept as c (c.id)}
-      <button class="row" aria-expanded={shown === c.id} onclick={() => ((chosen = shown === c.id ? -1 : c.id), shown !== c.id && play.goTo(c.ply))}>
+      <button class="row" aria-expanded={shown === c.id} onclick={() => toggle(c)}>
         <span>{where(c)}</span>
         <b>{c.scored ? `${c.points} of ${c.most} points` : c.scoring ? "Scoring…" : c.minimized ? "Minimized" : "Not scored yet"}</b>
       </button>
