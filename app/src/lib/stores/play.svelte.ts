@@ -40,10 +40,10 @@ import { prefs } from "./prefs.svelte";
 export type PlayStyle = "modern" | "classic";
 export type PlayColour = Side | "random";
 export type PlayDialog =
-  | "new" | "blitz" | "long" | "time" | "depth" | "resign" | "hint" | "position" | "theme" | "details" | "book"
+  | "new" | "blitz" | "long" | "time" | "depth" | "hint" | "position" | "theme" | "details" | "book"
   | "text-before" | "text-after" | "engines" | "add-engine" | "options" | "about" | "build-book";
 /** Dialogs that belong to the game going on: its clocks don't wait for them. */
-const IN_GAME: PlayDialog[] = ["resign", "hint"];
+const IN_GAME: PlayDialog[] = ["hint"];
 
 /** What can be shown or not, and whether it is at first. */
 const SHOWN = {

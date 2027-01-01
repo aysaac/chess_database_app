@@ -12,6 +12,7 @@
   import CoachBubble from "./CoachBubble.svelte";
   import EngineLines from "./EngineLines.svelte";
   import NewGameForm from "./NewGameForm.svelte";
+  import ResignButton from "./ResignButton.svelte";
 
   const TABS = [
     { id: "play", label: "Play", icon: "swords" },
@@ -131,7 +132,9 @@
         {@render command("undo-2", "Take back", "Take back your last move (Ctrl+Z)", play.canTakeBack, play.takeBack)}
         {@render command("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", play.canMoveNow, () => play.moveNow())}
         {@render command("scale", "Draw", "Offer a draw", play.against && g.started, () => play.offerDraw())}
-        {@render command("flag", "Resign", "Give up this game", play.against && g.started, () => (play.dialog = "resign"))}
+        <ResignButton>
+          {#snippet children(on, ask)}{@render command("flag", "Resign", "Give up this game", on, ask)}{/snippet}
+        </ResignButton>
       </div>
     {/if}
     {/if}

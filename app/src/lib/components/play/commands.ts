@@ -17,7 +17,8 @@ export type Command =
   | { kind: "button"; icon: IconName; label: string; title: string; run: () => unknown; off?: boolean; on?: boolean }
   | { kind: "check"; label: string; title: string; on: boolean; run: (on: boolean) => unknown; off?: boolean }
   | { kind: "menu"; icon: IconName; label: string; title: string; items: MenuItem[]; off?: boolean }
-  | { kind: "gallery"; icon: IconName; label: string; title: string; what: "squares" | "table" };
+  | { kind: "gallery"; icon: IconName; label: string; title: string; what: "squares" | "table" }
+  | { kind: "resign"; label: string };
 /** Large commands stand alone; a list is a column of small ones. */
 export type Group = { label: string; commands: (Command | Command[])[] };
 export type Page = { id: string; label: string; groups: Group[] };
@@ -109,7 +110,7 @@ export function pages(): Page[] {
             button("redo-2", "Replay move", "Play the moves taken back again (Ctrl+Y)", () => play.replay(), { off: !play.canReplay }),
             button("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", () => play.moveNow(), { off: !play.canMoveNow }),
             [
-              button("flag", "Resign", "Give up this game", opens("resign"), { off: !play.against || !g?.started }),
+              { kind: "resign", label: "Resign" },
               button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.against || !g?.started }),
               check("Stop clocks", "Pause the game; a move lets the clocks go on", inGame && !!g?.clocks.stopped, (on) => play.stopClocks(on), !play.against),
             ],

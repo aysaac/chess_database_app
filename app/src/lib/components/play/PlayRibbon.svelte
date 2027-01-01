@@ -9,6 +9,7 @@
   import RibbonCheck from "../RibbonCheck.svelte";
   import RibbonDropdown from "../RibbonDropdown.svelte";
   import SwatchPicker from "../SwatchPicker.svelte";
+  import ResignButton from "./ResignButton.svelte";
   import { fileMenu, pages, type Command, type MenuItem } from "./commands";
 
   let page = $state("home");
@@ -77,6 +78,23 @@
         {/if}
       </div>
     </RibbonDropdown>
+  {:else if c.kind === "resign"}
+    <ResignButton ribbon>
+      {#snippet children(on, ask)}
+        <RibbonButton
+          {size}
+          icon="flag"
+          label={c.label}
+          title="Give up this game"
+          disabled={!on}
+          onclick={(e) => {
+            // The page stays open for the answer.
+            e.stopPropagation();
+            ask();
+          }}
+        />
+      {/snippet}
+    </ResignButton>
   {:else}
     <RibbonButton {size} icon={c.icon} label={c.label} title={c.title} disabled={c.off} aria-pressed={c.on} onclick={() => c.run()} />
   {/if}

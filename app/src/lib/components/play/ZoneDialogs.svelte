@@ -40,20 +40,6 @@
       <button class="primary" disabled={!play.canBegin} onclick={() => play.begin()}>Start game</button>
     {/snippet}
   </Modal>
-{:else if play.dialog === "resign"}
-  <Modal title="Resign" onClose={close}>
-    <p>Give up this game?</p>
-    {#snippet actions()}
-      <button onclick={close}>Keep playing</button>
-      <button
-        class="primary"
-        onclick={() => {
-          close();
-          void play.resign();
-        }}>Resign</button
-      >
-    {/snippet}
-  </Modal>
 {:else if play.dialog === "blitz" || play.dialog === "long" || play.dialog === "time" || play.dialog === "depth"}
   {#key play.dialog}<LevelDialog kind={play.dialog} />{/key}
 {:else if play.dialog === "hint"}

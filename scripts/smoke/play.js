@@ -383,7 +383,16 @@
     expect(!g().ask, "Bc4 isn't a mistake");
     await until(() => g().turn === "white", "White's turn", 20000);
     await click("Resign");
-    await click("Resign", $("[aria-modal='true']"));
+    nothingOpen();
+    await shot("p06-resign");
+    await click("Keep playing");
+    expect(!byText("Yes, resign") && !g().outcome, "the cross goes on with the game");
+    await click("Resign");
+    await until(() => !byText("Yes, resign"), "the question gone by itself", 5000);
+    expect(!g().outcome, "still playing");
+    square();
+    await click("Resign");
+    await click("Yes, resign");
     await until(() => g().outcome && g().savedIn, "a saved game");
     expect(g().outcome.won === false && $(".bubble").innerText.includes("You lost"), "lost");
     square();
@@ -527,7 +536,11 @@
 
     // ---- The game played goes to the database app (PLAY-11).
     await until(() => g().turn === "white", "White's turn", 20000);
-    await play.resign();
+    // Resigning from the folded ribbon: its page stays open for the answer.
+    await click("Home", $(".tablist"));
+    await click("Resign", $(".ribbon"));
+    await shot("p18-resign-ribbon");
+    await click("Yes, resign", $(".ribbon"));
     await until(() => g().savedIn, "saved");
     await prefs.flush();
     await click("Analyse in the database app");
