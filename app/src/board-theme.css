@@ -31,28 +31,33 @@
 }
 
 /* Assisted analysis (ENG-10): the squares the piece in hand can go to, by
-   how good the move is. Only the colour is set, over the dots above. The
-   best move in the position also has a ring, and a mate a heavy one, for
-   those who can't tell the colours apart. */
+   how good the move is. As in ChessBase, a rounded outline just inside the
+   square, which stays clear. The position's best move has the strong green
+   to itself, and a thicker line for those who can't tell the colours apart. */
 .chessboard.cg-wrap {
-  --assist-mate: #9a5bd6;
-  --assist-great: #1c8a3c;
-  --assist-good: #8cc63f;
-  --assist-inaccuracy: #f2d21b;
-  --assist-mistake: #ee8420;
-  --assist-blunder: #cf2b22;
-  --assist-ring: #ffffff;
+  --assist-mate: #111111;
+  --assist-best: #1fb530;
+  --assist-great: #93d650;
+  --assist-good: #d3e03c;
+  --assist-inaccuracy: #e3b233;
+  --assist-mistake: #f07a1c;
+  --assist-blunder: #f0281c;
 }
 
-/* Three times over: the capture ring's rule above is more specific than one
-   class, and its `background` clears the colour. */
-.chessboard.cg-wrap cg-board square.assist.assist.assist {
-  background-color: color-mix(in srgb, var(--assist) 78%, transparent);
+/* The outline replaces the dots and the capture ring. */
+.chessboard.cg-wrap cg-board square.assist.move-dest.move-dest {
+  background-image: none;
+  container-type: size;
 }
 
-.chessboard.cg-wrap cg-board square.assist-mate {
-  --assist: var(--assist-mate);
-  box-shadow: inset 0 0 0 5px var(--assist-ring);
+/* Sized by the square (cqw), so it looks the same on a small board. */
+.chessboard.cg-wrap cg-board square.assist::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: max(2px, 3.5cqw) solid var(--assist);
+  border-radius: 25%;
 }
 
 .chessboard.cg-wrap cg-board square.assist-great {
@@ -75,8 +80,16 @@
   --assist: var(--assist-blunder);
 }
 
-.chessboard.cg-wrap cg-board square.assist-best:not(.assist-mate) {
-  box-shadow: inset 0 0 0 3px var(--assist-ring);
+.chessboard.cg-wrap cg-board square.assist-best {
+  --assist: var(--assist-best);
+}
+
+.chessboard.cg-wrap cg-board square.assist-best::after {
+  border-width: max(3px, 5cqw);
+}
+
+.chessboard.cg-wrap cg-board square.assist-mate {
+  --assist: var(--assist-mate);
 }
 
 .chessboard.cg-wrap cg-board square.check {

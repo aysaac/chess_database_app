@@ -450,7 +450,7 @@
   <div class="col">
     <RibbonCheck
       label="Assisted analysis"
-      title="Colour the squares a picked-up piece can go to: green for good moves, yellow and orange for weaker ones, red for blunders"
+      title="Outline the squares a picked-up piece can go to: green for good moves, yellow and orange for weaker ones, red for blunders"
       checked={assist.on}
       disabled={training.active}
       onchange={(on) => (assist.on = on)}

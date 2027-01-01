@@ -62,9 +62,13 @@
         [...s.classList].filter((c) => c.startsWith("assist-")).map((c) => c.slice(7)).join(" "),
       ]),
     );
-  /** The colour a square is painted in, not only its class. */
-  const painted = (key) =>
-    getComputedStyle([...document.querySelectorAll(".board-square cg-board square.assist")].find((s) => s.cgKey === key && s.style.display !== "none")).backgroundColor;
+  /** The colour of a square's outline as painted, not only its class. */
+  const square = (key) =>
+    [...document.querySelectorAll(".board-square cg-board square.assist")].find((s) => s.cgKey === key && s.style.display !== "none");
+  const painted = (key) => {
+    const line = getComputedStyle(square(key), "::after");
+    return parseFloat(line.borderTopWidth) >= 2 ? line.borderTopColor : "transparent";
+  };
   const selected = () => [...document.querySelectorAll(".board-square cg-board square.selected")].find((s) => s.style.display !== "none")?.cgKey;
   const keys = () => Object.keys(colours()).sort().join(" ");
   const scanned = (n) => until(() => assist.moves.size === n, `${n} moves scored, got ${assist.moves.size}`);
@@ -107,6 +111,8 @@
     // f7, h7 and e5 are captures, whose squares have a style of their own.
     const clear = Object.keys(colours()).filter((k) => /^rgba\(0, 0, 0, 0\)$|^transparent$/.test(painted(k)));
     expect(clear.length === 0, "every square painted, not " + clear);
+    const filled = Object.keys(colours()).filter((k) => getComputedStyle(square(k)).backgroundImage !== "none");
+    expect(filled.length === 0, "only outlines, no dots or capture rings on " + filled);
     expect(painted("f7") !== painted("h7") && painted("h7") === painted("g4"), "a mate unlike a blunder, captures like other moves");
     await log("queen: " + JSON.stringify(colours()));
     appearance.theme = "dark";
