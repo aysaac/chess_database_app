@@ -36,7 +36,11 @@
         step={STEP}
         value={play.elo ?? top}
         aria-label="Opponent’s rating"
-        oninput={(e) => (play.elo = e.currentTarget.valueAsNumber >= top ? null : e.currentTarget.valueAsNumber)}
+        oninput={(e) => {
+          // It stops at the last whole step, which may be short of the top.
+          const elo = e.currentTarget.valueAsNumber;
+          play.elo = elo + STEP > top ? null : elo;
+        }}
       />
     {:else if play.engine}
       <p class="soft">{play.engine.name} can’t play weaker than it is.</p>

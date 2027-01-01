@@ -199,15 +199,18 @@ struct Ended {
     player: Color,
     /// In the queue.
     record: u64,
-    /// What it counted for, while it's taken back.
-    rated: Option<Rated>,
+    /// What it counted for and its event, while it's taken back.
+    rated: Option<(Rated, String)>,
 }
 
-/// What couldn't be saved, and why.
-#[derive(Default)]
-struct NotSaved {
+/// How saving went.
+struct Tried {
+    /// Why a game couldn't be saved.
     game: Option<String>,
+    /// Why a rating couldn't.
     rating: Option<String>,
+    /// Where games were, by their records.
+    homes: Vec<(u64, GameHome)>,
 }
 
 /// A game to save.
@@ -283,10 +286,14 @@ impl State {
         {
             c.unsaved = false;
             // The very game that was rated.
-            if let Some(mut rated) = e.rated.take() {
-                rated.recorded = !self.results.iter().any(|(id, _)| *id == c.id);
+            if let Some((mut rated, event)) = e.rated.take() {
+                if rated.after.is_some() && !self.results.iter().any(|(id, _)| *id == c.id) {
+                    (rated.recorded, rated.error) = (true, None);
+                }
                 c.rated = Some(rated);
-                c.details.event = RATED_EVENT.into();
+                if c.details.event == EVENT {
+                    c.details.event = event;
+                }
             }
             return;
         }
@@ -960,19 +967,25 @@ impl Zone {
         let coach = self.coach.lock().expect("coach lock").take();
         drop((player, coach));
         self.end_analysis();
-        let why = match self.save_queue() {
-            NotSaved { game: None, rating: None } => return Ok(()),
-            NotSaved { game: Some(why), .. } => format!("The game couldn’t be saved to Played games: {why}"),
-            NotSaved { rating: Some(why), .. } => {
-                format!("The result of your rated game couldn’t be saved: {why}")
-            }
+        let tried = self.save_queue();
+        let why = match (&tried.game, &tried.rating) {
+            (None, None) => return Ok(()),
+            (Some(why), _) => format!("The game couldn’t be saved to Played games: {why}"),
+            (None, Some(why)) => format!("The result of your rated game couldn’t be saved: {why}"),
         };
         if let Some(mut c) = left {
             let mut state = self.lock();
             let waits = state.results.iter().any(|(id, _)| *id == c.id);
             if let Some(r) = c.rated.as_mut().filter(|r| r.after.is_some()) {
                 r.recorded = !waits;
-                r.error = waits.then(|| why.clone());
+                r.error = tried.rating.filter(|_| waits);
+            }
+            // Only the rating may have failed: the next save replaces this one.
+            let home = |record| tried.homes.iter().find(|(r, _)| Some(*r) == record).map(|(_, h)| h.clone());
+            if !c.game.is_over() {
+                c.home = home(record).or(c.home);
+            } else if let Some(home) = home(c.ending.as_ref().map(|e| e.record)) {
+                c.saved = Some(home);
             }
             // Not if another window started one meanwhile.
             if state.current.is_none() {
@@ -1126,11 +1139,12 @@ impl Zone {
                 c.unsaved = false;
                 // Its result stands; what's played on from here doesn't count.
                 if let Some(rated) = c.rated.take() {
+                    let event = c.details.event.clone();
                     if c.details.event == RATED_EVENT {
                         c.details.event = EVENT.into();
                     }
                     if let Some(e) = c.ending.as_mut() {
-                        e.rated = Some(rated);
+                        e.rated = Some((rated, event));
                     }
                 }
                 if c.source.is_none() {
@@ -1667,9 +1681,10 @@ impl Zone {
 
     /// Saves the games in the queue, each tried once, and the ratings; why one
     /// failed, if any did (blocking).
-    fn save_queue(&self) -> NotSaved {
+    fn save_queue(&self) -> Tried {
         let _saving = self.saving.lock().expect("saving lock");
         let mut failed = None;
+        let mut homes = Vec::new();
         let mut last = 0;
         loop {
             let next = {
@@ -1688,6 +1703,7 @@ impl Zone {
             let ended = |c: &Current| c.ending.as_ref().is_some_and(|e| e.record == record);
             match saved {
                 Ok(home) => {
+                    homes.push((record, home.clone()));
                     if let Some(c) = current {
                         c.save_error = None;
                         if ended(c) {
@@ -1714,7 +1730,7 @@ impl Zone {
         if failed.is_none() {
             failed = self.save_notes();
         }
-        NotSaved { game: failed, rating: self.save_ratings() }
+        Tried { game: failed, rating: self.save_ratings(), homes }
     }
 
     /// Saves the results of rated games, with `saving` held; why one
