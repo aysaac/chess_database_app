@@ -96,6 +96,7 @@ import type { SearchStartDto } from "./bindings/SearchStartDto";
 import type { ShapeDto } from "./bindings/ShapeDto";
 import type { SortSpecDto } from "./bindings/SortSpecDto";
 import type { StepDto } from "./bindings/StepDto";
+import type { MoveScoresDto } from "./bindings/MoveScoresDto";
 import type { ThreatDto } from "./bindings/ThreatDto";
 import type { TopGameDto } from "./bindings/TopGameDto";
 import type { TreeDto } from "./bindings/TreeDto";
@@ -362,6 +363,9 @@ export const api = {
   setAnalysisLines: (multipv: number) => invoke<AnalysisStatusDto>("set_analysis_lines", { multipv }),
   /** Turns the threat search (ENG-07) of the running analysis on or off. */
   setAnalysisThreat: (on: boolean) => invoke<AnalysisStatusDto>("set_analysis_threat", { on }),
+  /** Scores every move on the session's board (ENG-10); they come to `onMoveScores`. */
+  scanMoves: (session: number) => invoke<void>("scan_moves", { session }),
+  stopMoveScan: () => invoke<void>("stop_move_scan"),
   addEngineLine: (session: number, moves: string[], comment: string | null, goto: boolean) =>
     invoke<GameViewDto>("add_engine_line", { session, moves, comment, goto }),
   blunderCheck: (session: number, engine: string | null, movetimeMs: number) =>
@@ -579,6 +583,11 @@ export function onAnalysis(cb: (update: AnalysisDto) => void): Promise<UnlistenF
 /** The opponent's threat in the analysed position (ENG-07). */
 export function onThreat(cb: (threat: ThreatDto) => void): Promise<UnlistenFn> {
   return listen<ThreatDto>("threat", (e) => cb(e.payload));
+}
+
+/** The scores of a position's moves (ENG-10). */
+export function onMoveScores(cb: (scores: MoveScoresDto) => void): Promise<UnlistenFn> {
+  return listen<MoveScoresDto>("move-scores", (e) => cb(e.payload));
 }
 
 export function onJob(cb: (job: JobDto) => void): Promise<UnlistenFn> {

@@ -41,7 +41,7 @@ use chess_engine::{
 };
 use tauri::{AppHandle, Emitter};
 
-use crate::dto::{AnalysisDto, EvalDto, NoThreatDto, PvLineDto, PvMoveDto, ThreatDto};
+use crate::dto::{AnalysisDto, EvalDto, MoveScoresDto, NoThreatDto, PvLineDto, PvMoveDto, ThreatDto};
 use crate::settings::EngineConfig;
 use crate::state::Session;
 
@@ -49,6 +49,8 @@ use crate::state::Session;
 pub const ANALYSIS_EVENT: &str = "analysis";
 /// Event carrying a [`ThreatDto`] (ENG-07).
 pub const THREAT_EVENT: &str = "threat";
+/// Event carrying a [`MoveScoresDto`] (ENG-10).
+pub const MOVE_SCORES_EVENT: &str = "move-scores";
 /// Longest principal variation sent to the frontend, in plies.
 const MAX_PV: usize = 24;
 /// Longest threat line sent to the frontend, in plies.
@@ -75,6 +77,7 @@ pub struct Events(Arc<dyn Fn(EngineEvent) + Send + Sync>);
 pub enum EngineEvent {
     Analysis(AnalysisDto),
     Threat(ThreatDto),
+    MoveScores(MoveScoresDto),
 }
 
 impl Events {
@@ -88,6 +91,7 @@ impl Events {
             let sent = match event {
                 EngineEvent::Analysis(dto) => app.emit(ANALYSIS_EVENT, dto),
                 EngineEvent::Threat(dto) => app.emit(THREAT_EVENT, dto),
+                EngineEvent::MoveScores(dto) => app.emit(MOVE_SCORES_EVENT, dto),
             };
             if let Err(e) = sent {
                 log::warn!("failed to emit an engine event: {e}");
@@ -101,6 +105,10 @@ impl Events {
 
     fn threat(&self, dto: ThreatDto) {
         (self.0)(EngineEvent::Threat(dto));
+    }
+
+    pub(crate) fn move_scores(&self, dto: MoveScoresDto) {
+        (self.0)(EngineEvent::MoveScores(dto));
     }
 }
 
@@ -161,6 +169,20 @@ pub fn usable_options(config: &EngineConfig) -> Vec<(String, String)> {
         })
         .cloned()
         .collect()
+}
+
+/// The position on `session`'s board as an engine is given it, with the
+/// moves before it.
+pub fn search_position(session: &Session) -> SearchPosition {
+    let game = session.editor.game();
+    SearchPosition {
+        fen: game.setup.as_ref().map(position::to_fen),
+        moves: game
+            .path(session.editor.cursor())
+            .iter()
+            .map(|&n| uci(game.node(n).mv.expect("non-root node has a move")))
+            .collect(),
+    }
 }
 
 #[derive(Clone)]
@@ -369,14 +391,7 @@ impl Analysis {
         }
         let game = session.editor.game();
         let cursor = session.editor.cursor();
-        let request = SearchPosition {
-            fen: game.setup.as_ref().map(position::to_fen),
-            moves: game
-                .path(cursor)
-                .iter()
-                .map(|&n| uci(game.node(n).mv.expect("non-root node has a move")))
-                .collect(),
-        };
+        let request = search_position(session);
         let moved = self.sent.as_ref() != Some(&request);
         let mut slot = self.threat.lock().expect("threat slot lock");
         // A threat search that failed has said so, to the session it

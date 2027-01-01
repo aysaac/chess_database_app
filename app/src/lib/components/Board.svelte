@@ -6,7 +6,9 @@
   import type { Key } from "@lichess-org/chessground/types";
   import type { NotationMoveDto } from "../bindings/NotationMoveDto";
   import type { ShapeDto } from "../bindings/ShapeDto";
+  import { squareClasses } from "../assist";
   import { analysis } from "../stores/analysis.svelte";
+  import { assist } from "../stores/assist.svelte";
   import { board as boardPrefs } from "../stores/board.svelte";
   import { game } from "../stores/game.svelte";
   import { training } from "../stores/training.svelte";
@@ -17,7 +19,9 @@
   const THREAT_BRUSH: DrawBrush = { key: "threat", color: "#a23a2c", opacity: 0.9, lineWidth: 13 };
 
   let el: HTMLDivElement;
-  let cg: Api | undefined = $state();
+  // Raw: a deep $state keeps its own copy of what's read from `cg.state`, which
+  // chessground changes underneath.
+  let cg: Api | undefined = $state.raw();
 
   function toDests(dests: { [key in string]?: string[] }): Map<Key, Key[]> {
     const map = new Map<Key, Key[]>();
@@ -56,6 +60,8 @@
           ),
       },
     });
+    // For smoke drivers, which can't pick up a piece otherwise (scripts/smoke/README.md).
+    if (import.meta.env.DEV) Object.assign(window, { __board: cg });
     const resize = new ResizeObserver(() => cg?.redrawAll());
     resize.observe(el);
     return () => {
@@ -130,6 +136,37 @@
     cg.redrawAll();
   });
 
+  /** The picked-up or clicked piece's square. */
+  let held: Key | undefined = $state();
+
+  // chessground says when a square is clicked, not when a piece is let go or
+  // put down, so its state is read after each press and release (its own
+  // listeners are on the board and the document, before the window's).
+  const readHeld = () => (held = cg?.state.selected);
+  const pickUp = () => {
+    if (readHeld()) assist.pickedUp();
+  };
+  let coloured = false;
+
+  // Assisted analysis (ENG-10): the squares the piece in hand can go to,
+  // coloured by how good the move is, and updated while it's held.
+  $effect(() => {
+    const moves = assist.moves;
+    const view = game.view;
+    void game.boardVersion;
+    if (!cg) return;
+    // A new position can put the piece down.
+    void held;
+    const from = cg.state.selected;
+    const dests = (from && view?.dests[from]) || [];
+    const king = !!from && cg.state.pieces.get(from)?.role === "king";
+    const custom = from && moves.size ? squareClasses(moves, from, dests, king) : new Map();
+    // The running engine's updates come ten times a second.
+    if (!custom.size && !coloured) return;
+    coloured = custom.size > 0;
+    cg.set({ highlight: { custom: custom as Map<Key, string> } });
+  });
+
   // While the next-move picker is open, its moves show as arrows (the
   // highlighted one on top), over the opponent's threat (ENG-07) while the
   // engine shows it. The route of the plan chosen in the Plan explorer
@@ -168,6 +205,10 @@
 </script>
 
 <svelte:window
+  onmousedown={pickUp}
+  onmouseup={readHeld}
+  ontouchstart={pickUp}
+  ontouchend={readHeld}
   onpointerdown={peek}
   onpointerup={(e) => {
     if (e.button === 2) training.peek = false;
