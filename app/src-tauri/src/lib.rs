@@ -11,6 +11,8 @@ mod error;
 mod explorer;
 mod lichess;
 mod play;
+mod puzzles;
+mod ratings;
 mod server_login;
 mod settings;
 mod state;
@@ -229,6 +231,7 @@ pub fn run() {
             // Polyglot opening books (IO-06).
             commands::book::open_book,
             commands::book::book_moves,
+            commands::book::book_moves_at,
             commands::book::build_book,
             // Online tablebase lookup (NET-07).
             commands::tablebase::tablebase_lookup,
@@ -345,6 +348,9 @@ pub fn run() {
             commands::play::open_play_window,
             commands::play::take_play_start,
             commands::play::play_start_of,
+            commands::play::play_line,
+            commands::play::play_tree,
+            commands::play::play_openings,
             commands::play::play_state,
             commands::play::play_new,
             commands::play::play_zone_move,
@@ -353,10 +359,32 @@ pub fn run() {
             commands::play::play_replay,
             commands::play::play_move_now,
             commands::play::play_resign,
+            commands::play::play_cancel,
+            commands::play::play_ratings,
             commands::play::play_offer_draw,
             commands::play::play_stop_clocks,
             commands::play::play_coach,
+            commands::play::play_mode,
+            commands::play::play_analyse,
+            commands::play::play_details,
+            commands::play::play_pgn,
             commands::play::play_hint,
+            commands::play::play_calculate,
+            commands::play::play_calc_move,
+            commands::play::play_calc_goto,
+            commands::play::play_calc_undo,
+            commands::play::play_calc_peek,
+            commands::play::play_calc_done,
+            commands::play::play_calc_score,
+            commands::play::play_calc_delete,
+            commands::play::play_calc_hint,
+            commands::play::play_load,
+            commands::play::play_note,
+            commands::play::play_medals,
+            commands::play::play_save,
+            commands::play::play_export,
+            commands::play::play_book,
+            commands::play::play_puzzle,
             commands::play::play_threat,
             commands::play::play_close,
             commands::play::play_open_game,

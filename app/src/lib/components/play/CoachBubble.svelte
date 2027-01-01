@@ -1,5 +1,6 @@
 <script lang="ts">
   // What the coach asks or says, and how the game ended: the same in both styles.
+  import { signed, SPEED_NAMES } from "../../play";
   import { play } from "../../stores/play.svelte";
 
   const g = $derived(play.game!);
@@ -7,7 +8,7 @@
   let why = $state.raw<object | null>(null);
 </script>
 
-{#if g.ask}
+{#if g.ask && play.style === "modern"}
   <div class="bubble" role="alert">
     <b>Coach</b>
     {#if why === g.ask}
@@ -23,17 +24,28 @@
       <button class="btn" disabled={why === g.ask} onclick={() => (why = g.ask)}>Why?</button>
     </div>
   </div>
-{:else if g.outcome}
+{:else if g.outcome && !g.loaded && play.mode === "play"}
   <div class="bubble end">
     <h2>{g.outcome.won === null ? "Draw" : g.outcome.won ? "You won" : "You lost"}</h2>
     <p>
       {g.outcome.result}, {g.outcome.how}.
       {#if g.savedIn}Saved to {g.savedIn}.{:else if g.saveError}Not saved: {g.saveError}{:else}Saving…{/if}
     </p>
+    {#if g.rated && g.rated.after !== null}
+      <p>Your {SPEED_NAMES[g.rated.speed].toLowerCase()} rating: <b>{g.rated.after}</b> ({signed(g.rated.after - g.rated.rating)})</p>
+      {#if g.rated.error}<p role="alert">It isn’t saved yet: {g.rated.error}. It’s tried again with your next game.</p>{/if}
+    {:else if g.rated}
+      <p>It didn’t count for your rating: both sides have to move first.</p>
+    {/if}
     <div class="actions">
-      <button class="primary" disabled={!g.savedIn} onclick={() => play.analyse()}>Analyse in the database app</button>
-      <button class="btn" onclick={() => play.rematch()}>Rematch</button>
-      <button class="btn" onclick={() => play.prepare()}>New game</button>
+      <button class="primary" onclick={() => play.analyse()}>Analyse in the database app</button>
+      {#if play.theme}
+        <button class="btn" onclick={() => play.another()}>Start again</button>
+        <button class="btn" onclick={() => play.openTheme()}>Another position</button>
+      {:else}
+        <button class="btn" onclick={() => play.rematch()}>Rematch</button>
+        <button class="btn" onclick={() => play.another()}>New game</button>
+      {/if}
     </div>
   </div>
 {:else if g.error}

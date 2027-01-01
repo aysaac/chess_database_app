@@ -1,6 +1,8 @@
 // The Play zone's texts and sums (PLAY-*), apart from its state (stores/play.svelte.ts).
 import type { PlayMoveDto } from "./bindings/PlayMoveDto";
+import type { PlayStepDto } from "./bindings/PlayStepDto";
 import type { PlayPaceDto } from "./bindings/PlayPaceDto";
+import type { PlaySpeedDto } from "./bindings/PlaySpeedDto";
 
 export type Side = "white" | "black";
 export const other = (side: Side): Side => (side === "white" ? "black" : "white");
@@ -57,6 +59,27 @@ export function paceLabel(pace: PlayPaceDto): string {
     .join(" + ");
 }
 const NO_CLOCK_MS = 1000;
+
+export const SPEED_NAMES: Record<PlaySpeedDto, string> = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical" };
+
+/** The time control a game counts for (PLAY-06), by the time for 40 moves; `Speed::of` in Rust decides. */
+export function speedOf(pace: PlayPaceDto): PlaySpeedDto | null {
+  if (pace.kind !== "clock") return null;
+  let [ms, left] = [0, 40];
+  for (const s of pace.stages) {
+    const moves = Math.min(s.moves ?? left, left);
+    ms += s.timeMs + moves * s.incMs;
+    left -= moves;
+    if (!left) break;
+  }
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 180 ? "bullet" : seconds < 480 ? "blitz" : seconds < 1500 ? "rapid" : "classical";
+}
+
+/** "1480", or "1480?" from few games. */
+export const ratingText = (rating: number, provisional: boolean) => `${rating}${provisional ? "?" : ""}`;
+/** "+12", "−7" or "0". */
+export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0");
 
 /** What a clock shows: "1:05:09", "4:59", and tenths under ten seconds. */
 export function clockText(ms: number): string {
@@ -125,4 +148,90 @@ export function moveRows(moves: PlayMoveDto[], whiteFirst: boolean, firstNumber:
 export function pgnDate(now: Date): string {
   const two = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}.${two(now.getMonth() + 1)}.${two(now.getDate())}`;
+}
+
+/** Fritz's times for a blitz game, as minutes and seconds per move. */
+export const BLITZ_DEFAULTS: [number, number][] = [[5, 0], [25, 0], [4, 2], [15, 10], [10, 0], [60, 0], [2, 12], [90, 30]];
+
+export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+/** White's moves there, for making one before a game has started. */
+export const START_DESTS: Record<string, string[]> = {
+  ...Object.fromEntries([..."abcdefgh"].map((f) => [`${f}2`, [`${f}3`, `${f}4`]])),
+  b1: ["a3", "c3"],
+  g1: ["f3", "h3"],
+};
+
+/** Whether a pawn gets to the last rank with this move. */
+export function promotes(fen: string, orig: string, dest: string): boolean {
+  if (!/[18]$/.test(dest)) return false;
+  let file = 0;
+  for (const c of fen.split("/")[8 - Number(orig[1])] ?? "") {
+    if (c === " ") break;
+    if (file === orig.charCodeAt(0) - 97) return c.toLowerCase() === "p";
+    file += Number(c) || 1;
+    if (file > orig.charCodeAt(0) - 97) return false;
+  }
+  return false;
+}
+
+export const turnOf = (fen: string): Side => (fen.split(" ")[1] === "b" ? "black" : "white");
+
+/** "White is 0:12 ahead". */
+export function clockDifference(white: number, black: number): string {
+  const ahead = Math.floor(Math.abs(white - black) / 1000);
+  if (!ahead) return "Level on time";
+  return `${white > black ? "White" : "Black"} is ${spentText(ahead * 1000)} ahead`;
+}
+
+/** A line of moves with their numbers: "12…Nf6 13.Bg5". */
+export function lineText(moves: { san: string; moveNumber: number; white: boolean }[]): string {
+  return moves.map((m, i) => (m.white ? `${m.moveNumber}.` : i ? "" : `${m.moveNumber}…`) + m.san).join(" ");
+}
+
+/** The lines of a calculation (TRN-08): each follows its first moves to the end, then what branches off it. */
+export function calcLines(steps: PlayStepDto[]): { depth: number; steps: PlayStepDto[] }[] {
+  const lines: { depth: number; steps: PlayStepDto[] }[] = [];
+  const after = (id: number) => steps.filter((s) => s.parent === id);
+  const follow = (first: PlayStepDto, depth: number) => {
+    const line = [first];
+    for (let next = after(first.id)[0]; next; next = after(next.id)[0]) line.push(next);
+    lines.push({ depth, steps: line });
+    for (const s of line) for (const other of after(s.id).slice(1)) follow(other, depth + 1);
+  };
+  for (const s of after(0)) follow(s, 0);
+  return lines;
+}
+
+const GRADES = {
+  best: ["", "Best"],
+  correct: ["", "Correct"],
+  imprecise: ["?!", "Imprecise"],
+  blunder: ["?", "Blunder"],
+  bigBlunder: ["??", "Big blunder"],
+} as const;
+/** "?" after a calculated move. */
+export const stepMark = (s: PlayStepDto) => (s.punishes ? "!" : s.grade ? GRADES[s.grade][0] : "");
+/** What to say about it. */
+export function stepNote(s: PlayStepDto, scored: boolean): string {
+  if (!scored) return "";
+  if (s.legal === false) return "This move isn’t legal here";
+  if (s.legal === null || !s.grade) return "Not judged: it comes after an illegal move";
+  return GRADES[s.grade][1] + (s.punishes ? ", and it punishes a blunder" : "") + (s.better ? `. ${s.better} was better` : "");
+}
+
+/** What a move does to a puzzle (TRN-01): the listed one, or another that mates, is right. */
+export function tryPuzzle(
+  step: { uci: string; mates: string[] },
+  uci: string,
+): "right" | "wrong" | "promotion" {
+  if (uci === step.uci || step.mates.includes(uci)) return "right";
+  if (uci.length === 4 && [step.uci, ...step.mates].some((m) => m.length === 5 && m.startsWith(uci))) return "promotion";
+  return "wrong";
+}
+
+/** `nag` on or off among `nags`; a move has one mark and one evaluation at most. */
+export function toggleNag(nags: number[], nag: number): number[] {
+  const kind = (n: number) => (n <= 6 ? "move" : n >= 10 && n <= 19 ? "position" : n);
+  const rest = nags.filter((n) => kind(n) !== kind(nag));
+  return nags.includes(nag) ? rest : [...rest, nag].sort((a, b) => a - b);
 }

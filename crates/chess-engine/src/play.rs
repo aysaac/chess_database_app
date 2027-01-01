@@ -150,6 +150,9 @@ pub struct PlayedMove {
     pub spent_ms: Option<u64>,
 }
 
+/// How many more moves an engine held to a rating saves its time for.
+const HELD_BACK_MOVES: u64 = 45;
+
 #[derive(Debug, Clone)]
 pub struct PlayGame {
     /// The start position when it isn't the usual one.
@@ -163,6 +166,8 @@ pub struct PlayGame {
     undone: Vec<PlayedMove>,
     pub player: Color,
     pub pace: Pace,
+    /// The clocks before the first move.
+    first: Pair,
     /// The clocks when they last started or stopped.
     left: Pair,
     /// When the clock of the side to move started; None while they stand.
@@ -195,6 +200,7 @@ impl PlayGame {
             undone: Vec::new(),
             player,
             pace,
+            first: left,
             left,
             running: None,
             spent: 0,
@@ -244,6 +250,16 @@ impl PlayGame {
     }
 
     // ---- the clocks ---------------------------------------------------------
+
+    /// Gives the player more time than the engine, before the game starts.
+    pub fn give_bonus(&mut self, ms: u64) {
+        let side = index(self.player);
+        self.first[side] += ms;
+        self.left[side] += ms;
+        for m in &mut self.moves {
+            m.left[side] += ms;
+        }
+    }
 
     fn elapsed(&self, now: Instant) -> u64 {
         self.running.map_or(0, |since| now.saturating_duration_since(since).as_millis() as u64)
@@ -377,6 +393,15 @@ impl PlayGame {
     /// Takes back moves until it's the player's turn: usually the engine's
     /// and their own. The clocks go back to what they showed then.
     pub fn take_back(&mut self, now: Instant) -> bool {
+        self.undo(now, false)
+    }
+
+    /// Takes back the last move only, whoever's it was: nobody answers it.
+    pub fn take_back_one(&mut self, now: Instant) -> bool {
+        self.undo(now, true)
+    }
+
+    fn undo(&mut self, now: Instant, one: bool) -> bool {
         self.hold(now);
         let mut any = false;
         while let Some(last) = self.moves.pop() {
@@ -384,15 +409,14 @@ impl PlayGame {
             self.player = last.player;
             self.undone.push(last);
             any = true;
-            if self.turn() == self.player {
+            if one || self.turn() == self.player {
                 break;
             }
         }
         if any {
             // Back in the moves it started with, those are how it starts.
             self.given = self.given.min(self.moves.len());
-            let first = self.pace.stages().first().map_or(0, |s| s.time_ms);
-            self.left = self.moves.last().map_or([first, first], |m| m.left);
+            self.left = self.moves.last().map_or(self.first, |m| m.left);
             self.spent = 0;
             self.outcome = None;
         }
@@ -407,6 +431,14 @@ impl PlayGame {
     /// Plays the moves taken back again, until it's the player's turn, with
     /// the clocks and sides as they were after them.
     pub fn replay(&mut self, now: Instant) -> bool {
+        self.redo(now, false)
+    }
+
+    pub fn replay_one(&mut self, now: Instant) -> bool {
+        self.redo(now, true)
+    }
+
+    fn redo(&mut self, now: Instant, one: bool) -> bool {
         self.hold(now);
         let mut any = false;
         while let Some(next) = self.undone.pop() {
@@ -420,7 +452,7 @@ impl PlayGame {
             self.moves.push(next);
             self.settle();
             any = true;
-            if self.is_players_turn() {
+            if one || self.is_players_turn() {
                 break;
             }
         }
@@ -449,9 +481,14 @@ impl PlayGame {
     /// The position as an engine is given it, with its moves, so it knows
     /// what would repeat.
     pub fn search_position(&self) -> SearchPosition {
+        self.search_position_at(self.moves.len())
+    }
+
+    /// The same after the first `ply` moves.
+    pub fn search_position_at(&self, ply: usize) -> SearchPosition {
         SearchPosition {
             fen: self.setup.as_ref().map(position::to_fen),
-            moves: self.moves.iter().map(|m| uci(m.mv)).collect(),
+            moves: self.moves.iter().take(ply).map(|m| uci(m.mv)).collect(),
         }
     }
 
@@ -476,6 +513,21 @@ impl PlayGame {
                 }
             }
         }
+    }
+
+    /// The same for an engine held to a rating: an even share of its clock.
+    /// Stockfish chooses such a move at a low depth, yet goes on for up to a
+    /// sixth of its clock when it can't decide (30 s on move 1 of 3+1).
+    pub fn limits_held_back(&self, now: Instant) -> Limits {
+        let limits = self.limits(now);
+        let Some(c) = &limits.clocks else { return limits };
+        let (left, inc) = match self.turn() {
+            Color::White => (c.white_ms, c.white_inc_ms),
+            Color::Black => (c.black_ms, c.black_inc_ms),
+        };
+        let moves = u64::from(c.moves_to_go.unwrap_or(u32::MAX)).clamp(2, HELD_BACK_MOVES);
+        // Never more than half of what's left, whatever the increment.
+        Limits::movetime((left / moves + inc * 3 / 4).min(left / 2).max(1))
     }
 
     /// The game to save, with the clock after each move played here.
@@ -762,5 +814,22 @@ mod tests {
         assert!(weak.contains(&("Threads".into(), "1".into())));
         assert_eq!(strength_options(&declared, None), [("UCI_LimitStrength".into(), "false".into())]);
         assert!(strength_options(&declared[..1], Some(1500)).is_empty());
+    }
+
+    #[test]
+    fn an_engine_held_to_a_rating_spends_its_clock_evenly() {
+        let t = Instant::now();
+        let held = |stages: Vec<Stage>| {
+            let g = PlayGame::new(None, &[], Color::Black, Pace::Clock(stages));
+            let l = g.limits_held_back(t);
+            assert!(l.clocks.is_none());
+            l.movetime_ms.unwrap()
+        };
+        assert_eq!(held(vec![Stage { moves: None, time_ms: 180_000, inc_ms: 1000 }]), 4750);
+        let rest = Stage { moves: None, time_ms: 60_000, inc_ms: 0 };
+        assert_eq!(held(vec![Stage { moves: Some(10), ..rest }, rest]), 6000);
+        assert_eq!(held(vec![Stage { moves: None, time_ms: 1000, inc_ms: 30_000 }]), 500);
+        let g = PlayGame::new(None, &[], Color::Black, Pace::Depth(7));
+        assert_eq!(g.limits_held_back(t).depth, Some(7));
     }
 }

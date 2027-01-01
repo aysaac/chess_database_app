@@ -19,4 +19,8 @@ position: string,
 /**
  * The game it's from ("Anand – Carlsen"), if it has a name.
  */
-title: string, };
+title: string, 
+/**
+ * The moves of that position, to start by making one (filled in too).
+ */
+dests: { [key in string]: Array<string> }, };

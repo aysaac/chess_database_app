@@ -7,8 +7,10 @@
 //! data for the caller to present.
 
 mod analysis;
+pub mod calculation;
 mod engine;
 pub mod play;
+pub mod rating;
 pub mod review;
 pub mod scan;
 pub mod threat;

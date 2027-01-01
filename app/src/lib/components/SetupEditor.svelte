@@ -10,7 +10,20 @@
 
   // Position setup editor (UI-07): place pieces, choose the side to move,
   // castling rights, en passant and move number, or paste a FEN.
-  let { onClose }: { onClose: () => void } = $props();
+  let {
+    onClose,
+    from,
+    onStart = (fen) => void game.newGame(fen),
+    action = "Start a game from here",
+  }: {
+    onClose: () => void;
+    /** The position to begin with; the one on the board if not given. */
+    from?: string;
+    /** What starts from the position; a new game in this window if not given. */
+    onStart?: (fen: string) => void;
+    /** The button that does. */
+    action?: string;
+  } = $props();
 
   const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
   const EMPTY = "8/8/8/8/8/8/8/8";
@@ -19,7 +32,8 @@
   type Tool = "move" | "erase" | `${Color}-${Role}`;
 
   // Start from the position on the board.
-  const parts = (game.view?.fen ?? `${START} w KQkq - 0 1`).split(" ");
+  // svelte-ignore state_referenced_locally
+  const parts = (from ?? game.view?.fen ?? `${START} w KQkq - 0 1`).split(" ");
   let board = $state(parts[0]);
   let turn = $state<"w" | "b">(parts[1] === "b" ? "b" : "w");
   let rights = $state({
@@ -98,6 +112,15 @@
     cg?.set({ fen: placement });
   }
 
+  /** The usual position, with its side to move, castling and move number. */
+  function toStart() {
+    setBoard(START);
+    turn = "w";
+    rights = { K: true, Q: true, k: true, q: true };
+    ep = "";
+    fullmove = 1;
+  }
+
   onMount(() => {
     cg = Chessground(el, {
       fen: board,
@@ -172,7 +195,7 @@
   function start() {
     if (error) return;
     onClose();
-    game.newGame(fen);
+    onStart(fen);
   }
 </script>
 
@@ -213,7 +236,7 @@
 
     <div class="fields">
       <div class="row">
-        <button onclick={() => setBoard(START)}>Start position</button>
+        <button onclick={toStart}>Start position</button>
         <button onclick={() => setBoard(EMPTY)}>Clear board</button>
       </div>
 
@@ -272,7 +295,7 @@
   </div>
   {#snippet actions()}
     <button onclick={onClose}>Cancel</button>
-    <button class="primary" disabled={!!error} onclick={start}>Start a game from here</button>
+    <button class="primary" disabled={!!error} onclick={start}>{action}</button>
   {/snippet}
 </Modal>
 

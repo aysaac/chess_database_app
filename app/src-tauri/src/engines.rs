@@ -186,11 +186,11 @@ pub fn search_position(session: &Session) -> SearchPosition {
 }
 
 #[derive(Clone)]
-struct Target {
-    request: u64,
-    session: u32,
-    pos: Chess,
-    fen: String,
+pub(crate) struct Target {
+    pub request: u64,
+    pub session: u32,
+    pub pos: Chess,
+    pub fen: String,
 }
 
 /// The running analysis. It follows one game session: every time that
@@ -602,7 +602,7 @@ pub fn eval_dto(score: chess_engine::Score) -> EvalDto {
     }
 }
 
-fn analysis_dto(t: &Target, u: &AnalysisUpdate) -> AnalysisDto {
+pub(crate) fn analysis_dto(t: &Target, u: &AnalysisUpdate) -> AnalysisDto {
     let white = t.pos.turn() == Color::White;
     let lines = u
         .lines
