@@ -75,6 +75,8 @@ fn setup(white: bool) -> PlaySetupDto {
         white,
         pace: PlayPaceDto::MoveTime { ms: 100 },
         elo: None,
+        engine: None,
+        opponent: None,
         bonus_ms: 0,
         coach: false,
         name: "Ana".into(),
@@ -716,4 +718,47 @@ fn a_calculation_goes_with_the_position() {
     // An empty one isn't kept.
     r.zone.calculate(Some(0)).unwrap();
     assert_eq!(r.zone.calc_done(false).unwrap().calculations.len(), 1, "only the scored one");
+}
+
+/// PLAY-05: the same engine, whose moves the style chooses.
+#[test]
+fn an_opponent_has_its_style_its_openings_and_its_name() {
+    let r = rig();
+    let hyper = PlaySetupDto { opponent: Some(PlayOpponentDto::Hypermodern), ..setup(false) };
+    let first = r.start(hyper);
+    assert_eq!(first.opponent, Some(PlayOpponentDto::Hypermodern));
+    assert!(first.white.starts_with("Hypermodern ("), "{}", first.white);
+    let dto = r.wait("its first move", |d| d.moves.len() == 1);
+    assert!(["g1f3", "b2b3"].contains(&dto.moves[0].uci.as_str()), "{}", dto.moves[0].uci);
+
+    // The queens can be traded: the endgame player does, at the same score.
+    let fen = "3qk3/8/8/8/8/8/8/3QK2R w K - 0 1";
+    r.start(PlaySetupDto { opponent: Some(PlayOpponentDto::Endgame), ..from(fen, false) });
+    let dto = r.wait("its move", |d| d.moves.len() == 1);
+    assert!(dto.error.is_none() && dto.moves[0].eval.is_some());
+    while let Ok(lines) = r.lines.try_recv() {
+        assert!(lines.lines.len() <= 1, "only its own line is shown");
+    }
+
+    // An engine that shows one line only plays as it is.
+    let mut plain = config(fake_uci(), &[]);
+    plain.declared.retain(|o| o.name() != "MultiPV");
+    let dto = r.zone.start(plain, &PlaySetupDto { opponent: Some(PlayOpponentDto::Timid), ..setup(true) });
+    assert_eq!(dto.unwrap().opponent, None);
+}
+
+/// Another engine plays, and the default one still helps.
+#[test]
+fn the_engine_that_plays_isnt_the_one_that_helps() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    // This one can be started once: as the opponent, not as the coach too.
+    let plays =
+        EngineConfig { name: "Mine".into(), ..config(scripted_fake_uci(dir.path(), "ok refuse"), &[]) };
+    let helps = EngineConfig { name: "Helper".into(), ..config(fake_uci(), &[]) };
+    let first = r.zone.start(Engines { plays, helps }, &setup(false)).unwrap();
+    assert_eq!((first.white.as_str(), first.helper.as_str()), ("Mine", "Helper"));
+    let dto = r.wait("its move", |d| d.moves.len() == 1);
+    assert!(dto.error.is_none());
+    assert!(r.zone.hint().is_ok(), "the other engine advises");
 }

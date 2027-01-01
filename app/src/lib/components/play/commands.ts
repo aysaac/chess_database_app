@@ -124,6 +124,7 @@ export function pages(): Page[] {
               ...(classic ? [{ label: "Opponent and time…", run: () => play.prepare() }] : []),
               { label: "Position setup…", run: opens("position") },
             ]),
+            button("user-round", "Select opponent", "Eight opponents, each with its own way of playing", opens("opponent"), { off: !play.engine || play.held || !!play.calc }),
             menu("history", "Levels", "Start a game with other times", [
               { label: "Blitz game…", run: opens("blitz") },
               { label: "Long game…", run: opens("long") },
@@ -286,7 +287,7 @@ export function pages(): Page[] {
         {
           label: "Engine",
           commands: [
-            button("cpu", "Change main engine", "Choose the engine to play against (F3)", opens("engines")),
+            button("cpu", "Change main engine", "Choose the engine that analyses and advises (F3)", opens("engines")),
             [
               button("settings-2", "Engine management", "The engines on this computer and their options", opens("engines")),
               button("plus", "Create UCI engine", "Add an engine program", opens("add-engine")),

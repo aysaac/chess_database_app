@@ -104,7 +104,7 @@
       {#each rows as r (r.number)}
         <i>{r.number}</i>{@render cell(r.white, true)}{@render cell(r.black, false)}
       {:else}
-        <p class="none">{play.mode !== "play" || g.turn === g.player ? "Your move." : `${g.engine} moves first.`}</p>
+        <p class="none">{play.mode !== "play" || g.turn === g.player ? "Your move." : `${play.foe} moves first.`}</p>
       {/each}
     </div>
     {#if said}<p class="said">{said}</p>{/if}

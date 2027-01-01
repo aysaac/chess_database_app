@@ -6,6 +6,7 @@ import type { PlayClocksDto } from "./PlayClocksDto";
 import type { PlayDetailsDto } from "./PlayDetailsDto";
 import type { PlayModeDto } from "./PlayModeDto";
 import type { PlayMoveDto } from "./PlayMoveDto";
+import type { PlayOpponentDto } from "./PlayOpponentDto";
 import type { PlayOutcomeDto } from "./PlayOutcomeDto";
 import type { PlayPaceDto } from "./PlayPaceDto";
 
@@ -45,7 +46,11 @@ loaded: boolean, result: string | null,
 /**
  * What's written before the first move.
  */
-intro: string, medals: Array<MedalDto>, details: PlayDetailsDto, engine: string, elo: number | null, coach: boolean, 
+intro: string, medals: Array<MedalDto>, details: PlayDetailsDto, engine: string, 
+/**
+ * The engine that analyses and advises.
+ */
+helper: string, elo: number | null, opponent: PlayOpponentDto | null, coach: boolean, 
 /**
  * The coach is looking at the move just made.
  */

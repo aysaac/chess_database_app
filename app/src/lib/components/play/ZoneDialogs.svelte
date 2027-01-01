@@ -15,6 +15,7 @@
   import HintDialog from "./HintDialog.svelte";
   import LevelDialog from "./LevelDialog.svelte";
   import NewGameForm from "./NewGameForm.svelte";
+  import OpponentDialog from "./OpponentDialog.svelte";
 
   const close = () => (play.dialog = null);
   let details = $state({ event: "", site: "", round: "" });
@@ -42,6 +43,8 @@
   </Modal>
 {:else if play.dialog === "blitz" || play.dialog === "long" || play.dialog === "time" || play.dialog === "depth"}
   {#key play.dialog}<LevelDialog kind={play.dialog} />{/key}
+{:else if play.dialog === "opponent"}
+  <OpponentDialog onClose={close} />
 {:else if play.dialog === "hint"}
   <HintDialog onClose={close} />
 {:else if play.dialog === "position"}
@@ -115,8 +118,9 @@
     <EngineDialog
       adding={play.dialog === "add-engine"}
       onClose={() => {
-        close();
-        void play.loadEngine();
+        const added = play.dialog === "add-engine";
+        play.closeOver();
+        void play.loadEngine(added);
       }}
     />
   {/if}

@@ -8,6 +8,7 @@
 
   const g = $derived(play.inGame ? play.game! : null);
   const me = $derived(play.isMe(side));
+  const opponent = $derived(g ? g.opponent : play.opponent);
   const elo = $derived(g ? g.elo : play.elo);
   const took = $derived(g ? captured(g.startFen, play.fen, side) : null);
   const ms = $derived(clock && !(play.inGame && play.analysing) ? play.clock(side) : null);
@@ -18,7 +19,7 @@
 </script>
 
 <div class="player" data-side={side}>
-  <PlayerFace person={me || !!g?.loaded} />
+  <PlayerFace person={me || !!g?.loaded} {opponent} />
   <div class="who">
     <div class="name">
       <b>{play.who(side)}</b>

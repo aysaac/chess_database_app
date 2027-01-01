@@ -16,6 +16,7 @@ import type { PlayDetailsDto } from "../bindings/PlayDetailsDto";
 import type { PlayDto } from "../bindings/PlayDto";
 import type { PlayModeDto } from "../bindings/PlayModeDto";
 import type { PlayNoteDto } from "../bindings/PlayNoteDto";
+import type { PlayOpponentDto } from "../bindings/PlayOpponentDto";
 import type { PlayPaceDto } from "../bindings/PlayPaceDto";
 import type { PlaySetupDto } from "../bindings/PlaySetupDto";
 import type { PlaySourceDto } from "../bindings/PlaySourceDto";
@@ -23,6 +24,7 @@ import type { PlayStartDto } from "../bindings/PlayStartDto";
 import { knownBoardBackground, knownBoardTheme } from "../boardThemes";
 import {
   clockPace,
+  opponentOf,
   other,
   pgnDate,
   promotes,
@@ -40,7 +42,7 @@ import { prefs } from "./prefs.svelte";
 export type PlayStyle = "modern" | "classic";
 export type PlayColour = Side | "random";
 export type PlayDialog =
-  | "new" | "blitz" | "long" | "time" | "depth" | "hint" | "position" | "theme" | "details" | "book"
+  | "new" | "opponent" | "blitz" | "long" | "time" | "depth" | "hint" | "position" | "theme" | "details" | "book"
   | "text-before" | "text-after" | "engines" | "add-engine" | "options" | "about" | "build-book";
 /** Dialogs that belong to the game going on: its clocks don't wait for them. */
 const IN_GAME: PlayDialog[] = ["hint"];
@@ -106,8 +108,17 @@ class PlayStore {
   changeSides = $state(false);
   /** What the engine thinks, or thought last (see `thoughts`). */
   #lines = $state.raw<AnalysisDto | null>(null);
-  /** The default engine; undefined until it's known. */
-  engine = $state.raw<EngineDto | null | undefined>(undefined);
+  /** The engines there are; undefined until they're known. */
+  engines = $state.raw<EngineDto[] | undefined>(undefined);
+  /** The one new games are played against: the one chosen, else the default. */
+  get engine(): EngineDto | null | undefined {
+    const [all, id] = [this.engines, prefs.get("playEngine", "")];
+    return all && (all.find((e) => e.id === id) ?? all.find((e) => e.isDefault) ?? all[0] ?? null);
+  }
+  /** Null: the default one, whichever that is. */
+  chooseEngine(id: string | null) {
+    prefs.set("playEngine", id ?? "");
+  }
 
   /** When `game` came, by the page's clock, and that clock now. */
   #came = 0;
@@ -222,6 +233,24 @@ class PlayStore {
   }
   set elo(elo: number | null) {
     prefs.set("playElo", elo ?? 0); // 0: full strength
+  }
+  /** The opponent's playing style (PLAY-05); null: the engine as it is. */
+  get opponent(): PlayOpponentDto | null {
+    return this.hasStyles ? opponentOf(prefs.get("playOpponent", "")).id : null;
+  }
+  set opponent(o: PlayOpponentDto | null) {
+    prefs.set("playOpponent", o ?? "");
+  }
+  /** Whether the engine shows enough lines for a style to choose from, as `shows_lines` in play.rs. */
+  get hasStyles(): boolean {
+    const lines = this.engine?.declared.find((o) => o.name.toLowerCase() === "multipv");
+    return lines?.type === "spin" && lines.max >= 10;
+  }
+  /** Who the engine plays as in this game or the one set up: "Attacker", "Stockfish 19". */
+  get foe(): string {
+    const g = this.settingUp ? null : this.game;
+    const style = g ? g.opponent : this.opponent;
+    return style ? opponentOf(style).name : ((g ? g.engine : this.engine?.name) ?? "No engine");
   }
   get coach(): boolean {
     return prefs.get("playCoach", true);
@@ -368,7 +397,7 @@ class PlayStore {
   who(side: Side): string {
     const g = this.game;
     if (this.inGame && g!.loaded) return g![side] || (side === "white" ? "White" : "Black");
-    return this.isMe(side) ? this.name.trim() || "You" : (this.settingUp ? this.engine?.name : g!.engine) ?? "No engine";
+    return this.isMe(side) ? this.name.trim() || "You" : this.foe;
   }
   /** While a colour is drawn at random, you're at the bottom. */
   isMe(side: Side): boolean {
@@ -461,12 +490,15 @@ class PlayStore {
     };
   }
 
-  async loadEngine() {
+  /** `choose`: plays against one that wasn't there before. */
+  async loadEngine(choose = false) {
     try {
-      const all = await api.listEngines();
-      this.engine = all.find((e) => e.isDefault) ?? all[0] ?? null;
+      const before = this.engines ?? [];
+      this.engines = await api.listEngines();
+      const added = this.engines.find((e) => !before.some((b) => b.id === e.id));
+      if (choose && added) this.chooseEngine(added.id);
     } catch (e) {
-      this.engine = null;
+      this.engines = [];
       notices.error(e);
     }
   }
@@ -609,7 +641,16 @@ class PlayStore {
     return true;
   }
   #setup(mine: Side): PlaySetupDto {
-    return { start: null, white: mine === "white", pace: this.pace, elo: this.elo, bonusMs: 0, ...this.#about() };
+    return { start: null, white: mine === "white", pace: this.pace, elo: this.elo, engine: this.engine?.id ?? null, opponent: this.opponent, bonusMs: 0, ...this.#about() };
+  }
+  /** Another game at once, against someone else: with the same colour, or as it's set up. */
+  beginAgainst(opponent: PlayOpponentDto | null, elo: number | null) {
+    this.opponent = opponent;
+    if (this.eloRange) this.elo = elo;
+    const g = this.inGame ? this.game! : null;
+    if (!g) return this.begin();
+    this.start = null;
+    return this.begin(g.loaded ? undefined : (g.player as Side));
   }
   /** Another game as this one, as New game does in Fritz: at once, with the other colour. Modern sets it up. */
   another() {
@@ -665,7 +706,7 @@ class PlayStore {
     if (!g) return;
     // After a reload of the page, how it began is read off the game.
     const start = g.startFen === START_FEN ? null : { fen: g.startFen, moves: [], position: g.startFen, title: "", dests: {} };
-    const same = this.#begun ?? { start, pace: g.pace, elo: g.elo, bonusMs: 0 };
+    const same = this.#begun ?? { start, pace: g.pace, elo: g.elo, engine: this.engine?.id ?? null, opponent: g.opponent, bonusMs: 0 };
     return this.#begin({ ...same, white: g.player !== "white", ...this.#about() });
   }
   #about() {

@@ -17,6 +17,8 @@ use crate::uci::{Info, UciOption, parse_bestmove, parse_info, parse_option};
 
 /// How long an engine may take to answer `uci` and `isready`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longer: Leela loads its network before it answers the first `isready`.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an engine may take to answer `stop` with `bestmove`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -282,7 +284,7 @@ impl Engine {
     /// Waits until the engine has processed everything sent so far.
     pub fn sync(&mut self) -> Result<(), EngineError> {
         self.send("isready")?;
-        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+        let deadline = Instant::now() + READY_TIMEOUT;
         loop {
             if self.recv_until(deadline, "isready")? == "readyok" {
                 return Ok(());

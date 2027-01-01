@@ -80,12 +80,12 @@
 
   const status = $derived.by(() => {
     const g = play.game;
-    if (play.settingUp || !g) return play.engine ? `New game against ${play.engine.name}` : "New game";
+    if (play.settingUp || !g) return play.engine ? `New game against ${play.foe}` : "New game";
     if (g.outcome) return `Game over: ${g.outcome.result}`;
     if (g.checking) return "The coach looks at your move";
     if (play.mode !== "play") return `${g.turn === "white" ? "White" : "Black"} to move, ${play.analysing ? "infinite analysis" : "the engine is switched off"}`;
     const mine = g.turn === g.player;
-    return `${g.turn === "white" ? "White" : "Black"} to move, ${mine ? "your turn" : `${g.engine} is thinking`}. ${paceLabel(g.pace)}${g.clocks.stopped ? ", stopped" : ""}`;
+    return `${g.turn === "white" ? "White" : "Black"} to move, ${mine ? "your turn" : `${play.foe} is thinking`}. ${paceLabel(g.pace)}${g.clocks.stopped ? ", stopped" : ""}`;
   });
 
   const toMove = $derived(turnOf(play.fen));

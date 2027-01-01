@@ -1,10 +1,40 @@
 // The Play zone's texts and sums (PLAY-*), apart from its state (stores/play.svelte.ts).
+import type { PlayOpponentDto } from "./bindings/PlayOpponentDto";
 import type { PlayMoveDto } from "./bindings/PlayMoveDto";
 import type { PlayStepDto } from "./bindings/PlayStepDto";
 import type { PlayPaceDto } from "./bindings/PlayPaceDto";
 
 export type Side = "white" | "black";
 export const other = (side: Side): Side => (side === "white" ? "black" : "white");
+
+/** The opponents (PLAY-05), as in the mockup; null is the engine as it is. */
+export const OPPONENTS: { id: PlayOpponentDto | null; name: string; says: string }[] = [
+  { id: "allrounder", name: "Allrounder", says: "Plays a bit of everything." },
+  { id: "attacker", name: "Attacker", says: "Goes for your king, and gives up material to get there." },
+  { id: "swindler", name: "Swindler", says: "Wild gambits and traps, sound or not." },
+  { id: "positional", name: "Positional", says: "Good pawns, a safe king and patience." },
+  { id: "hypermodern", name: "Hypermodern", says: "Lets you take the centre, then attacks it from the sides." },
+  { id: "timid", name: "Timid", says: "Stays safe and avoids complications." },
+  { id: "endgame", name: "Endgame", says: "Swaps pieces and beats you in the endgame." },
+  { id: null, name: "Stockfish", says: "The plain engine, with no style of its own." },
+];
+export const opponentOf = (id: unknown) => OPPONENTS.find((o) => o.id === id) ?? OPPONENTS[OPPONENTS.length - 1];
+
+/** Classic's playing levels; null: full strength. Stockfish plays no weaker than the first. */
+export const LEVELS: { name: string; elo: number | null }[] = [
+  { name: "Hobby player", elo: 1320 },
+  { name: "Club player", elo: 1500 },
+  { name: "Strong club player", elo: 1800 },
+  { name: "Master candidate", elo: 2100 },
+  { name: "Grandmaster", elo: 2500 },
+  { name: "Full strength", elo: null },
+];
+/** The level closest to a rating. */
+export function nearestLevel(elo: number | null): number {
+  if (elo === null) return LEVELS.length - 1;
+  const off = LEVELS.map((l) => (l.elo === null ? Infinity : Math.abs(l.elo - elo)));
+  return off.indexOf(Math.min(...off));
+}
 
 /** The times offered, as minutes and seconds per move. */
 export const TIMES: { min: number; inc: number; name: string }[] = [
