@@ -1008,11 +1008,13 @@ impl Zone {
             let record = state.record_unfinished();
             (state.current.take(), record)
         };
+        // Before the engines stop: one that hangs takes seconds, and the
+        // window doesn't wait that long.
+        let tried = self.save_queue();
         let player = self.player.lock().expect("player lock").take();
         let coach = self.coach.lock().expect("coach lock").take();
         drop((player, coach));
         self.end_analysis();
-        let tried = self.save_queue();
         let why = match (&tried.game, &tried.rating) {
             (None, None) => return Ok(()),
             (Some(why), _) => format!("The game couldn’t be saved to Played games: {why}"),
@@ -1509,8 +1511,14 @@ impl Zone {
                 c.game.hold(Instant::now());
             }
         }
-        let mut slot = self.player.lock().expect("player lock");
-        let found = self.search_move(&mut slot, change);
+        let free = self.player.try_lock().ok();
+        let waits = free.is_none();
+        if waits {
+            // The window's clock stands too.
+            self.tell();
+        }
+        let mut slot = free.unwrap_or_else(|| self.player.lock().expect("player lock"));
+        let found = self.search_move(&mut slot, change, waits);
         if found.is_err() {
             // The next search starts another.
             *slot = None;
@@ -1518,10 +1526,12 @@ impl Zone {
         found
     }
 
+    /// `told`: the window was told that the clock stands.
     fn search_move(
         &self,
         slot: &mut Option<Player>,
         change: u64,
+        mut told: bool,
     ) -> Result<Option<(Move, Option<Score>)>, EngineError> {
         let (config, elo, opponent, game) = {
             let state = self.lock();
@@ -1532,10 +1542,16 @@ impl Zone {
             *slot = None;
         }
         let asked = Instant::now();
+        // It goes on loading if the game only changed: the next search needs it.
+        let unwanted = || {
+            let state = self.lock();
+            let same = |c: &Current| c.config == config && c.elo == elo && c.opponent == opponent;
+            !state.current.as_ref().is_some_and(same)
+        };
         if slot.is_none() {
-            // The window's clock stands too.
             self.tell();
-            let mut engine = Engine::start(&config.path)?;
+            told = true;
+            let mut engine = Engine::start_unless(&config.path, &unwanted)?;
             for (name, value) in usable_options(&config) {
                 // One line is all it plays, unless a style chooses.
                 if !name.eq_ignore_ascii_case("MultiPV") {
@@ -1552,12 +1568,6 @@ impl Zone {
         }
         let player = slot.as_mut().expect("just started");
         if player.game != game {
-            // It goes on loading if the game only changed: the next search needs it.
-            let unwanted = || {
-                let state = self.lock();
-                let same = |c: &Current| c.config == config && c.elo == elo && c.opponent == opponent;
-                !state.current.as_ref().is_some_and(same)
-            };
             player.engine.new_game_unless(&unwanted)?;
             player.game = game;
         }
@@ -1585,7 +1595,8 @@ impl Zone {
             let after = if short { Duration::ZERO } else { ANSWER_AFTER };
             (g.position().clone(), g.search_position(), limits, after, c.is_rated())
         };
-        if started.duration_since(asked) > TELL_EVERY {
+        // It goes again, however short it stood.
+        if told || started.duration_since(asked) > TELL_EVERY {
             self.tell();
         }
         let gone = || self.lock().change != change;
@@ -1602,7 +1613,7 @@ impl Zone {
         let mut score = None;
         let target = Target { request: 0, session: 0, fen: position::to_fen(&pos), pos: pos.clone() };
         let mut thoughts = AnalysisUpdate::default();
-        let mut told: Option<Instant> = None;
+        let mut shown: Option<Instant> = None;
         let on_info = &mut |i: &Info| {
             // The others are for the style to choose from.
             if i.multipv.is_some_and(|n| n > 1) {
@@ -1616,8 +1627,8 @@ impl Zone {
             }
             thoughts.depth = i.depth.unwrap_or(thoughts.depth);
             thoughts.lines = vec![i.clone()];
-            if !secret && told.is_none_or(|t| t.elapsed() > TELL_EVERY) && !gone() {
-                told = Some(Instant::now());
+            if !secret && shown.is_none_or(|t| t.elapsed() > TELL_EVERY) && !gone() {
+                shown = Some(Instant::now());
                 (self.hooks.lines)(analysis_dto(&target, &thoughts));
             }
         };
@@ -1625,8 +1636,7 @@ impl Zone {
         let mut best = result.best.as_deref().and_then(|m| parse_uci(&pos, m));
         if let (Some(style), Some(pick)) = (style, best) {
             let first = |l: &Info| parse_uci(&pos, l.pv.first()?);
-            let lines: Vec<_> = result.lines.iter().filter_map(|l| Some((first(l)?, l.score?))).collect();
-            let mv = style.choose(&pos, pick, &lines);
+            let mv = style.choose(&pos, pick, &Style::scored(&pos, &result.lines));
             best = Some(mv);
             // What it thinks is about the move it plays.
             if let Some(line) = result.lines.iter().find(|l| first(l) == Some(mv)) {

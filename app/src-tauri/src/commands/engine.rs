@@ -320,10 +320,9 @@ pub async fn scan_moves(app: AppHandle, state: State<'_, AppState>, session: u32
 /// Assisted analysis went off (ENG-10): its engine quits, also one that is
 /// still starting.
 #[tauri::command]
-pub async fn stop_move_scan(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
-    state.assist.ask();
-    // Taking it waits for a start to finish, so not on the async threads.
-    tauri::async_runtime::spawn_blocking(move || drop(app.state::<AppState>().assist.take()))
+pub async fn stop_move_scan(app: AppHandle) -> AppResult<()> {
+    // Its engine takes a moment to quit, so not on the async threads.
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().assist.stop())
         .await
         .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))
 }

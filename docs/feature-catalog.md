@@ -301,7 +301,8 @@ at the same rating: 22 to 34.5 points of 60 at 1500, where plain scored 30;
 the Attacker gave 1.7 times as many checks, the Timid half as many. Held to
 a rating the engine shows 4 lines, not 10: Stockfish chooses its weaker move
 among the lines it shows, and with 10 it lost some 300 points. Hypermodern
-also has openings of its own. The mockup names
+also has openings of its own. At full strength a style costs much more: 0 to
+3.5 points of 20 against the plain engine (a small sample). The mockup names
 [HumanFish](https://github.com/Shiva-Marshall/Chess_Fischer_Project)
 (a Stockfish fork, GPL-3.0) as the engine; it isn't used: it would be a
 second 100 MB engine to compile for every system, and its opening books have

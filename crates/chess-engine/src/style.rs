@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use chess_core::position::{self, parse_uci};
 use chess_core::shakmaty::{Bitboard, Chess, Color, File, Move, Piece, Position, Role, Square, attacks};
 
-use crate::Score;
+use crate::{Bound, Info, Score};
 
 /// How many lines an engine is asked for when it plays in a style.
 pub const LINES: u32 = 10;
@@ -159,6 +159,24 @@ impl Style {
         });
         // The engine's own move wins a tie.
         rated.max_by_key(|&(mv, worth)| (worth, mv == best)).map_or(best, |(mv, _)| mv)
+    }
+
+    /// What [`Style::choose`] chooses among, from a search's `lines`: each
+    /// move with its deepest score. Bounds are left out, as the real score can
+    /// be far worse, and so is an older line of a move that has moved up.
+    pub fn scored(pos: &Chess, lines: &[Info]) -> Vec<(Move, Score)> {
+        let mut scored: Vec<(Move, Score, u32)> = Vec::new();
+        for line in lines.iter().filter(|l| l.bound == Bound::Exact) {
+            let mv = line.pv.first().and_then(|m| parse_uci(pos, m));
+            let (Some(mv), Some(score)) = (mv, line.score) else { continue };
+            let depth = line.depth.unwrap_or(0);
+            match scored.iter_mut().find(|s| s.0 == mv) {
+                Some(s) if depth > s.2 => *s = (mv, score, depth),
+                Some(_) => {}
+                None => scored.push((mv, score, depth)),
+            }
+        }
+        scored.into_iter().map(|(mv, score, _)| (mv, score)).collect()
     }
 
     /// A move of the style's own openings, if the position is in them.
@@ -393,6 +411,25 @@ mod tests {
         // Half of an advantage is kept.
         let ahead = [("c2c3", Score::Cp(150)), ("c4f7", Score::Cp(60))];
         assert_eq!(choose(Style::Swindler, ITALIAN, "c2c3", &ahead), "c2c3");
+    }
+
+    #[test]
+    fn a_style_chooses_by_exact_and_newest_scores() {
+        let pos = from_fen(ITALIAN).unwrap();
+        let line = |first: &str, cp: i32, depth: u32| Info {
+            pv: vec![first.into()],
+            score: Some(Score::Cp(cp)),
+            depth: Some(depth),
+            ..Info::default()
+        };
+        let lines = [
+            line("c2c3", 20, 9),
+            line("e1g1", -300, 9),
+            Info { bound: Bound::Upper, ..line("c4f7", -60, 9) },
+            line("e1g1", 15, 8),
+        ];
+        let scored: Vec<_> = Style::scored(&pos, &lines).into_iter().map(|(m, s)| (uci(m), s)).collect();
+        assert_eq!(scored, [("c2c3".into(), Score::Cp(20)), ("e1g1".into(), Score::Cp(-300))]);
     }
 
     #[test]

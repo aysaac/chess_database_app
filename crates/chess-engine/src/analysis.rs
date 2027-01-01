@@ -84,7 +84,7 @@ impl Analyzer {
         cancelled: &dyn Fn() -> bool,
         on_event: impl Fn(AnalyzerEvent) + Send + 'static,
     ) -> Result<Analyzer, EngineError> {
-        let mut engine = Engine::start(path)?;
+        let mut engine = Engine::start_unless(path, cancelled)?;
         for (name, value) in options {
             engine.set_option(name, value)?;
         }

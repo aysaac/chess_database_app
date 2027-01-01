@@ -846,6 +846,57 @@ fn an_engine_that_loads_holds_nothing_up() {
     });
 }
 
+/// The window closes after 3 s, whatever its engines do.
+#[test]
+fn a_game_is_saved_before_its_engines_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = rig();
+    // It hangs before it says anything.
+    let helps = config(scripted_fake_uci(dir.path(), "slow:20000"), &[]);
+    r.zone.start(Engines { plays: config(fake_uci(), &[]), helps }, &setup(true)).unwrap();
+    for (mv, moves) in [("e2e4", 2), ("d2d4", 4), ("a2a3", 6)] {
+        r.play(mv);
+        r.wait("its answer", |d| d.moves.len() == moves);
+    }
+    std::thread::scope(|s| {
+        s.spawn(|| assert!(r.zone.hint().is_err()));
+        std::thread::sleep(Duration::from_millis(300));
+        let since = Instant::now();
+        r.zone.close().unwrap();
+        assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    });
+    assert_eq!(r.saved(), 1);
+
+    // With an engine that can't be interrupted, it's saved all the same.
+    r.start(setup(true));
+    for (mv, moves) in [("e2e4", 2), ("d2d4", 4), ("a2a3", 6)] {
+        r.play(mv);
+        r.wait("its answer", |d| d.moves.len() == moves);
+    }
+    let busy = r.zone.player.lock().unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| r.zone.close().unwrap());
+        until("the game is saved", || r.saved() == 2);
+        drop(busy);
+    });
+}
+
+/// The window counts down by itself: it must hear that the clock goes again.
+#[test]
+fn the_clock_goes_on_screen_when_the_engine_is_ready() {
+    for script in ["ok", "load:100"] {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig();
+        let stage = PlayStageDto { moves: None, time_ms: 60_000, inc_ms: 0 };
+        let blitz = PlaySetupDto { pace: PlayPaceDto::Clock { stages: vec![stage] }, ..setup(true) };
+        let plays = config(scripted_fake_uci(dir.path(), script), &[("Delay", "1000")]);
+        r.zone.start(plays, &blitz).unwrap();
+        r.play("e2e4");
+        r.wait("the clock to stand", |d| d.moves.len() == 1 && !d.clocks.running);
+        r.wait("the clock to go", |d| d.moves.len() == 1 && d.clocks.running);
+    }
+}
+
 // ---- rated games (PLAY-06) -------------------------------------------------------
 
 fn rated(white: bool) -> PlaySetupDto {
