@@ -10,13 +10,17 @@ export type PlayRatedDto = { speed: PlaySpeedDto,
  */
 rating: number, provisional: boolean, 
 /**
- * The one after it, once it's over.
+ * The one after it, once it's over; none if it ended before it counted.
  */
 after: number | null, 
 /**
  * That's saved.
  */
 recorded: boolean, 
+/**
+ * Why it isn't; it's tried again.
+ */
+error: string | null, 
 /**
  * It can still be left without a result.
  */

@@ -46,11 +46,15 @@
     return Math.max(160, (Math.floor((fit * dpr) / 8) * 8 + 0.5) / dpr);
   });
 
-  /** Why a game couldn't be saved when the window was to close. */
+  /** What couldn't be saved when the window was to close. */
   let unsaved = $state<string | null>(null);
   /** Closing would lose the rated game going on: asked first. */
   let leaving = $state(false);
   let leaves = false;
+  // Its clock may run out while it asks.
+  $effect(() => {
+    if (!play.serious) leaving = false;
+  });
   async function resignAndClose() {
     leaves = true;
     leaving = false;
@@ -66,7 +70,10 @@
     // An unfinished game is saved. A save that hangs doesn't hold the window;
     // one that fails asks, as the game would be gone.
     const stopCheck = beforeClose(async () => {
-      if (play.serious && !play.game?.rated?.canCancel && !leaves) {
+      // The answer is for this game only.
+      const answered = leaves;
+      leaves = false;
+      if (play.serious && !play.game?.rated?.canCancel && !answered) {
         leaving = true;
         return false;
       }
@@ -183,7 +190,7 @@
   <div class="toast" class:error={notices.current.kind === "error"} role="status">{notices.current.text}</div>
 {/if}
 
-{#if leaving && play.serious}
+{#if leaving}
   <Modal title="Leave the rated game?" onClose={() => (leaving = false)}>
     <p>If you close the window now, you lose the game and it counts for your rating. The clocks go on.</p>
     {#snippet actions()}
@@ -192,8 +199,8 @@
     {/snippet}
   </Modal>
 {:else if unsaved !== null}
-  <Modal title="The game isn’t saved" onClose={() => (unsaved = null)}>
-    <p>It couldn’t be saved to Played games: {unsaved}. If you close the window now, it’s lost.</p>
+  <Modal title="Close without saving?" onClose={() => (unsaved = null)}>
+    <p>{unsaved}. If you close the window now, it’s lost.</p>
     {#snippet actions()}
       <button onclick={closeAnyway}>Close anyway</button>
       <button class="primary" onclick={() => (unsaved = null)}>Keep the window open</button>

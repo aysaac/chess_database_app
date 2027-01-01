@@ -336,7 +336,10 @@ opens a dialog in Classic.
 - **Leaving:** Cancel leaves it without a result until both sides have moved,
   or when the engine fails. After that, closing the window loses the game,
   and asks first. (The mockup's Cancel worked at any time, which would spare
-  the rating every loss.) A crash leaves no result.
+  the rating every loss.) A clock that runs out before both sides have moved
+  leaves no result either, nor does a crash.
+- **Draws:** offered on the player's turn only, when the engine has seen their
+  last move, and after a refusal from move 30 on not again for ten moves.
 - **The rating:** one each for bullet, blitz, rapid and classical, by the time
   for 40 moves with Lichess's limits. Elo's formula from 1500, with a factor of
   800 / (games + 4), at least 20; provisional (1500?) for ten games. In

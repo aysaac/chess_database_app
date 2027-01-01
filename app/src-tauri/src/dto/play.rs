@@ -239,7 +239,7 @@ pub struct PlayRatingsDto {
 }
 
 /// The game on the board counts, or counted, for the player's rating.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PlayRatedDto {
@@ -247,10 +247,12 @@ pub struct PlayRatedDto {
     /// The player's rating before it.
     pub rating: u16,
     pub provisional: bool,
-    /// The one after it, once it's over.
+    /// The one after it, once it's over; none if it ended before it counted.
     pub after: Option<u16>,
     /// That's saved.
     pub recorded: bool,
+    /// Why it isn't; it's tried again.
+    pub error: Option<String>,
     /// It can still be left without a result.
     pub can_cancel: bool,
 }

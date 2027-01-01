@@ -44,11 +44,11 @@
     if ($(".home")) {
       await api.openPlayWindow(null);
       let list = [];
-      for (let i = 0; i < 400 && list.length < 3; i++) {
+      for (let i = 0; i < 400 && list.length < 4; i++) {
         await wait(500);
         list = (await api.playRatings()).games;
       }
-      expect(list.length === 3 && list[0].score === "lost", "the game left is lost: " + list.length);
+      expect(list.length === 4 && list[0].score === "lost", "the game left is lost: " + list.length);
       await wait(500);
       expect((await api.playState()) === null, "the zone's game gone");
       await log("done");
@@ -148,10 +148,41 @@
     await shot("r07-ratings-dark");
     await click("Close", $("[aria-modal='true']"));
 
-    // ---- Closing the window asks, then loses the game.
-    play.style = "modern";
+    // ---- A game that goes on after a take back is casual, and so is its rematch.
+    play.coach || (await play.setCoach(true));
+    await play.takeBack();
+    expect(!g().rated && g().coach, "casual, with the coach");
+    await play.resign();
+    await until(() => g().outcome, "the casual game's end");
     await play.rematch();
-    await until(() => g().rated && !g().outcome, "a rated rematch");
+    expect(!play.serious && !g().rated, "a casual rematch");
+
+    // ---- A clock that runs out while the window asks about closing.
+    appearance.theme = "light";
+    play.style = "modern";
+    play.prepare();
+    play.rated = true;
+    play.colour = "white";
+    play.pace = { kind: "clock", stages: [{ moves: null, timeMs: 4000, incMs: 0 }] };
+    await play.beginRated();
+    await play.move("e2", "e4");
+    await until(() => g().moves.length === 2, "the answer");
+    await invoke("plugin:window|close", { label: "play" });
+    await until(() => byText("Resign and close"), "the question");
+    await until(() => g().outcome && g().rated.recorded, "the flag");
+    await wait(200);
+    expect(!$("[aria-modal='true']"), "no question any more");
+    await shot("r07b-flag-light");
+    await play.rematch();
+    await wait(300);
+    expect(play.serious && !$("[aria-modal='true']"), "nor in the next game");
+    await play.cancel();
+
+    // ---- Closing the window asks, then loses the game.
+    play.pace = { kind: "clock", stages: [{ moves: null, timeMs: 300000, incMs: 0 }] };
+    play.prepare();
+    await play.beginRated();
+    await until(() => g()?.rated && !g().outcome, "a rated game");
     if (g().player === "white") await play.move("e2", "e4");
     await until(() => g().moves.length && g().turn === g().player, "the engine's move");
     if (g().player === "black") await play.move("e7", "e5");

@@ -33,6 +33,9 @@
     </p>
     {#if g.rated && g.rated.after !== null}
       <p>Your {SPEED_NAMES[g.rated.speed].toLowerCase()} rating: <b>{g.rated.after}</b> ({signed(g.rated.after - g.rated.rating)})</p>
+      {#if g.rated.error}<p role="alert">It isn’t saved yet: {g.rated.error}. It’s tried again with your next game.</p>{/if}
+    {:else if g.rated}
+      <p>It didn’t count for your rating: both sides have to move first.</p>
     {/if}
     <div class="actions">
       <button class="primary" onclick={() => play.analyse()}>Analyse in the database app</button>

@@ -90,6 +90,9 @@ const NOT_BETTER_CP: i32 = 10;
 const ANALYSIS_LINES: u32 = 3;
 /// A rated game counts from this many moves by either side (PLAY-06).
 const COUNTS_FROM: usize = 2;
+/// After a refused draw in a rated game, the next can be offered so many half
+/// moves later: each answer tells what the engine thinks.
+const NEXT_OFFER: usize = 20;
 /// How much less time an engine that plays fast takes.
 const FAST: u64 = 3;
 /// What the saved game's event is, if the player doesn't change it.
@@ -123,6 +126,12 @@ struct Rated {
     games: usize,
     after: Option<u16>,
     recorded: bool,
+    /// Why it isn't.
+    error: Option<String>,
+    /// The engine stopped, and hasn't moved since.
+    failed: bool,
+    /// Half moves played when the engine last refused a draw.
+    refused: Option<usize>,
 }
 
 /// The coach's question, and the move it's about.
@@ -190,6 +199,15 @@ struct Ended {
     player: Color,
     /// In the queue.
     record: u64,
+    /// What it counted for, while it's taken back.
+    rated: Option<Rated>,
+}
+
+/// What couldn't be saved, and why.
+#[derive(Default)]
+struct NotSaved {
+    game: Option<String>,
+    rating: Option<String>,
 }
 
 /// A game to save.
@@ -260,19 +278,29 @@ impl State {
         let Some(outcome) = c.game.outcome else { return };
         let moves: Vec<Move> = c.game.moves().iter().map(|m| m.mv).collect();
         let player = c.game.player;
-        if let Some(e) = &c.ending
+        if let Some(e) = &mut c.ending
             && (&e.moves, e.outcome, e.player) == (&moves, outcome, player)
         {
             c.unsaved = false;
+            // The very game that was rated.
+            if let Some(mut rated) = e.rated.take() {
+                rated.recorded = !self.results.iter().any(|(id, _)| *id == c.id);
+                c.rated = Some(rated);
+                c.details.event = RATED_EVENT.into();
+            }
             return;
         }
         c.saved = None;
-        self.results.extend(c.rate(outcome).map(|r| (c.id, r)));
+        let result = c.rate(outcome);
+        if c.rated.as_ref().is_some_and(|r| r.after.is_none()) {
+            c.details.event = EVENT.into();
+        }
+        self.results.extend(result.map(|r| (c.id, r)));
         let update = c.home.take();
         if let Some(record) = self.enqueue(update)
             && let Some(c) = self.current.as_mut()
         {
-            c.ending = Some(Ended { moves, outcome, player, record });
+            c.ending = Some(Ended { moves, outcome, player, record, rated: None });
         }
     }
 
@@ -471,6 +499,7 @@ impl Current {
                 provisional: ratings::is_provisional(r.games),
                 after: r.after,
                 recorded: r.recorded,
+                error: r.error.clone(),
                 can_cancel: self.can_cancel(),
             }),
             started: g.played() > 0,
@@ -501,11 +530,16 @@ impl Current {
     /// Whether a rated game can be left without a result: it has hardly
     /// begun, or its engine doesn't answer.
     fn can_cancel(&self) -> bool {
-        self.is_rated() && (self.game.played() < COUNTS_FROM || self.error.is_some())
+        let failed = self.rated.as_ref().is_some_and(|r| r.failed);
+        self.is_rated() && (self.game.played() < COUNTS_FROM || failed)
     }
 
-    /// What the rated game that just ended did to the rating.
+    /// What the rated game that just ended did to the rating: nothing if a
+    /// clock ran out before both sides had moved.
     fn rate(&mut self, outcome: Outcome) -> Option<PlayRatedGameDto> {
+        if self.game.played() < COUNTS_FROM {
+            return None;
+        }
         let r = self.rated.as_mut().filter(|r| r.after.is_none())?;
         let elo = self.elo?;
         let (score, points) = match outcome.winner() {
@@ -762,7 +796,16 @@ impl Zone {
             c.elo = Some(elo);
             c.coach = false;
             c.details.event = RATED_EVENT.into();
-            c.rated = Some(Rated { speed, rating, games, after: None, recorded: false });
+            c.rated = Some(Rated {
+                speed,
+                rating,
+                games,
+                after: None,
+                recorded: false,
+                error: None,
+                failed: false,
+                refused: None,
+            });
         })
     }
 
@@ -898,8 +941,8 @@ impl Zone {
     }
 
     /// The window closes: an unfinished game is saved and the engines quit
-    /// (blocking). A rated one that counts is resigned. If a game can't be
-    /// saved, says why; the game is back then, with its clocks stopped.
+    /// (blocking). A rated one that counts is resigned. If a game or a rating
+    /// can't be saved, says so; the game is back then, with its clocks stopped.
     pub fn close(&self) -> AppResult<()> {
         // Nothing happens to the game while it's saved.
         let (left, record) = {
@@ -917,9 +960,20 @@ impl Zone {
         let coach = self.coach.lock().expect("coach lock").take();
         drop((player, coach));
         self.end_analysis();
-        let Some(why) = self.save_queue() else { return Ok(()) };
+        let why = match self.save_queue() {
+            NotSaved { game: None, rating: None } => return Ok(()),
+            NotSaved { game: Some(why), .. } => format!("The game couldn’t be saved to Played games: {why}"),
+            NotSaved { rating: Some(why), .. } => {
+                format!("The result of your rated game couldn’t be saved: {why}")
+            }
+        };
         if let Some(mut c) = left {
             let mut state = self.lock();
+            let waits = state.results.iter().any(|(id, _)| *id == c.id);
+            if let Some(r) = c.rated.as_mut().filter(|r| r.after.is_some()) {
+                r.recorded = !waits;
+                r.error = waits.then(|| why.clone());
+            }
             // Not if another window started one meanwhile.
             if state.current.is_none() {
                 // It may go on, so this isn't its last state.
@@ -1071,8 +1125,13 @@ impl Zone {
             if (if one { c.game.take_back_one(now) } else { c.game.take_back(now) }) && finished {
                 c.unsaved = false;
                 // Its result stands; what's played on from here doesn't count.
-                if c.rated.take().is_some() && c.details.event == RATED_EVENT {
-                    c.details.event = EVENT.into();
+                if let Some(rated) = c.rated.take() {
+                    if c.details.event == RATED_EVENT {
+                        c.details.event = EVENT.into();
+                    }
+                    if let Some(e) = c.ending.as_mut() {
+                        e.rated = Some(rated);
+                    }
                 }
                 if c.source.is_none() {
                     c.home = None;
@@ -1279,14 +1338,26 @@ impl Zone {
     }
 
     /// Offers the engine a draw; whether it agreed. It does in a long game
-    /// in which it isn't better.
+    /// in which it isn't better. In a rated game only on the player's turn,
+    /// as its score doesn't know of their last move before it answers.
     pub fn offer_draw(&self) -> AppResult<(bool, PlayDto)> {
         let mut agreed = false;
         let mut state = self.lock();
         let c = state.current.as_mut().ok_or_else(no_game)?;
         c.check_playing()?;
+        let plies = c.game.moves().len();
+        let long = c.game.position().fullmoves().get() >= DRAW_FROM_MOVE;
+        if c.is_rated() && !c.game.is_players_turn() {
+            return Err(AppError::invalid("offer a draw when it's your turn"));
+        }
+        if let Some(r) = c.rated.as_mut() {
+            if r.refused.is_some_and(|at| plies < at + NEXT_OFFER) {
+                return Err(AppError::invalid("your opponent just declined a draw: offer it again later"));
+            }
+            r.refused = long.then_some(plies);
+        }
         let level = c.score.is_some_and(|s| s.sort_key() <= Score::Cp(NOT_BETTER_CP).sort_key());
-        if level && c.game.position().fullmoves().get() >= DRAW_FROM_MOVE {
+        if level && long {
             c.game.agree_draw(Instant::now());
             c.unsaved = true;
             agreed = true;
@@ -1349,6 +1420,9 @@ impl Zone {
                 c.game.hold(Instant::now());
                 c.hurry = false;
                 c.error = Some(error.to_string());
+                if let Some(r) = c.rated.as_mut() {
+                    r.failed = true;
+                }
             }
             me.tell();
         });
@@ -1471,6 +1545,9 @@ impl Zone {
             if !c.game.check_flag(now) {
                 let white = c.game.turn() == Color::White;
                 c.play(mv, now);
+                if let Some(r) = c.rated.as_mut() {
+                    r.failed = false;
+                }
                 c.evals.extend(score.map(|s| (c.game.moves().len(), s.for_white(white))));
                 // Of the side the engine has from now on.
                 c.score = if for_player { score.map(Score::flip) } else { score };
@@ -1588,9 +1665,9 @@ impl Zone {
         });
     }
 
-    /// Saves the games in the queue, each tried once; why one failed, if any
-    /// did (blocking).
-    fn save_queue(&self) -> Option<String> {
+    /// Saves the games in the queue, each tried once, and the ratings; why one
+    /// failed, if any did (blocking).
+    fn save_queue(&self) -> NotSaved {
         let _saving = self.saving.lock().expect("saving lock");
         let mut failed = None;
         let mut last = 0;
@@ -1637,8 +1714,7 @@ impl Zone {
         if failed.is_none() {
             failed = self.save_notes();
         }
-        let unrated = self.save_ratings();
-        failed.or(unrated)
+        NotSaved { game: failed, rating: self.save_ratings() }
     }
 
     /// Saves the results of rated games, with `saving` held; why one
@@ -1651,17 +1727,19 @@ impl Zone {
             if saved.is_ok() {
                 state.results.remove(0);
             }
-            let current = state.current.as_mut().filter(|c| c.id == id);
+            let current = state.current.as_mut();
             match saved {
                 Ok(()) => {
-                    if let Some(r) = current.and_then(|c| c.rated.as_mut()) {
-                        r.recorded = true;
+                    if let Some(r) = current.filter(|c| c.id == id).and_then(|c| c.rated.as_mut()) {
+                        (r.recorded, r.error) = (true, None);
                     }
                 }
                 Err(e) => {
                     log::warn!("couldn't save the rating: {}", e.message);
-                    if let Some(c) = current {
-                        c.save_error = Some(e.message.clone());
+                    // The ones after it wait as well.
+                    let rated = current.and_then(|c| c.rated.as_mut());
+                    if let Some(r) = rated.filter(|r| r.after.is_some() && !r.recorded) {
+                        r.error = Some(e.message.clone());
                     }
                     return Some(e.message);
                 }
@@ -1692,7 +1770,8 @@ impl Zone {
     /// Saves the game as it stands, over what's saved of it; where
     /// (blocking).
     pub fn save_now(&self) -> AppResult<GameHome> {
-        if let Some(why) = self.save_queue() {
+        // A rating that can't be saved is no reason not to save the game.
+        if let Some(why) = self.save_queue().game {
             return Err(AppError::new(ErrorCode::Io, why));
         }
         let _saving = self.saving.lock().expect("saving lock");

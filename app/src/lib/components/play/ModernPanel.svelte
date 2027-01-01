@@ -127,7 +127,7 @@
       </div>
     {:else if play.serious}
       <div class="commands">
-        {@render command("scale", "Draw", "Offer a draw", play.against && g.started, () => play.offerDraw())}
+        {@render command("scale", "Draw", "Offer a draw", play.canOfferDraw, () => play.offerDraw())}
         {#if g.rated?.canCancel}
           {@render command("circle-slash", "Cancel", "Leave the game without a result: it doesn’t count yet", true, () => play.cancel())}
         {:else}
@@ -142,7 +142,7 @@
         {@render command("brain", "Calculate", "Work out lines while the pieces stand still; the game goes on", play.canCalculate, () => play.calculate())}
         {@render command("undo-2", "Take back", "Take back your last move (Ctrl+Z)", play.canTakeBack, play.takeBack)}
         {@render command("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", play.canMoveNow, () => play.moveNow())}
-        {@render command("scale", "Draw", "Offer a draw", play.against && g.started, () => play.offerDraw())}
+        {@render command("scale", "Draw", "Offer a draw", play.canOfferDraw, () => play.offerDraw())}
         <ResignButton>
           {#snippet children(on, ask)}{@render command("flag", "Resign", "Give up this game", on, ask)}{/snippet}
         </ResignButton>

@@ -757,7 +757,7 @@ fn a_rated_game_changes_the_rating_once() {
     let over = r.zone.resign().unwrap();
     // 200 × the 36 % expected against 1600.
     assert_eq!(over.rated.unwrap().after, Some(1428));
-    r.wait("its rating saved", |d| d.saved_in.is_some() && d.rated.is_some_and(|x| x.recorded));
+    r.wait("its rating saved", |d| d.saved_in.is_some() && d.rated.as_ref().is_some_and(|x| x.recorded));
     let games = r.rated.lock().unwrap().clone();
     assert_eq!(games.len(), 1);
     assert_eq!((games[0].score, games[0].elo, games[0].after), (PlayScoreDto::Lost, 1600, 1428));
@@ -841,4 +841,116 @@ fn a_rated_game_needs_clocks_a_rating_and_the_usual_position() {
     let strong = r.start(PlaySetupDto { elo: Some(3900), bonus_ms: 60_000, ..rated(true) });
     assert_eq!(strong.elo, Some(2500), "as strong as the engine can be held to");
     assert_eq!(strong.clocks.white_ms, 300_000, "no bonus");
+}
+
+#[test]
+fn a_clock_that_runs_out_before_both_moved_doesnt_count() {
+    let stages = vec![PlayStageDto { moves: None, time_ms: 1000, inc_ms: 0 }];
+    let short = |white| PlaySetupDto { pace: PlayPaceDto::Clock { stages: stages.clone() }, ..rated(white) };
+    let r = rig();
+    r.start(short(false));
+    let over = r.wait("the player's flag", |d| d.outcome.is_some());
+    assert_eq!((over.moves.len(), over.rated.unwrap().after), (1, None));
+    r.zone.start(config(fake_uci(), &[("Delay", "100000")]), &short(true)).unwrap();
+    r.play("e2e4");
+    let over =
+        r.wait("the engine's flag", |d| d.outcome.is_some() && d.moves.len() == 1 && d.player == "white");
+    assert_eq!(over.rated.unwrap().after, None);
+    r.zone.close().unwrap();
+    assert!(r.rated.lock().unwrap().is_empty());
+    assert!(r.saved.lock().unwrap().iter().all(|g| g.headers.event == "Play zone"));
+}
+
+/// The engine's score is from before the player's last move until it answers.
+#[test]
+fn a_draw_in_a_rated_game_is_offered_on_the_players_turn() {
+    let r = rig();
+    // Rated games start from the usual position: this one is made one later.
+    let st = PlaySetupDto { rated: false, coach: false, ..rated(true) };
+    let start = from("q3k3/8/4p3/8/8/8/7P/3QK3 b - - 0 30", true).start;
+    r.zone.start(config(fake_uci(), &[("Delay", "1000")]), &PlaySetupDto { start, ..st }).unwrap();
+    r.zone.lock().current.as_mut().unwrap().rated = Some(Rated {
+        speed: Speed::Blitz,
+        rating: 1500,
+        games: 0,
+        after: None,
+        recorded: false,
+        error: None,
+        failed: false,
+        refused: None,
+    });
+    r.wait("its move", |d| d.moves.len() == 1);
+    r.play("d1d5");
+    assert!(r.zone.offer_draw().is_err(), "it's thinking");
+    r.wait("its answer", |d| d.moves.len() == 3);
+    r.zone.lock().current.as_mut().unwrap().score = Some(Score::Cp(500));
+    assert!(!r.zone.offer_draw().unwrap().0, "it's better");
+    assert!(r.zone.offer_draw().is_err(), "not again at once");
+}
+
+#[test]
+fn a_rating_that_cant_be_saved_doesnt_hold_up_games() {
+    let bad = Arc::new(AtomicBool::new(true));
+    let fails = bad.clone();
+    let zone = Zone::new(Hooks {
+        changed: Box::new(|_| {}),
+        lines: Arc::new(|_| {}),
+        save: Box::new(|_, _| {
+            Ok(GameHome { path: "P.chessdb".into(), uid: chess_db::GameUid::from_bytes([7; 16]) })
+        }),
+        ratings: Box::new(|| Ok(Vec::new())),
+        rate: Box::new(move |_| match fails.load(Ordering::SeqCst) {
+            true => Err(AppError::invalid("disk full")),
+            false => Ok(()),
+        }),
+    });
+    zone.start(config(fake_uci(), &[]), &rated(true)).unwrap();
+    zone.play(Square::E2, Square::E4, None).unwrap();
+    until("the answer", || zone.view().unwrap().moves.len() == 2);
+    zone.resign().unwrap();
+    let told = || zone.view().unwrap().rated.unwrap();
+    until("the reason", || told().error.is_some());
+    let over = zone.view().unwrap();
+    assert!(over.saved_in.is_some() && over.save_error.is_none() && !told().recorded);
+
+    zone.start(config(fake_uci(), &[]), &setup(true)).unwrap();
+    zone.play(Square::D2, Square::D4, None).unwrap();
+    until("the answer", || zone.view().unwrap().moves.len() == 2);
+    zone.save_now().expect("the casual game is saved");
+    assert!(zone.close().unwrap_err().message.contains("rated game"));
+    bad.store(false, Ordering::SeqCst);
+    zone.close().unwrap();
+}
+
+#[test]
+fn a_rated_game_can_be_left_until_a_failed_engine_moves_again() {
+    let r = rig();
+    r.start(rated(true));
+    r.play("e2e4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    let engine = |options| r.zone.lock().current.as_mut().unwrap().config = config(fake_uci(), options);
+    engine(&[("CrashOnGo", "true")]);
+    r.play("d2d4");
+    r.wait("the failure", |d| d.error.is_some());
+    engine(&[("Delay", "1500")]);
+    assert!(r.zone.move_now().unwrap().rated.unwrap().can_cancel, "it may hang");
+    let dto = r.wait("its move", |d| d.moves.len() == 4);
+    assert!(!dto.rated.unwrap().can_cancel);
+}
+
+#[test]
+fn a_rated_game_taken_back_and_replayed_is_the_same_one() {
+    let r = rig();
+    r.start(rated(true));
+    r.play("e2e4");
+    r.wait("the answer", |d| d.moves.len() == 2);
+    r.zone.resign().unwrap();
+    r.wait("its rating saved", |d| d.saved_in.is_some() && d.rated.as_ref().is_some_and(|x| x.recorded));
+    assert!(r.zone.take_back().unwrap().rated.is_none());
+    r.zone.replay().unwrap();
+    let again = r.zone.resign().unwrap().rated.unwrap();
+    assert_eq!((again.after, again.recorded), (Some(1428), true));
+    r.zone.close().unwrap();
+    assert_eq!((r.rated.lock().unwrap().len(), r.saved()), (1, 1));
+    assert_eq!(r.saved.lock().unwrap()[0].headers.event, "Rated game");
 }

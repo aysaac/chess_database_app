@@ -775,7 +775,9 @@ class PlayStore {
     // After a reload of the page, how it began is read off the game.
     const start = g.startFen === START_FEN ? null : { fen: g.startFen, moves: [], position: g.startFen, title: "", dests: {} };
     const same = this.#begun ?? { start, pace: g.pace, elo: g.elo, bonusMs: 0, rated: !!g.rated, fast: !!g.rated && this.fast };
-    return this.#begin({ ...same, white: g.player !== "white", ...this.#about() });
+    // A rated game that was taken back went on as a casual one.
+    const rated = !!g.rated;
+    return this.#begin({ ...same, rated, fast: rated && same.fast, white: g.player !== "white", ...this.#about() });
   }
   #about() {
     return { coach: this.coach, name: this.name.trim() || "You", date: pgnDate(new Date()) };
@@ -822,7 +824,17 @@ class PlayStore {
     else this.redraw++;
   }
   answer = (keep: boolean) => this.#do(() => api.playAnswer(keep));
-  takeBack = () => this.#do(api.playTakeBack);
+  takeBack = async () => {
+    const rated = !!this.game?.rated;
+    await this.#do(api.playTakeBack);
+    // What's played on from a rated game is casual, so the coach is back.
+    if (rated && this.game && !this.game.rated && this.coach) await this.#do(() => api.playCoach(true));
+  };
+  /** In a rated game only on the player's turn. */
+  get canOfferDraw(): boolean {
+    const g = this.game;
+    return this.against && !!g?.started && (!this.serious || g.turn === g.player);
+  }
   replay = () => this.#do(api.playReplay);
   resign = () => this.#do(api.playResign);
   stopClocks = (stop: boolean) => this.#do(() => api.playStopClocks(stop));

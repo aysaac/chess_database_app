@@ -38,7 +38,7 @@
           step="10"
           value={play.ratedElo}
           aria-label="Opponent’s rating"
-          oninput={(e) => (play.elo = e.currentTarget.valueAsNumber)}
+          oninput={(e) => (play.elo = e.currentTarget.valueAsNumber >= range.max ? null : e.currentTarget.valueAsNumber)}
         />
       </label>
     {/if}

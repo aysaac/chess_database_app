@@ -94,7 +94,7 @@ function ratedPage(): Page[] {
             g.rated!.canCancel
               ? button("circle-slash", "Cancel", "Leave the game without a result: it doesn’t count yet", () => play.cancel())
               : { kind: "resign", label: "Resign" },
-            button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.against || !g.started }),
+            button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.canOfferDraw }),
           ],
         },
         { label: "Board", commands: [button("arrow-up-down", "Flip board", "Flip board (Ctrl+F)", () => play.flip())] },
@@ -135,7 +135,7 @@ export function pages(): Page[] {
             button("arrow-up", "Move now", "The engine moves at once. On your turn it plays your move, and you take the other side", () => play.moveNow(), { off: !play.canMoveNow }),
             [
               { kind: "resign", label: "Resign" },
-              button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.against || !g?.started }),
+              button("scale", "Offer draw", "Offer draw", () => play.offerDraw(), { off: !play.canOfferDraw }),
               check("Stop clocks", "Pause the game; a move lets the clocks go on", inGame && !!g?.clocks.stopped, (on) => play.stopClocks(on), !play.against),
             ],
           ],
