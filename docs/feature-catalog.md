@@ -310,7 +310,8 @@ no licence. Nothing plays below 1320 yet.
 **Any UCI engine can play** (ENG-01): chosen under the opponents, or added
 there (Leela Chess Zero, whose `lc0` on PATH is found by itself, or another
 program). The default engine still advises, analyses and scores. An engine
-without `UCI_Elo` plays at full strength.
+without `UCI_Elo` plays at full strength. Its clock stands while it loads
+(Leela's network takes seconds).
 
 Fritz 20's engine is one too: `Fritz 20 AVX512.exe`, in
 `C:\Program Files (x86)\Common Files\ChessBase\Engines.UCI\Fritz 20\`. It has

@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use crate::EngineError;
 use crate::uci::{Info, UciOption, parse_bestmove, parse_info, parse_option};
 
-/// How long an engine may take to answer `uci` and `isready`.
+/// How long an engine may take to answer `uci`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Longer: Leela loads its network before it answers the first `isready`.
+/// The same for `isready`. Longer: Leela loads its network before it answers the first `isready`.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long an engine may take to answer `stop` with `bestmove`.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -283,18 +283,35 @@ impl Engine {
 
     /// Waits until the engine has processed everything sent so far.
     pub fn sync(&mut self) -> Result<(), EngineError> {
+        self.sync_unless(&|| false)
+    }
+
+    /// The same, but gives up with [`EngineError::Cancelled`] once
+    /// `cancelled`: it can take a minute. The engine is then to be dropped.
+    pub fn sync_unless(&mut self, cancelled: &dyn Fn() -> bool) -> Result<(), EngineError> {
         self.send("isready")?;
         let deadline = Instant::now() + READY_TIMEOUT;
         loop {
-            if self.recv_until(deadline, "isready")? == "readyok" {
-                return Ok(());
+            match self.recv_until(deadline.min(Instant::now() + Duration::from_millis(50)), "isready") {
+                Ok(line) if line == "readyok" => return Ok(()),
+                Ok(_) => {}
+                Err(EngineError::Timeout(_)) if Instant::now() < deadline => {}
+                Err(e) => return Err(e),
+            }
+            if cancelled() {
+                return Err(EngineError::Cancelled);
             }
         }
     }
 
     pub fn new_game(&mut self) -> Result<(), EngineError> {
+        self.new_game_unless(&|| false)
+    }
+
+    /// [`Engine::new_game`], given up as [`Engine::sync_unless`] is.
+    pub fn new_game_unless(&mut self, cancelled: &dyn Fn() -> bool) -> Result<(), EngineError> {
         self.send("ucinewgame")?;
-        self.sync()
+        self.sync_unless(cancelled)
     }
 
     /// Starts a search. Read the output with [`Engine::next_event`] until

@@ -9,7 +9,8 @@
 //! binary (tests copy it into a folder of their own), the n-th start does
 //! what the n-th word there says: `ok`, `refuse` (exit with status 3 before
 //! the handshake, like an engine that allows one instance) or `slow:<ms>`
-//! (wait that long first). The count is kept in `count.txt` next to it.
+//! (wait that long first) or `load:<ms>` (take that long over the first
+//! `isready`, like Leela over its network). The count is kept in `count.txt` next to it.
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -191,11 +192,12 @@ fn go(state: &State, args: &str, input: &Receiver<String>) -> Option<String> {
 }
 
 /// Follows `starts.txt` next to the binary, if there is one (see the top).
-fn scripted_start() {
+/// How long the first `isready` takes.
+fn scripted_start() -> Duration {
     let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf())) else {
-        return;
+        return Duration::ZERO;
     };
-    let Ok(script) = std::fs::read_to_string(dir.join("starts.txt")) else { return };
+    let Ok(script) = std::fs::read_to_string(dir.join("starts.txt")) else { return Duration::ZERO };
     let count = dir.join("count.txt");
     let n =
         std::fs::read_to_string(&count).ok().and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(0) + 1;
@@ -206,16 +208,18 @@ fn scripted_start() {
             std::process::exit(3);
         }
         Some(word) => {
-            if let Some(ms) = word.strip_prefix("slow:").and_then(|ms| ms.parse().ok()) {
+            let after = |what: &str| word.strip_prefix(what).and_then(|ms| ms.parse().ok());
+            if let Some(ms) = after("slow:") {
                 std::thread::sleep(Duration::from_millis(ms));
             }
+            Duration::from_millis(after("load:").unwrap_or(0))
         }
-        None => {}
+        None => Duration::ZERO,
     }
 }
 
 fn main() {
-    scripted_start();
+    let mut load = scripted_start();
     let (tx, input) = channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -249,7 +253,10 @@ fn main() {
                 out("option name Clear Hash type button");
                 out("uciok");
             }
-            "isready" => out("readyok"),
+            "isready" => {
+                std::thread::sleep(std::mem::take(&mut load));
+                out("readyok")
+            }
             "ucinewgame" | "stop" => {}
             "setoption" => {
                 let (name, value) = match args.strip_prefix("name ").and_then(|a| a.split_once(" value ")) {

@@ -736,6 +736,7 @@ fn an_opponent_has_its_style_its_openings_and_its_name() {
     r.start(PlaySetupDto { opponent: Some(PlayOpponentDto::Endgame), ..from(fen, false) });
     let dto = r.wait("its move", |d| d.moves.len() == 1);
     assert!(dto.error.is_none() && dto.moves[0].eval.is_some());
+    assert_eq!(dto.moves[0].uci, "d1d8");
     while let Ok(lines) = r.lines.try_recv() {
         assert!(lines.lines.len() <= 1, "only its own line is shown");
     }
@@ -761,4 +762,72 @@ fn the_engine_that_plays_isnt_the_one_that_helps() {
     let dto = r.wait("its move", |d| d.moves.len() == 1);
     assert!(dto.error.is_none());
     assert!(r.zone.hint().is_ok(), "the other engine advises");
+}
+
+/// Leela takes seconds to load its network, and that isn't thinking.
+#[test]
+fn an_engine_that_loads_loses_no_time() {
+    for script in ["slow:1800", "load:1800"] {
+        let dir = tempfile::tempdir().unwrap();
+        let r = rig();
+        let stage = PlayStageDto { moves: None, time_ms: 1000, inc_ms: 0 };
+        let blitz = PlaySetupDto { pace: PlayPaceDto::Clock { stages: vec![stage] }, ..setup(true) };
+        r.zone.start(config(scripted_fake_uci(dir.path(), script), &[]), &blitz).unwrap();
+        r.play("e2e4");
+        let dto = r.wait("its move, or the end", |d| d.moves.len() == 2 || d.outcome.is_some());
+        assert!(dto.outcome.is_none(), "{script}: {:?}", dto.outcome);
+        assert!(dto.clocks.black_ms > 500, "{script}: {}", dto.clocks.black_ms);
+        assert!(dto.clocks.running, "the player's clock goes");
+    }
+}
+
+/// Nothing waits for an engine that loads once it isn't wanted any more.
+#[test]
+fn an_engine_that_loads_holds_nothing_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let loads = || {
+        let path = dir.path().join("loads");
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).unwrap();
+        config(scripted_fake_uci(&path, "load:20000"), &[])
+    };
+    let soon = |since: Instant, what: &str| assert!(since.elapsed() < Duration::from_secs(5), "{what}");
+    let wait = || std::thread::sleep(Duration::from_millis(300));
+
+    // The opponent's, when another plays instead.
+    let r = rig();
+    r.zone.start(loads(), &setup(false)).unwrap();
+    wait();
+    let since = Instant::now();
+    r.start(setup(false));
+    r.wait("the other engine's move", |d| d.moves.len() == 1);
+    soon(since, "another opponent");
+
+    // And when the window closes.
+    r.zone.start(loads(), &setup(false)).unwrap();
+    wait();
+    let since = Instant::now();
+    r.zone.close().unwrap();
+    soon(since, "closing with the opponent loading");
+
+    // The coach's and the analysis's.
+    let engines = Engines { plays: config(fake_uci(), &[]), helps: loads() };
+    r.zone.start(engines, &setup(true)).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| assert!(r.zone.hint().is_err()));
+        wait();
+        let since = Instant::now();
+        r.zone.close().unwrap();
+        soon(since, "closing with the coach loading");
+    });
+    let engines = Engines { plays: config(fake_uci(), &[]), helps: loads() };
+    r.zone.start(engines, &setup(true)).unwrap();
+    r.zone.set_mode(PlayModeDto::Analysis).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| r.zone.analyse(None).unwrap());
+        wait();
+        let since = Instant::now();
+        r.zone.set_mode(PlayModeDto::Play).unwrap();
+        soon(since, "ending an analysis that loads");
+    });
 }
