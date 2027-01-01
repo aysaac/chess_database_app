@@ -7,6 +7,7 @@ use chess_core::game::GameEditor;
 use chess_db::{Database, GameId, GameUid, SortSpec, sorted_subset};
 use chess_jobs::{JobId, JobManager};
 
+use crate::assist::Assist;
 use crate::commands::duplicates::DbDuplicates;
 use crate::dto::{ImportReportDto, LinesDto, PlansDto};
 use crate::engines::Analysis;
@@ -344,6 +345,8 @@ pub struct AppState {
     /// Where the app keeps its own data, such as the sample database (QOL-08).
     data_dir: OnceLock<PathBuf>,
     pub analysis: Mutex<Option<Analysis>>,
+    /// Assisted analysis's engine (ENG-10).
+    pub assist: Assist,
     /// The replay trainings' engine (TRN-03); they own it.
     trainer: Mutex<Weak<Trainer>>,
     /// The batch analysis running (ANL-03): one at a time.

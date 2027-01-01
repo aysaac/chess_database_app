@@ -14,6 +14,7 @@
   import { MOVE_NAGS, nagSymbol, POSITION_NAGS } from "../format";
   import { pasteGame, pastePosition } from "../paste";
   import { analysis } from "../stores/analysis.svelte";
+  import { assist } from "../stores/assist.svelte";
   import { appearance } from "../stores/appearance.svelte";
   import { batch } from "../stores/batch.svelte";
   import { board } from "../stores/board.svelte";
@@ -102,6 +103,7 @@
       { id: "this-game", label: "This game", icon: "badge-alert", body: thisGameGroup },
       { id: "position", label: "This position", icon: "microscope", body: positionGroup },
       { id: "batch", label: "In the background", icon: "layers", body: batchGroup },
+      { id: "work", label: "While you work", icon: "eye", body: workGroup },
     ],
     training: [
       { id: "play", label: "Play", icon: "swords", body: playGroup },
@@ -440,6 +442,18 @@
       title="Add engines, choose the default and set its options"
       {compact}
       onclick={() => (engineDialog = true)}
+    />
+  </div>
+{/snippet}
+
+{#snippet workGroup()}
+  <div class="col">
+    <RibbonCheck
+      label="Assisted analysis"
+      title="Outline the squares a picked-up piece can go to: green for good moves, yellow and orange for weaker ones, red for blunders"
+      checked={assist.on}
+      disabled={training.active}
+      onchange={(on) => (assist.on = on)}
     />
   </div>
 {/snippet}

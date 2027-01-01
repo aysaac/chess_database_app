@@ -10,6 +10,7 @@ use chess_engine::{Engine, EngineError, Limits};
 use chess_jobs::JobError;
 use tauri::{AppHandle, Manager, State};
 
+use crate::assist;
 use crate::dto::{AnalysisStatusDto, EngineDto, GameViewDto};
 use crate::engines::{self, Analysis, Events, ThreatSearch};
 use crate::error::{AppError, AppResult, ErrorCode};
@@ -88,7 +89,11 @@ pub async fn add_engine(state: State<'_, AppState>, path: String) -> AppResult<V
 }
 
 #[tauri::command]
-pub async fn remove_engine(state: State<'_, AppState>, id: String) -> AppResult<Vec<EngineDto>> {
+pub async fn remove_engine(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<Vec<EngineDto>> {
     let running = state.analysis.lock().expect("analysis lock").as_ref().is_some_and(|a| a.engine_id == id);
     if running {
         stop_analysis_now(&state);
@@ -99,6 +104,8 @@ pub async fn remove_engine(state: State<'_, AppState>, id: String) -> AppResult<
             s.default_engine = None;
         }
     });
+    // Once it's out of the settings, so a scan can't start it again.
+    std::thread::spawn(move || app.state::<AppState>().assist.drop_engine(&id));
     Ok(engine_list(&state))
 }
 
@@ -293,6 +300,32 @@ pub async fn set_analysis_threat(
 ) -> AppResult<AnalysisStatusDto> {
     set_threat(&state, on, threat_starter(app.clone(), Events::app(app)));
     Ok(status(&state))
+}
+
+/// Scores every move of the position on `session`'s board (ENG-10), with the
+/// default engine on a small process of its own; the scores come as
+/// `move-scores` events. A newer call replaces it. The first call starts the
+/// engine and returns once it's up, or with why it can't start.
+#[tauri::command]
+pub async fn scan_moves(app: AppHandle, state: State<'_, AppState>, session: u32) -> AppResult<()> {
+    let asked = state.assist.ask();
+    let events = Events::app(app.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        assist::scan(&app.state::<AppState>(), &events, asked, session)
+    })
+    .await
+    .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))?
+}
+
+/// Assisted analysis went off (ENG-10): its engine quits, also one that is
+/// still starting.
+#[tauri::command]
+pub async fn stop_move_scan(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    state.assist.ask();
+    // Taking it waits for a start to finish, so not on the async threads.
+    tauri::async_runtime::spawn_blocking(move || drop(app.state::<AppState>().assist.take()))
+        .await
+        .map_err(|e| AppError::new(ErrorCode::Internal, e.to_string()))
 }
 
 /// A threat engine (ENG-07) to start for the running analysis.

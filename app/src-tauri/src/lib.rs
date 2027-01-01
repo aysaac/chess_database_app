@@ -2,6 +2,7 @@
 //! All state and logic live in Rust; the webview renders views and sends
 //! user intents.
 
+mod assist;
 mod chessbase_login;
 mod commands;
 mod dto;
@@ -283,6 +284,8 @@ pub fn run() {
             commands::engine::analysis_status,
             commands::engine::set_analysis_lines,
             commands::engine::set_analysis_threat,
+            commands::engine::scan_moves,
+            commands::engine::stop_move_scan,
             commands::engine::add_engine_line,
             commands::engine::blunder_check,
             commands::batch::analyse_games,

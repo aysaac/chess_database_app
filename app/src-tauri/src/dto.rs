@@ -898,6 +898,32 @@ pub struct ThreatDto {
     pub start_failed: bool,
 }
 
+/// A move's score (ENG-10), from White's point of view.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MoveScoreDto {
+    /// Castling as `e1g1`.
+    pub uci: String,
+    pub depth: u32,
+    pub eval: EvalDto,
+}
+
+/// The scores of the moves in a position (ENG-10, event `move-scores`),
+/// while a scan runs and once it's over. `error` is set when its engine
+/// failed; the next scan starts another.
+#[derive(Debug, Clone, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MoveScoresDto {
+    pub session: u32,
+    pub fen: String,
+    pub finished: bool,
+    /// Every legal move once the scan has been through them all.
+    pub moves: Vec<MoveScoreDto>,
+    pub error: Option<String>,
+}
+
 /// A UCI option as the engine declares it.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]

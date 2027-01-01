@@ -21,6 +21,7 @@
   import StatusBar from "./lib/components/StatusBar.svelte";
   import WelcomeGuide from "./lib/components/WelcomeGuide.svelte";
   import { analysis } from "./lib/stores/analysis.svelte";
+  import { assist } from "./lib/stores/assist.svelte";
   import { course } from "./lib/stores/course.svelte";
   import { db } from "./lib/stores/db.svelte";
   import { dossier } from "./lib/stores/dossier.svelte";
@@ -32,6 +33,9 @@
   import { prefs } from "./lib/stores/prefs.svelte";
   import { ribbon } from "./lib/stores/ribbon.svelte";
   import { beforeClose } from "./lib/windowClose";
+
+  // Assisted analysis (ENG-10) follows the board.
+  assist.start();
 
   // The board is the largest square that fits the middle of the dock
   // (UI-04) above the nav bar, whatever the sides around it take. Keep these

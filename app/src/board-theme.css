@@ -30,6 +30,68 @@
   background: radial-gradient(transparent 0%, transparent 78%, rgba(20, 40, 30, 0.3) 80%);
 }
 
+/* Assisted analysis (ENG-10): the squares the piece in hand can go to, by
+   how good the move is. As in ChessBase, a rounded outline just inside the
+   square, which stays clear. The position's best move has the strong green
+   to itself, and a thicker line for those who can't tell the colours apart. */
+.chessboard.cg-wrap {
+  --assist-mate: #111111;
+  --assist-best: #1fb530;
+  --assist-great: #93d650;
+  --assist-good: #d3e03c;
+  --assist-inaccuracy: #e3b233;
+  --assist-mistake: #f07a1c;
+  --assist-blunder: #f0281c;
+}
+
+/* The outline replaces the dots and the capture ring. */
+.chessboard.cg-wrap cg-board square.assist.move-dest.move-dest {
+  background-image: none;
+  container-type: size;
+}
+
+/* Sized by the square (cqw), so it looks the same on a small board. */
+.chessboard.cg-wrap cg-board square.assist::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: max(2px, 3.5cqw) solid var(--assist);
+  border-radius: 25%;
+}
+
+.chessboard.cg-wrap cg-board square.assist-great {
+  --assist: var(--assist-great);
+}
+
+.chessboard.cg-wrap cg-board square.assist-good {
+  --assist: var(--assist-good);
+}
+
+.chessboard.cg-wrap cg-board square.assist-inaccuracy {
+  --assist: var(--assist-inaccuracy);
+}
+
+.chessboard.cg-wrap cg-board square.assist-mistake {
+  --assist: var(--assist-mistake);
+}
+
+.chessboard.cg-wrap cg-board square.assist-blunder {
+  --assist: var(--assist-blunder);
+}
+
+.chessboard.cg-wrap cg-board square.assist-best {
+  --assist: var(--assist-best);
+}
+
+.chessboard.cg-wrap cg-board square.assist-best::after {
+  border-width: max(3px, 5cqw);
+}
+
+.chessboard.cg-wrap cg-board square.assist-mate {
+  --assist: var(--assist-mate);
+}
+
 .chessboard.cg-wrap cg-board square.check {
   background: radial-gradient(
     ellipse at center,
