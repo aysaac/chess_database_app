@@ -11,6 +11,11 @@
 #   Run workflow), builds the same installers without a release; they are
 #   attached to the run as artifacts.
 #
+# - The app updates itself from the latest *published* release (INF-05): the
+#   installers are signed with the update key (secret TAURI_SIGNING_PRIVATE_KEY,
+#   scripts/setup-update-key.sh) and the last job puts latest.json on the draft.
+#   Without the key a tag fails; other runs build installers without signatures.
+#
 # Nothing is code-signed yet: Windows SmartScreen and macOS Gatekeeper warn on
 # first launch (the release notes below say how to get past them).
 name: Release
@@ -19,7 +24,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "app/src-tauri/windows/**"]
   workflow_dispatch:
 
 permissions:
@@ -61,6 +66,22 @@ jobs:
             exit 1
           fi
 
+      # createUpdaterArtifacts (tauri.updater.json) needs the key, so it's only
+      # turned on where there is one.
+      - name: Check the update key
+        id: key
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          pub="$(node -p "require('./app/src-tauri/tauri.conf.json').plugins.updater.pubkey")"
+          if [[ -n "$KEY" && -n "$pub" ]]; then
+            echo "args=--config src-tauri/tauri.updater.json" >>"$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "::error::no update key: run scripts/setup-update-key.sh once and merge the public key (docs/releasing.md)"
+            exit 1
+          fi
+
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -94,9 +115,13 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: app
-          args: --target ${{ matrix.target }} --config src-tauri/tauri.stockfish.json
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.stockfish.json ${{ steps.key.outputs.args }}
+          # The last job writes it, once the AppImage is final.
+          includeUpdaterJson: false
           # Empty unless this run is for a tag: then only build, no release.
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: Chess Database ${{ github.ref_name }}
@@ -115,6 +140,8 @@ jobs:
 
             Stockfish 19 is included; the app finds it on its own.
 
+            From v1.2.0 on, the app finds new versions and updates itself. To update an older one, install this over it: no need to uninstall first, and your databases and settings stay.
+
             ## First launch
 
             - **Windows:** the installers aren't code-signed yet: "Windows protected your PC" → **More info** → **Run anyway**.
@@ -126,17 +153,26 @@ jobs:
 
       # On a tag the action has already attached the AppImage to the draft:
       # replace it. GitHub writes the spaces in file names as dots.
+      # Its signature was of the file before the fix, so it's signed again.
       - name: Fix the AppImage for newer systems
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
+          version="$(node -p "require('./app/src-tauri/tauri.conf.json').version")"
           for app in target/${{ matrix.target }}/release/bundle/appimage/*.AppImage; do
             scripts/fix-appimage.sh "$app"
+            if [[ -n "${{ steps.key.outputs.args }}" ]]; then
+              rm -f "$app.sig"
+              (cd app && npx tauri signer sign --app-version "$version" "$GITHUB_WORKSPACE/$app")
+            fi
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
               name="$(basename "$app" | tr ' ' .)"
               cp "$app" "$RUNNER_TEMP/$name"
-              gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$name" --clobber
+              cp "$app.sig" "$RUNNER_TEMP/$name.sig"
+              gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sig" --clobber
             fi
           done
 
@@ -171,4 +207,44 @@ jobs:
           if ($p.HasExited) { throw "the app stopped at once, exit code $($p.ExitCode)" }
           "Running, window title: '$($p.MainWindowTitle)'"
           if (-not $p.MainWindowTitle) { throw "the app has no window" }
-          Stop-Process $p
+
+          # Over the version that's running, engine and all, as an update does
+          # (windows/installer-hooks.nsh): it's replaced and starts again.
+          $engine = Join-Path $app.DirectoryName "stockfish.exe"
+          $info = New-Object System.Diagnostics.ProcessStartInfo $engine
+          $info.UseShellExecute = $false
+          $info.RedirectStandardInput = $true
+          $e = [System.Diagnostics.Process]::Start($info)
+          $setupRun = Start-Process $setup.FullName -ArgumentList "/P", "/UPDATE", "/R" -PassThru
+          if (-not $setupRun.WaitForExit(120000)) { throw "the installer hangs over a running app" }
+          if ($setupRun.ExitCode -ne 0) { throw "installing over a running app failed, exit code $($setupRun.ExitCode)" }
+          $p.Refresh()
+          if (-not $p.HasExited) { throw "the old app still runs" }
+          if (-not (Test-Path $engine)) { throw "Stockfish is gone after the update" }
+          Start-Sleep 10
+          $new = Get-Process chess-app -ErrorAction SilentlyContinue
+          if (-not $new) { throw "the app didn't start after the update" }
+          "Updated in place and running again"
+          $e.Kill()
+          $new | Stop-Process
+
+  # What installed copies read to find this version. Nobody sees it until the
+  # draft is published: the app asks for the latest published release's.
+  update-manifest:
+    name: latest.json
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir sigs
+          gh release download "$GITHUB_REF_NAME" --pattern "*.sig" --dir sigs
+          node scripts/update-manifest.mjs sigs "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" >latest.json
+          cat latest.json
+          gh release upload "$GITHUB_REF_NAME" latest.json --clobber

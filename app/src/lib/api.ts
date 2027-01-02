@@ -1,4 +1,6 @@
 // Typed wrappers around the Tauri commands in app/src-tauri/src/commands.
+import type { AppUpdateDto } from "./bindings/AppUpdateDto";
+import type { AppUpdateProgressDto } from "./bindings/AppUpdateProgressDto";
 import type { DbSyncDto } from "./bindings/DbSyncDto";
 import type { LimitPolicyDto } from "./bindings/LimitPolicyDto";
 import type { ChessBaseAccountDto } from "./bindings/ChessBaseAccountDto";
@@ -146,6 +148,16 @@ export const api = {
   takeEditorImports: (label: string) => invoke<string[]>("take_editor_imports", { label }),
   /** What files dropped on the window are (IO-09). */
   inspectFiles: (paths: string[]) => invoke<DroppedFileDto[]>("inspect_files", { paths }),
+  /** Looks for a newer version of the app (INF-05). */
+  appUpdateCheck: () => invoke<AppUpdateDto>("app_update_check"),
+  /** Downloads the version found; progress comes through `onAppUpdateProgress`. */
+  appUpdateDownload: () => invoke<void>("app_update_download"),
+  /** Asks every window but the library's to close. */
+  appUpdateCloseWindows: () => invoke<void>("app_update_close_windows"),
+  /** Installs the version downloaded and restarts the app; only returns when it fails. */
+  appUpdateInstall: () => invoke<void>("app_update_install"),
+  /** Opens the release's page in the browser. */
+  appUpdateOpenPage: () => invoke<void>("app_update_open_page"),
   listWindows: () => invoke<string[]>("list_windows"),
   closeDb: (handle: number) => invoke<void>("close_db", { handle }),
   referenceDb: () => invoke<ReferenceDbDto | null>("reference_db"),
@@ -648,6 +660,10 @@ export function onThreat(cb: (threat: ThreatDto) => void): Promise<UnlistenFn> {
 /** The scores of a position's moves (ENG-10). */
 export function onMoveScores(cb: (scores: MoveScoresDto) => void): Promise<UnlistenFn> {
   return listen<MoveScoresDto>("move-scores", (e) => cb(e.payload));
+}
+
+export function onAppUpdateProgress(cb: (progress: AppUpdateProgressDto) => void): Promise<UnlistenFn> {
+  return listen<AppUpdateProgressDto>("app-update", (e) => cb(e.payload));
 }
 
 export function onJob(cb: (job: JobDto) => void): Promise<UnlistenFn> {

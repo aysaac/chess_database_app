@@ -1,9 +1,11 @@
 <script lang="ts">
   // App settings: appearance, the board's look and the database manager; more
   // sections join this dialog later.
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { APP_THEMES, appearance } from "../stores/appearance.svelte";
   import { PREVIEW_LAYOUTS, library } from "../stores/library.svelte";
   import AppColorsPicker from "./AppColorsPicker.svelte";
+  import AppUpdateSettings from "./AppUpdateSettings.svelte";
   import BoardBackgroundPicker from "./BoardBackgroundPicker.svelte";
   import BoardThemePicker from "./BoardThemePicker.svelte";
   import Modal from "./Modal.svelte";
@@ -58,6 +60,10 @@
       {/each}
     </div>
   </section>
+  <!-- Updating closes every other window, so it's done from the library's. -->
+  {#if getCurrentWindow().label === "main"}
+    <AppUpdateSettings />
+  {/if}
   {#snippet actions()}
     <button class="primary" onclick={onClose}>Done</button>
   {/snippet}

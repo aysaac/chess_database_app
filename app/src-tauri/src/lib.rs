@@ -89,7 +89,10 @@ pub fn run() {
         // paste buttons (IO-08) read it, from Rust only, so the frontend
         // gets no clipboard permissions.
         .plugin(tauri_plugin_clipboard_manager::init())
+        // App updates (INF-05), used from Rust only.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
+        .manage(commands::app_update::PendingUpdate::default())
         .on_page_load(|webview, payload| match payload.event() {
             // A page loading again (a reload) starts with no tabs: the
             // sessions of the one before go (they'd count as games open in
@@ -389,6 +392,12 @@ pub fn run() {
             commands::play::play_close,
             commands::play::play_open_game,
             commands::play::take_editor_game,
+            // App updates (INF-05).
+            commands::app_update::app_update_check,
+            commands::app_update::app_update_download,
+            commands::app_update::app_update_close_windows,
+            commands::app_update::app_update_install,
+            commands::app_update::app_update_open_page,
             dev_log,
         ])
         .run(tauri::generate_context!())

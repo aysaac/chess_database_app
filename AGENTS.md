@@ -81,6 +81,9 @@ scripts/fetch-testdata.sh
 # End-to-end smoke test of the real app, on a private headless display (needs sway)
 scripts/smoke/run.sh [scripts/smoke/DRIVER.js]
 
+# App updates (INF-05) end to end: an AppImage updates itself from a stand-in release (several minutes)
+scripts/smoke/app-update.sh
+
 # Any other window you need to open: run it off-screen, never on the user's desktop
 scripts/offscreen.sh COMMAND [ARGS...]
 
