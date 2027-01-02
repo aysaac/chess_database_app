@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod batch;
 pub mod book;
 pub mod check;

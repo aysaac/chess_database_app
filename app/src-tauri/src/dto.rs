@@ -29,6 +29,8 @@ pub mod sync;
 pub mod tablebase;
 /// Replay training (TRN-03).
 pub mod training;
+/// App updates (INF-05).
+pub mod update;
 
 use std::collections::{BTreeMap, HashMap};
 

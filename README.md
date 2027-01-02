@@ -17,7 +17,9 @@ Installers for Windows and Linux (AppImage, `.deb`, `.rpm`) are on the
 the last ones for macOS are in
 [v1.0.0](https://github.com/aysaac/chess_database_app/releases/tag/v1.0.0).
 Stockfish is included. The installers aren't code-signed yet; the release notes say
-how to get past the warning on first launch.
+how to get past the warning on first launch. After v1.1.0, the app offers new
+versions when it starts and updates itself; an installer also goes over the
+version you have, with no need to uninstall it.
 
 ## What you can do
 

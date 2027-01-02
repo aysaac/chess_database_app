@@ -84,6 +84,7 @@ Two sides of one program:
 | INF-02 | Settings/preferences persistence (per-user, per-DB) | CB+FR | P1 | — | |
 | INF-03 | Crash-safe writes (journaling / atomic appends) | CB | P1 | DB-01 | ChessBase DB corruption is a known pain point. Do better here |
 | INF-04 | Logging & diagnostics (engine I/O log, error reports) | CB+FR | P1 | — | |
+| INF-05 | App updates: a new version found, downloaded and installed from the app; installers that go over an installed version | CB+FR | P1 | INF-02 | Offered in the database manager, never installed by itself; from the latest published GitHub release, signed with the update key ([releasing.md](releasing.md) › App updates) |
 
 ### CORE — Chess rules & notation primitives
 

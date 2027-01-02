@@ -25,6 +25,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
+# INF-05: updates. 2.13 needs Rust 1.90 and a newer Tauri. Without `zip`: our
+# release files are never archives.
+tauri-plugin-updater = { version = "~2.12", default-features = false, features = ["rustls-tls", "system-proxy"] }
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true

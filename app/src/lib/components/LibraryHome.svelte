@@ -10,6 +10,8 @@
   import { db, inDocuments } from "../stores/db.svelte";
   import { jobs } from "../stores/jobs.svelte";
   import { notices } from "../stores/notify.svelte";
+  import { appUpdate } from "../stores/appUpdate.svelte";
+  import AppUpdateBar from "./AppUpdateBar.svelte";
   import FileDrop from "./FileDrop.svelte";
   import Icon from "./Icon.svelte";
   import LibraryBrowser from "./LibraryBrowser.svelte";
@@ -30,7 +32,10 @@
   /** The courses added (TRN-07). */
   let courses = $state<CourseInfoDto[]>([]);
 
-  onMount(() => void loadCourses());
+  onMount(() => {
+    void loadCourses();
+    void appUpdate.start();
+  });
 
   async function loadCourses() {
     try {
@@ -139,6 +144,8 @@
     >
     <button class="btn primary" disabled={busy} onclick={() => (choosing = true)}>+ New database</button>
   </header>
+
+  <AppUpdateBar />
 
   <LibraryBrowser {courses} onOpen={open} onSettings={() => (showSettings = true)} />
 </div>
