@@ -93,6 +93,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .manage(commands::app_update::PendingUpdate::default())
+        .manage(commands::app_update::RunningCopies::default())
         .on_page_load(|webview, payload| match payload.event() {
             // A page loading again (a reload) starts with no tabs: the
             // sessions of the one before go (they'd count as games open in
@@ -129,6 +130,7 @@ pub fn run() {
                 None => (app.path().app_config_dir()?, app.path().app_data_dir()?),
             };
             log::info!("settings in {}", config_dir.display());
+            app.state::<commands::app_update::RunningCopies>().join(&config_dir);
             app.state::<AppState>().init_dirs(config_dir, data_dir);
             let handle = app.handle().clone();
             app.state::<AppState>().jobs.set_listener(move |status| {
@@ -397,6 +399,7 @@ pub fn run() {
             commands::app_update::app_update_download,
             commands::app_update::app_update_close_windows,
             commands::app_update::app_update_install,
+            commands::app_update::app_update_restart,
             commands::app_update::app_update_open_page,
             dev_log,
         ])

@@ -15,6 +15,9 @@
         Version {appUpdate.available} installs once the other windows are closed.
       {:else if appUpdate.step === "installing"}
         Installing version {appUpdate.available}. The app restarts by itself.
+      {:else if appUpdate.needsRestart}
+        Version {appUpdate.available} is installed and starts the next time you open the app.
+        {#if appUpdate.error}<span class="error">{appUpdate.error}</span>{/if}
       {:else if appUpdate.error}
         <span class="error">{appUpdate.error}</span>
       {:else}
@@ -24,6 +27,7 @@
     {#if appUpdate.step === "downloading"}
       <progress aria-label="Download" max="100" value={percent ?? undefined}></progress>
       <span class="percent">{percent === null ? "" : `${percent}%`}</span>
+      <button onclick={() => appUpdate.stop()}>Cancel</button>
     {:else if appUpdate.step === "waiting"}
       <button onclick={() => appUpdate.stop()}>Cancel</button>
     {:else if appUpdate.step !== "installing"}
@@ -31,9 +35,12 @@
       <button onclick={() => appUpdate.later()}>Later</button>
       <button
         class="primary"
-        title="Download it, close the other windows and restart the app as the new version"
+        title={appUpdate.needsRestart
+          ? "Close the other windows and restart the app as the new version"
+          : "Download it, close the other windows and restart the app as the new version"}
         disabled={appUpdate.busy}
-        onclick={() => appUpdate.update()}>{appUpdate.error ? "Try again" : "Update and restart"}</button
+        onclick={() => appUpdate.update()}
+        >{appUpdate.needsRestart ? "Restart now" : appUpdate.error ? "Try again" : "Update and restart"}</button
       >
     {/if}
   </div>

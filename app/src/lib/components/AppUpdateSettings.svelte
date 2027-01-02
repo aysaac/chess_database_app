@@ -31,6 +31,8 @@
       <span role="status">
         {#if appUpdate.error}
           {appUpdate.error}
+        {:else if appUpdate.needsRestart}
+          Version {appUpdate.available} is installed and starts the next time you open the app.
         {:else if appUpdate.available}
           Version {appUpdate.available} is available. Close Settings to update.
         {:else if checked}

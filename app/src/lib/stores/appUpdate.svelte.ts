@@ -21,6 +21,8 @@ class AppUpdate {
   /** The download so far, from 0 to 1; null while its size isn't known. */
   progress = $state<number | null>(null);
   error = $state<string | null>(null);
+  /** The version installed while the app couldn't restart yet. */
+  installed = $state<string | null>(null);
   /** "Later" on this version, until the app starts again. */
   dismissed = $state<string | null>(null);
 
@@ -59,49 +61,81 @@ class AppUpdate {
     }
   }
 
-  /** Downloads the new version, waits for the other windows to close and restarts the app as it. */
+  /** The version on offer is installed: only the restart is left. */
+  get needsRestart(): boolean {
+    return this.available !== null && this.installed === this.available;
+  }
+
+  /** Downloads the new version, waits for the other windows to close, installs it and restarts the app as it. */
   async update() {
     if (this.busy || !this.available) return;
     this.error = null;
-    this.progress = null;
-    this.step = "downloading";
-    let stop: (() => void) | undefined;
+    this.#stopped = false;
+    const version = this.available;
     try {
-      stop = await onAppUpdateProgress((p) => (this.progress = p.total ? p.done / p.total : null));
-      await api.appUpdateDownload();
+      if (!this.needsRestart && !(await this.#downloaded())) return;
       this.step = "waiting";
       if (!(await this.#othersClosed())) return;
       this.step = "installing";
       // The app ends without this window being closed.
       await prefs.flush();
-      await api.appUpdateInstall();
+      if (!this.needsRestart) {
+        await api.appUpdateInstall();
+        this.installed = version;
+        // It may have waited long for a password.
+        await prefs.flush();
+      }
+      await api.appUpdateRestart();
     } catch (e) {
       console.error(e);
       this.error = errorMessage(e);
     } finally {
-      stop?.();
       this.step = "idle";
     }
   }
 
-  /** The wait for the other windows was cancelled; `update` sees it at its next look. */
+  /** Cancel was pressed; the waits of `update` end at it. */
   #stopped = false;
+  #stopDownload: (() => void) | null = null;
+  /** The download running, also one cancelled: it goes on unseen and `update` picks it up again. */
+  #download: Promise<void> | null = null;
+
+  /** Downloads the version, or takes up its download again; false when stopped. */
+  async #downloaded(): Promise<boolean> {
+    this.step = "downloading";
+    this.progress = null;
+    const unlisten = await onAppUpdateProgress((p) => (this.progress = p.total ? p.done / p.total : null));
+    try {
+      const stopped = new Promise<void>((resolve) => (this.#stopDownload = resolve));
+      if (this.#stopped) return false;
+      if (!this.#download) {
+        const download = api.appUpdateDownload().finally(() => (this.#download = null));
+        // After a Cancel nobody waits for it.
+        download.catch(() => {});
+        this.#download = download;
+      }
+      await Promise.race([this.#download, stopped]);
+      return !this.#stopped;
+    } finally {
+      this.#stopDownload = null;
+      unlisten();
+    }
+  }
 
   /** Asks the other windows to close and waits for it; false when stopped. */
   async #othersClosed(): Promise<boolean> {
-    this.#stopped = false;
     const others = async () => (await api.listWindows()).length > 1;
     if (await others()) await api.appUpdateCloseWindows();
-    while (await others()) {
+    while (!this.#stopped && (await others())) {
       await new Promise((r) => setTimeout(r, WAIT_MS));
-      if (this.#stopped) return false;
     }
     return !this.#stopped;
   }
 
-  /** Stops waiting for the other windows. The download is kept. */
+  /** Stops before the other windows close or anything is installed. What's downloaded is kept. */
   stop() {
     this.#stopped = true;
+    this.#stopDownload?.();
   }
 
   later() {

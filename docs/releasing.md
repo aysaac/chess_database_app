@@ -71,6 +71,11 @@ offered either.
   **Update and restart** downloads it, asks the other windows to close (they
   ask about unsaved games) and restarts as the new version. Nothing installs
   by itself.
+- It waits while a job that writes runs (an import), and on Windows while a
+  second copy of the app is open, which the installer would close without
+  asking. Cancel stops it until the installation starts. If a window was opened
+  while a `.deb` or `.rpm` waited for the password, the app stays open and
+  offers **Restart now**.
 - Each kind of installation gets its own kind of installer: AppImage, `.deb`
   and `.rpm` (these two ask for the administrator's password), setup.exe and
   `.msi` (asks for permission). A copy built from source can't update itself.
@@ -88,7 +93,8 @@ this is done, the workflow stops at a version tag and says so.
 
 The workflow signs the installers (`tauri.updater.json`), signs the AppImage
 again after `fix-appimage.sh` changed it, and its last job writes
-`latest.json` from the signatures (`scripts/update-manifest.mjs`). Before
+`latest.json` from the signatures (`scripts/update-manifest.mjs`), which fails
+if they were made with another key than `tauri.conf.json`'s. Before
 publishing, check that the draft has `latest.json`.
 
 `scripts/smoke/app-update.sh` tests an update end to end on Linux.

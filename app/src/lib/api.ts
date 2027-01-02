@@ -152,10 +152,12 @@ export const api = {
   appUpdateCheck: () => invoke<AppUpdateDto>("app_update_check"),
   /** Downloads the version found; progress comes through `onAppUpdateProgress`. */
   appUpdateDownload: () => invoke<void>("app_update_download"),
-  /** Asks every window but the library's to close. */
+  /** Asks every window but the library's to close; refused while a job holds the update up. */
   appUpdateCloseWindows: () => invoke<void>("app_update_close_windows"),
-  /** Installs the version downloaded and restarts the app; only returns when it fails. */
+  /** Installs the version downloaded. On Windows the app ends here and the installer starts the new one. */
   appUpdateInstall: () => invoke<void>("app_update_install"),
+  /** Starts the app again as the version installed; only returns when it's refused. */
+  appUpdateRestart: () => invoke<void>("app_update_restart"),
   /** Opens the release's page in the browser. */
   appUpdateOpenPage: () => invoke<void>("app_update_open_page"),
   listWindows: () => invoke<string[]>("list_windows"),
