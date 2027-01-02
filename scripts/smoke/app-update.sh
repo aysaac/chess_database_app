@@ -2,7 +2,12 @@
 # App updates (INF-05) end to end, on Linux: an AppImage of this version finds
 # a newer one on a stand-in release, installs it over itself and starts again
 # as it. Builds two debug AppImages with a key made for the run (several
-# minutes the first time), and runs them on the private display.
+# minutes the first time).
+#
+# The app runs on a private, invisible X server (Xvfb) with its own D-Bus, not
+# on offscreen.sh's sway: Tauri's AppImages only start on X11. Needs Xvfb and
+# dbus-run-session (Arch: xorg-server-xvfb, dbus), and ImageMagick's import
+# for screenshots.
 #
 # Usage: scripts/smoke/app-update.sh [OUT_DIR]   (default target/smoke/app-update)
 # SKIP_BUILD=1 uses OUT_DIR's AppImages from an earlier run.
@@ -14,7 +19,9 @@ NEW=99.0.0
 PORT="${SMOKE_PORT:-1431}"
 mkdir -p "$OUT/shots"
 OUT="$(cd "$OUT" && pwd)"
-source "$ROOT/scripts/offscreen.sh"
+for tool in Xvfb dbus-run-session; do
+  command -v "$tool" >/dev/null || { echo "app-update: $tool isn't installed" >&2; exit 2; }
+done
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
   rm -f "$OUT/key" "$OUT/key.pub"
@@ -44,23 +51,29 @@ rm -rf "$OUT/config"
 mkdir "$OUT/config"
 printf '{"welcomeDone": true}\n' >"$OUT/config/settings.json"
 
-python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$OUT" >/dev/null 2>&1 &
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$OUT" >"$OUT/server.log" 2>&1 &
 server=$!
 app=""
+xvfb=""
 cleanup() {
   [[ -z "$app" ]] || kill -TERM -- "-$app" 2>/dev/null || true
   kill "$server" 2>/dev/null || true
-  offscreen_stop
+  [[ -z "$xvfb" ]] || kill "$xvfb" 2>/dev/null || true
 }
 trap cleanup EXIT
-offscreen_start "$OUT/sway.log"
+rm -f "$OUT/display"
+# Xvfb picks a free display and writes its number.
+Xvfb -displayfd 3 -screen 0 1440x900x24 -nolisten tcp 3>"$OUT/display" 2>"$OUT/xvfb.log" &
+xvfb=$!
+for ((i = 0; i < 50; i++)); do [[ -s "$OUT/display" ]] && break; sleep 0.1; done
+display=":$(cat "$OUT/display")"
 
 log="$OUT/app.log"
 : >"$log"
 CHESSDB_SMOKE="$ROOT/scripts/smoke/app-update.js" CHESSDB_CONFIG_DIR="$OUT/config" \
   CHESSDB_UPDATE_URL="http://127.0.0.1:$PORT/latest.json" CHESSDB_UPDATE_PUBKEY="$(cat "$OUT/key.pub")" \
   APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-}" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 \
-  setsid "${OFFSCREEN_RUN[@]}" "$OUT/app.AppImage" >"$log" 2>&1 &
+  setsid env -u WAYLAND_DISPLAY DISPLAY="$display" dbus-run-session -- "$OUT/app.AppImage" >"$log" 2>&1 &
 app=$!
 
 seen=0
@@ -72,7 +85,7 @@ for ((i = 0; i < 240; i++)); do
     msg="${line#*\[smoke\] }"
     echo "  $msg"
     case "$msg" in
-      shot:*) offscreen_shot "$OUT/shots/${msg#shot:}.png" || true ;;
+      shot:*) import -display "$display" -window root "$OUT/shots/${msg#shot:}.png" || true ;;
       FAILED*) exit 1 ;;
       done)
         grep -qF "running $NEW" "$log" || { echo "app-update: the old version still runs" >&2; exit 1; }

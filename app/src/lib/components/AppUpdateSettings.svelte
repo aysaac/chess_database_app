@@ -32,7 +32,7 @@
         {#if appUpdate.error}
           {appUpdate.error}
         {:else if appUpdate.available}
-          Version {appUpdate.available} is available: update from the database manager's window.
+          Version {appUpdate.available} is available. Close Settings to update.
         {:else if checked}
           Version {appUpdate.current} is the latest.
         {:else if appUpdate.current}
